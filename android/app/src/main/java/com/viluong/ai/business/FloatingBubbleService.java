@@ -130,6 +130,9 @@ public class FloatingBubbleService extends Service {
     private LinearLayout rootLayout;
     private LiquidGlassBubbleView orbView;
     private TextView captionView;
+    // Drag-to-hide overlay shown while the floating bubble is dragged near the bottom edge.
+    private TextView trashDropTarget;
+    private boolean trashDropTargetAttached = false;
     private ValueAnimator hideAnimator;
 
     private Runnable silenceTimeoutRunnable;

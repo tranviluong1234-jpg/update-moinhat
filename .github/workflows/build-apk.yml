@@ -47,11 +47,11 @@ jobs:
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
-            "platforms;android-37.0" \
+            "platforms;android-37" \
             "build-tools;37.0.0"
 
           test -d "$SDK_ROOT/platform-tools"
-          test -d "$SDK_ROOT/platforms/android-37.0"
+          test -d "$SDK_ROOT/platforms/android-37"
           test -d "$SDK_ROOT/build-tools/37.0.0"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
@@ -83,14 +83,14 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Regenerate invalid Bun lockfile and install dependencies
+      - name: Install dependencies without modifying committed lockfiles
         run: |
           set -euo pipefail
-          # The committed bun.lock is malformed (missing integrity for
-          # @capacitor-firebase/authentication@9.0.0). Recreate it from
-          # package.json instead of running frozen install against bad data.
-          rm -f bun.lock bun.lockb
-          bun install
+          # Use package.json for CI dependency resolution while preserving the
+          # project's existing bun.lock byte-for-byte. Do not delete or rewrite
+          # user lockfiles as part of an APK build.
+          npm install --no-package-lock --no-audit --no-fund
+          test -d node_modules
           test -s bun.lock
 
       - name: Type-check & build web bundle
@@ -140,7 +140,7 @@ jobs:
 
       - name: Sync Capacitor Android project & verify latest assets
         run: |
-          bunx cap sync android
+          npx --no-install cap sync android
           rm -rf android/app/src/main/assets/public/assets/aistudio
           test -f android/app/src/main/assets/public/index.html
           cmp -s dist/index.html android/app/src/main/assets/public/index.html

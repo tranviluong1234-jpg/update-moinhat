@@ -1435,8 +1435,6 @@ public class AiForegroundService extends Service implements SensorEventListener 
                             break;
                         }
                     }
-                } catch (InterruptedException ignored) {
-                    break;
                 } catch (Exception ex) {
                     audioRecordHealthy = false;
                     lastAudioRecordError = "Lỗi AudioRecord: " + (ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName());
@@ -1536,7 +1534,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
         // Acknowledge every genuine wake phrase before reopening the microphone.
         // The native queue callback prevents the assistant from listening over its own acknowledgement.
         wakeListenerPaused = true;
-        AudioCoordinator.getInstance(this).enqueueAssistantSpeech("Có tôi đây", true, () -> {
+        AudioCoordinator.getInstance(this).enqueueAssistantSpeech("Trợ lý AI Vĩ Lương Business xin nghe", true, () -> {
             if (!locked && ViLuongBridgePlugin.isAppInForeground() && ViLuongBridgePlugin.isWebViewBridgeAlive()) {
                 if (!cleanRem.isEmpty()) {
                     syncWakePauseFromSavedState();

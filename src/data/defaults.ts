@@ -195,7 +195,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   weatherAlertEnabled: true,
   weatherRepeatMinutes: 15,
   businessLogoUrl: DEFAULT_LOGO_PATH,
-  signatureImageUrl: '',
+  signatureImageUrl: '/src/assets/images/vl_business_signature_default.webp',
   pocketDetectionEnabled: false,
   defaultInvoiceTemplate: 'standard',
   defaultWifiPrinter: null,

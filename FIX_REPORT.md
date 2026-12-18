@@ -3,7 +3,7 @@
 ## Các phần đã cập nhật
 
 - Tối ưu luồng nhận diện câu gọi: AudioRecord thử nhiều nguồn thu tương thích hơn, giảm ngưỡng nhận diện quá cao và thêm bài kiểm tra Vosk tiếng Việt ngoại tuyến có nút Nghe thử/Dừng.
-- Khi nhận diện câu gọi, Native AudioCoordinator phát câu xác nhận “Có tôi đây” trước khi mở lại phiên nghe để tránh micro nghe chồng lên TTS.
+- Khi nhận diện câu gọi, Native AudioCoordinator phát câu xác nhận “Trợ lý AI Vĩ Lương Business xin nghe” trước khi mở lại phiên nghe để tránh micro nghe chồng lên TTS.
 - Trợ lý chủ động: lọc thông báo công việc/khách hàng, hiện heads-up notification khi ứng dụng ở nền, có hành động Tạo đơn/Lưu lịch sử; đọc và mở phiên nghe phản hồi khi giọng nói được bật; nhận diện khả năng giao dịch trùng và yêu cầu xác nhận thay vì tự gộp.
 - Bổ sung công tắc phân tích và công tắc giọng nói trong tab Lịch sử; đồng bộ cấu hình xuống Android Native, gồm giờ yên tĩnh.
 - Dự báo thời tiết dùng dữ liệu theo giờ để cảnh báo khi mưa/thời tiết xấu dự kiến trong vòng khoảng 60 phút; bỏ trường địa điểm thời tiết dự phòng khỏi Cài đặt.
