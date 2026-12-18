@@ -345,9 +345,11 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
             gpsPermanentlyDenied: !grantedResult && gpsPermanentlyDenied,
           },
         });
-        onSpeakText(key === 'installedApps'
-      ? grantedResult ? 'Đã quét được danh sách ứng dụng trên thiết bị.' : 'Chưa quét được danh sách ứng dụng thực tế.'
-      : grantedResult ? `Đã bật quyền ${label}` : `Đã tắt hoặc chưa cấp quyền ${label}`);
+        onSpeakText(
+          grantedResult
+            ? `Đã bật quyền ${label}`
+            : `Đã tắt hoặc chưa cấp quyền ${label}`
+        );
         return;
       } finally {
         window.setTimeout(() => {

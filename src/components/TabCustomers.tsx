@@ -276,7 +276,7 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
                     {(latestOrder?.productImage) ? (
                       <img src={latestOrder.productImage} alt={latestOrder.productName} className="w-full h-full min-h-[112px] object-cover" />
                     ) : (
-                      <Icon3D name="inventory" size={38} />
+                      <Icon3D name="inventory" size={36} />
                     )}
                   </div>
                   <div className="min-w-0 space-y-1">

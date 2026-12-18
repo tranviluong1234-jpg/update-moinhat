@@ -1,10 +1,12 @@
-
 name: Build Android APK
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build-apk:
@@ -28,20 +30,22 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install Android SDK Platform 37
+      - name: Install Android SDK Platform 37.0
+        shell: bash
         run: |
           set -euo pipefail
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          test -d "$SDK_ROOT"
 
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          if [ ! -d "$SDK_ROOT" ]; then
+            echo "::error::Android SDK directory not found: $SDK_ROOT"
+            exit 1
+          fi
 
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
 
           if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
           fi
 
           if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
@@ -49,19 +53,60 @@ jobs:
             exit 1
           fi
 
+          echo "Android SDK: $SDK_ROOT"
           echo "Using sdkmanager: $SDKMANAGER"
 
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
-            "platform-tools" \
-            "platforms;android-37" \
-            "build-tools;37.0.0"
+          mkdir -p "$SDK_ROOT/licenses"
 
-          test -d "$SDK_ROOT/platform-tools"
-          test -d "$SDK_ROOT/platforms/android-37"
-          test -d "$SDK_ROOT/build-tools/37.0.0"
+          # Accept SDK licenses.
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          set -o pipefail
+
+          # Install the exact package ID shown in the SDK repository.
+          INSTALLED=false
+
+          for attempt in 1 2 3; do
+            echo "Installing Android SDK Platform 37.0 (attempt $attempt/3)..."
+
+            if "$SDKMANAGER" \
+              --sdk_root="$SDK_ROOT" \
+              --channel=3 \
+              "platform-tools" \
+              "platforms;android-37.0"; then
+              INSTALLED=true
+              break
+            fi
+
+            if [ "$attempt" -lt 3 ]; then
+              echo "Installation failed. Retrying..."
+              sleep $((attempt * 10))
+            fi
+          done
+
+          if [ "$INSTALLED" != "true" ]; then
+            echo "::error::Could not install platforms;android-37.0."
+            echo "Available Android platform packages:"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 | grep -E 'platforms;android-' || true
+            exit 1
+          fi
+
+          if [ ! -d "$SDK_ROOT/platform-tools" ]; then
+            echo "::error::Android platform-tools installation is missing."
+            exit 1
+          fi
+
+          if [ ! -d "$SDK_ROOT/platforms/android-37.0" ]; then
+            echo "::error::Android SDK Platform 37.0 directory is missing."
+            find "$SDK_ROOT/platforms" -maxdepth 1 -type d -print || true
+            exit 1
+          fi
+
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "Android SDK Platform 37.0 installed successfully."
 
       - name: Prepare Firebase Android config
         env:
@@ -188,4 +233,3 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
-          

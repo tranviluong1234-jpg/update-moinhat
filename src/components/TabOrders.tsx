@@ -1839,9 +1839,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                         <p className="text-[11px] app-text-muted">{order.phone}</p>
                         <p className="text-xs font-semibold leading-snug">{order.productName}</p>
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                          <button type="button" onClick={(e) => { e.stopPropagation(); void nativeCallPhone(order.phone, order.customerName); }} className="min-h-[30px] px-2 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="phone" size={20} /> Gọi</button>
-                          <button type="button" onClick={(e) => { e.stopPropagation(); void nativeOpenZalo(order.phone); }} className="min-h-[30px] px-2 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="zalo" size={20} /> Zalo</button>
-                          <button type="button" onClick={(e) => { e.stopPropagation(); const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.address || order.customerName)}`; window.open(url, '_blank', 'noopener,noreferrer'); }} className="min-h-[30px] px-2 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="address" size={20} /> Maps</button>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); void nativeCallPhone(order.phone, order.customerName); }} className="min-h-[30px] px-2 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="phone" size={28} /> Gọi</button>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); void nativeOpenZalo(order.phone); }} className="min-h-[30px] px-2 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="zalo" size={28} /> Zalo</button>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.address || order.customerName)}`; window.open(url, '_blank', 'noopener,noreferrer'); }} className="min-h-[30px] px-2 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="address" size={28} /> Maps</button>
                         </div>
                         <p className="text-sm font-extrabold font-mono tabular-nums text-purple-700 dark:text-purple-300">{formatVND(order.totalPrice)}</p>
                         <p className="text-[11px] font-semibold">Cọc {formatVND(order.depositAmount)} · Còn {formatVND(order.remainingAmount)}</p>
@@ -1853,7 +1853,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                           onClick={() => onPreviewOrder(order)}
                           className="btn-glass-3d min-h-[34px] px-3 text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
                         >
-                          <Icon3D name="print" size={24} />
+                          <Icon3D name="print" size={28} />
                           <span>In phiếu</span>
                         </button>
                       </div>
