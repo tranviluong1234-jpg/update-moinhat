@@ -16,7 +16,7 @@ import { formatVND } from './format';
 import { osmReverseGeocode } from './osmRouting';
 import { loadServiceApiKeys } from '../services/serviceKeys';
 import { getApiBaseUrl, resolveApiUrl } from './aiDiagnostics';
-import { getPlaceCategoryImage } from '../services/publicWebLookup';
+import { fetchPublicJsonWithMeta, getPlaceCategoryImage } from '../services/publicWebLookup';
 
 const ONLINE_API_TIMEOUT_MS = 15000;
 
@@ -39,6 +39,14 @@ export type AssistantIntentResult =
       kind: 'weather_query';
       rawQuery: string;
       locationLabel: string;
+    }
+  | {
+      kind: 'news_query';
+      query: string;
+    }
+  | {
+      kind: 'knowledge_query';
+      query: string;
     }
   | {
       kind: 'read_today_notifications';
@@ -1083,6 +1091,41 @@ export function detectLocalIntent(
   if (openAppMatch) return { kind: 'open_app', appName: openAppMatch[1] };
 
   if (
+    lower.includes('tin tuc') ||
+    lower.includes('tin moi') ||
+    lower.includes('tin moi nhat') ||
+    lower.includes('tin hom nay') ||
+    lower.includes('ban tin') ||
+    lower.includes('tin chinh thuc') ||
+    lower.includes('thoi su') ||
+    lower.includes('bao moi') ||
+    lower.includes('nguon rss')
+  ) {
+    const query = text
+      .replace(/^(?:hãy\s+)?(?:đọc|xem|tìm|tra cứu|cập nhật)?\s*(?:tin tức|tin mới nhất|tin mới|tin hôm nay|bản tin|tin chính thức|thời sự|báo mới|rss)\s*/i, '')
+      .replace(/\b(?:mới nhất|hôm nay|chính thức|cho tôi|giúp tôi|nhé|nha)\b/gi, '')
+      .replace(/^\s*(?:về|chủ đề|vấn đề)\s*/i, '')
+      .trim();
+    return { kind: 'news_query', query };
+  }
+
+  if (
+    lower.includes('wikipedia') ||
+    lower.includes('wikidata') ||
+    lower.includes('bach khoa') ||
+    lower.includes('tra cuu kien thuc') ||
+    lower.includes('kien thuc ve')
+  ) {
+    const query = text
+      .replace(/^(?:hãy\s+)?(?:tra cứu|tìm hiểu|cho tôi biết|đọc thông tin|kiến thức về|thông tin về)?\s*/i, '')
+      .replace(/\b(?:trên|từ)?\s*(?:wikipedia|wikidata|bách khoa)\b/gi, '')
+      .replace(/\b(?:giúp tôi|cho tôi|nhé|nha)\b/gi, '')
+      .replace(/^\s*(?:về|chủ đề|vấn đề)\s*/i, '')
+      .trim();
+    return { kind: 'knowledge_query', query };
+  }
+
+  if (
     lower.includes('thoi tiet') ||
     lower.includes('co mua khong') ||
     lower.includes('troi mua') ||
@@ -1357,9 +1400,7 @@ export async function fetchLiveWeatherVietnam(
     `&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,precipitation,rain` +
     `&hourly=temperature_2m,precipitation,rain,precipitation_probability,weather_code&forecast_days=1&timezone=Asia%2FHo_Chi_Minh`;
 
-  const res = await fetchWithTimeout(url);
-  if (!res.ok) throw new Error(`Máy chủ thời tiết Open-Meteo phản hồi lỗi HTTP ${res.status}.`);
-  const data = (await res.json()) as {
+  const forecastResponse = await fetchPublicJsonWithMeta<{
     current?: {
       temperature_2m?: number;
       relative_humidity_2m?: number;
@@ -1375,7 +1416,42 @@ export async function fetchLiveWeatherVietnam(
       precipitation_probability?: number[];
       weather_code?: number[];
     };
-  };
+  }>(url, { timeoutMs: ONLINE_API_TIMEOUT_MS, preferNativeOnAndroid: true, cacheTtlMs: 3 * 60 * 60 * 1000 });
+  if (!forecastResponse.data) {
+    const backup = await fetchPublicJsonWithMeta<{
+      current_condition?: Array<{ temp_C?: string; humidity?: string; windspeedKmph?: string; precipMM?: string; weatherDesc?: Array<{ value?: string }> }>;
+      weather?: Array<{ hourly?: Array<{ time?: string; tempC?: string; chanceofrain?: string; precipMM?: string }> }>;
+    }>(`https://wttr.in/${encodeURIComponent(cityName)}?format=j1`, {
+      timeoutMs: 8000,
+      preferNativeOnAndroid: true,
+      cacheTtlMs: 3 * 60 * 60 * 1000,
+    });
+    const current = backup.data?.current_condition?.[0];
+    if (!current || current.temp_C == null || current.humidity == null || current.windspeedKmph == null) throw new Error(forecastResponse.error || backup.error || 'Cả nguồn thời tiết chính và dự phòng đều không trả dữ liệu hợp lệ.');
+    const hourly = backup.data?.weather?.[0]?.hourly || [];
+    const hasHourlyForecast = hourly.length > 0;
+    const temp = Math.round(Number(current.temp_C || 0));
+    const humidity = Math.round(Number(current.humidity || 0));
+    const wind = Math.round(Number(current.windspeedKmph || 0));
+    const rainProb = hasHourlyForecast ? Math.max(0, ...hourly.map((h) => Number(h.chanceofrain || 0))) : null;
+    const rainMm = hasHourlyForecast ? Math.max(0, ...hourly.map((h) => Number(h.precipMM || 0))) : null;
+    const desc = current.weatherDesc?.[0]?.value || 'chưa rõ điều kiện trời';
+    const sourceNote = ` Nguồn dự phòng wttr.in${backup.fromCache ? '; dữ liệu đã lưu, chưa xác minh mới nhất' : ''}.`;
+    if (askFlood) {
+      return ensureFollowUpQuestion(`Nguồn dự phòng ghi nhận tại ${cityName}: ${desc}, ${temp}°C${rainMm != null ? `, mưa ${rainMm.toFixed(1)} mm` : ''}, độ ẩm ${humidity}%. Em chưa có dữ liệu mực nước/ngập thực tế nên không thể kết luận khu vực có ngập hay không.${sourceNote}`);
+    }
+    if (askTonight && !hasHourlyForecast) {
+      return ensureFollowUpQuestion(`Nguồn dự phòng chỉ trả tình hình hiện tại tại ${cityName}: ${desc}, ${temp}°C, độ ẩm ${humidity}%. Chưa có dự báo theo giờ để kết luận thời tiết tối nay.${sourceNote}`);
+    }
+    if (askTonight) {
+      const eveningRows = hourly.filter((h) => Number(h.time || '0') >= 1800 && Number(h.time || '0') <= 2300);
+      const eveningTemp = eveningRows.length ? Math.round(eveningRows.reduce((sum, h) => sum + Number(h.tempC || temp), 0) / eveningRows.length) : temp;
+      const eveningRain = Math.max(0, ...eveningRows.map((h) => Number(h.precipMM || 0)));
+      return ensureFollowUpQuestion(`Dự báo dự phòng tại ${cityName} tối nay khoảng ${eveningTemp}°C, mưa tối đa ${eveningRain.toFixed(1)} mm/giờ. ${eveningRain > 0 ? 'Anh nên chuẩn bị áo mưa.' : 'Chưa thấy lượng mưa trong dữ liệu dự phòng.'}${sourceNote}`);
+    }
+    return ensureFollowUpQuestion(`Thời tiết tại ${cityName} hiện ${desc}, ${temp}°C, độ ẩm ${humidity}%, gió ${wind} km/h${rainProb != null ? `, xác suất mưa cao nhất trong dữ liệu dự phòng ${rainProb}%` : ', chưa có dữ liệu xác suất mưa theo giờ'}.${sourceNote}`);
+  }
+  const data = forecastResponse.data;
 
   const nowHour = Math.min(23, Math.max(0, new Date().getHours()));
   const probs = data.hourly?.precipitation_probability || [];
@@ -1391,10 +1467,13 @@ export async function fetchLiveWeatherVietnam(
   const maxRainMm = Math.max(...[18, 19, 20, 21, 22, 23].map((h) => Number(precips[h] ?? 0)));
   const advice = rainy || rainProbNow >= 55 ? 'Anh nhớ mang theo áo mưa.' : 'Trời khô ráo, thuận tiện đi lại.';
 
+  const cacheNote = forecastResponse.fromCache
+    ? ' Lưu ý: em đang dùng dữ liệu thời tiết đã lưu ngoại tuyến, chưa xác minh tình hình mới nhất.'
+    : '';
   return ensureFollowUpQuestion(
-    askTonight
+    (askTonight
       ? `Thời tiết tại ${cityName} tối nay khoảng ${tempEvening}°C, mưa tối đa ~${maxRainMm.toFixed(1)} mm/giờ. ${advice}`
-      : `Thời tiết tại ${cityName} hiện ${label}, ${temp}°C, độ ẩm ${humidity}%, gió ${wind} km/h, khả năng mưa ${rainProbNow}%. ${advice}`
+      : `Thời tiết tại ${cityName} hiện ${label}, ${temp}°C, độ ẩm ${humidity}%, gió ${wind} km/h, khả năng mưa ${rainProbNow}%. ${advice}`) + cacheNote
   );
 }
 
@@ -1412,6 +1491,9 @@ export interface DetailedStormForecast {
   alertLeadMinutes?: number;
   badgeText: string;
   speechMessage: string;
+  fromCache?: boolean;
+  cachedAt?: number;
+  sourceName?: string;
 }
 
 async function resolveStormLocationCoords(
@@ -1436,12 +1518,64 @@ export async function fetchDetailedRainForecast(
   const { lat, lon, resolvedLocation } = await resolveStormLocationCoords(locationLabel, coords);
   try {
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation&hourly=precipitation_probability,precipitation,weather_code,wind_gusts_10m&forecast_days=2&timezone=Asia%2FHo_Chi_Minh`;
-    const res = await fetchWithTimeout(url);
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
+    type OpenMeteoForecastData = {
       current?: { temperature_2m?: number; relative_humidity_2m?: number; weather_code?: number; wind_speed_10m?: number; wind_gusts_10m?: number; precipitation?: number };
       hourly?: { time?: string[]; precipitation_probability?: number[]; precipitation?: number[]; weather_code?: number[]; wind_gusts_10m?: number[] };
     };
+    const forecastResponse = await fetchPublicJsonWithMeta<OpenMeteoForecastData>(url, {
+      timeoutMs: 8000,
+      preferNativeOnAndroid: true,
+      cacheTtlMs: 3 * 60 * 60 * 1000,
+    });
+    let data: OpenMeteoForecastData | null = forecastResponse.data;
+    let fromCache = Boolean(forecastResponse.fromCache);
+    let fallbackCondition = '';
+    let fallbackSource = '';
+
+    // Keyless secondary source. Only use values actually returned by wttr.in; never fabricate a forecast.
+    if (!data) {
+      const backupUrl = `https://wttr.in/${encodeURIComponent(resolvedLocation)}?format=j1`;
+      const backup = await fetchPublicJsonWithMeta<{
+        current_condition?: Array<{ temp_C?: string; humidity?: string; windspeedKmph?: string; windspeedMiles?: string; precipMM?: string; weatherCode?: string; weatherDesc?: Array<{ value?: string }> }>;
+        weather?: Array<{ date?: string; hourly?: Array<{ time?: string; chanceofrain?: string; precipMM?: string; weatherCode?: string; windspeedKmph?: string }> }>;
+      }>(backupUrl, { timeoutMs: 8000, preferNativeOnAndroid: true, cacheTtlMs: 3 * 60 * 60 * 1000 });
+      const current = backup.data?.current_condition?.[0];
+      const hourlyRows = (backup.data?.weather || []).flatMap((day) =>
+          (day.hourly || []).map((hour) => {
+            const hourNumber = Math.max(0, Math.min(23, Math.floor(Number(hour.time || '0') / 100)));
+            return {
+              time: `${day.date || new Date().toISOString().slice(0, 10)}T${String(hourNumber).padStart(2, '0')}:00`,
+              precipitation_probability: Number(hour.chanceofrain || 0),
+              precipitation: Number(hour.precipMM || 0),
+              weather_code: Number(hour.weatherCode || 0),
+              wind_gusts_10m: Number(hour.windspeedKmph || 0),
+            };
+          })
+        );
+      if (current && current.temp_C != null && current.humidity != null && current.windspeedKmph != null && hourlyRows.length > 0) {
+        data = {
+          current: {
+            temperature_2m: Number(current.temp_C || 0),
+            relative_humidity_2m: Number(current.humidity || 0),
+            weather_code: Number(current.weatherCode || 0),
+            wind_speed_10m: Number(current.windspeedKmph || 0),
+            wind_gusts_10m: Number(current.windspeedKmph || 0),
+            precipitation: Number(current.precipMM || 0),
+          },
+          hourly: {
+            time: hourlyRows.map((row) => row.time),
+            precipitation_probability: hourlyRows.map((row) => row.precipitation_probability),
+            precipitation: hourlyRows.map((row) => row.precipitation),
+            weather_code: hourlyRows.map((row) => row.weather_code),
+            wind_gusts_10m: hourlyRows.map((row) => row.wind_gusts_10m),
+          },
+        };
+        fallbackCondition = current.weatherDesc?.[0]?.value || '';
+        fallbackSource = 'wttr.in';
+        fromCache = Boolean(backup.fromCache);
+      }
+    }
+    if (!data) return null;
     const tempC = Math.round(data.current?.temperature_2m ?? 0);
     const humidity = Math.round(data.current?.relative_humidity_2m ?? 0);
     const windKmh = Math.round(data.current?.wind_speed_10m ?? 0);
@@ -1469,7 +1603,8 @@ export async function fetchDetailedRainForecast(
     const currentSevere = currentCode >= 80 || currentPrecip >= 5 || gustKmh >= 45;
     const withinOneHour = typeof minutesToRain === 'number' && minutesToRain <= 60;
     const isHeavyRainOrStorm = currentSevere || withinOneHour;
-    const { label } = wmoCodeToVietnamese(currentCode);
+    const { label: wmoLabel } = wmoCodeToVietnamese(currentCode);
+    const label = fallbackCondition || wmoLabel;
     const deliveryHint = pendingDeliveriesToday > 0 ? ` Có ${pendingDeliveriesToday} đơn cần giao hôm nay.` : '';
     const leadHint = withinOneHour && rainStartAt ? ` Dự báo mưa hoặc thời tiết xấu bắt đầu khoảng ${rainStartAt}, cảnh báo trước khoảng một tiếng.` : '';
     return {
@@ -1478,9 +1613,12 @@ export async function fetchDetailedRainForecast(
       timeLabel: rainStartAt || new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
       rainStartAt, alertLeadMinutes: minutesToRain,
       badgeText: isHeavyRainOrStorm ? 'Cảnh báo mưa/giông sắp tới' : 'Thời tiết ổn định',
-      speechMessage: currentSevere
+      speechMessage: `${currentSevere
         ? `Cảnh báo thời tiết tại ${resolvedLocation}: hiện có ${label}, gió ${windKmh} km/h.${deliveryHint}`
-        : `Anh Lương ơi, dự báo tại ${resolvedLocation} có mưa hoặc thời tiết xấu vào khoảng ${rainStartAt || 'trong thời gian tới'}.${leadHint}${deliveryHint}`,
+        : `Anh Lương ơi, dự báo tại ${resolvedLocation} có mưa hoặc thời tiết xấu vào khoảng ${rainStartAt || 'trong thời gian tới'}.${leadHint}${deliveryHint}`}${fallbackSource ? ` Nguồn dự phòng: ${fallbackSource}.` : ''}${fromCache ? ' Lưu ý: đây là dữ liệu thời tiết đã lưu, chưa xác minh tình hình mới nhất.' : ''}`,
+      fromCache,
+      cachedAt: forecastResponse.cachedAt,
+      sourceName: fallbackSource || 'Open-Meteo',
     };
   } catch {
     return null;

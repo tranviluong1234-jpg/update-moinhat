@@ -16,7 +16,7 @@ export interface InstalledAppInfo {
   isSystem: boolean;
   installed: boolean;
   selected: boolean;
-  category: 'social' | 'bank' | 'system' | 'business';
+  category: 'social' | 'bank' | 'system' | 'business' | 'delivery' | 'weather' | 'calendar' | 'alarm';
   iconBase64?: string;
 }
 
@@ -160,7 +160,7 @@ export interface ViLuongBridgePlugin {
   isMicrophoneGranted: () => Promise<{ granted: boolean }>;
   requestMicrophonePermission: () => Promise<{ granted: boolean }>;
   setMonitoredPackages: (options: { packages: string[] }) => Promise<{ ok: boolean; count: number }>;
-  getInstalledApps: () => Promise<{ apps: InstalledAppInfo[] }>;
+  getInstalledApps: () => Promise<{ apps: InstalledAppInfo[]; profileCount?: number; profileScanNote?: string }>;
   requestIgnoreBatteryOptimization: () => Promise<{
     requested: boolean;
     opened?: boolean;
@@ -1602,7 +1602,8 @@ export interface EmbeddedBrowserEventPayload {
     | 'login_required'
     | 'app_link'
     | 'fullscreen_enter'
-    | 'fullscreen_exit';
+    | 'fullscreen_exit'
+    | 'scroll';
   url?: string;
   title?: string;
   progress?: number;

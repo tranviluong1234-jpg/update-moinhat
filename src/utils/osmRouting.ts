@@ -5,6 +5,7 @@ export interface GeocodedPoint {
   lon: number;
   label: string;
   approximate?: boolean;
+  fromCache?: boolean;
 }
 
 export interface OsmRouteStep {
@@ -19,6 +20,7 @@ export interface OsmRouteResult {
   durationSeconds: number;
   coordinates: Array<[number, number]>;
   steps: OsmRouteStep[];
+  fromCache?: boolean;
 }
 
 const KNOWN_VN_HUBS: Array<{ keywords: string[]; lat: number; lon: number; label: string }> = [
@@ -55,6 +57,40 @@ function stripAccentsLower(input: string): string {
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D')
     .toLowerCase();
+}
+
+const OSM_CACHE_KEY = 'vl_osm_public_cache_v1';
+const OSM_CACHE_MAX_ITEMS = 16;
+interface OsmCacheEntry { key: string; savedAt: number; value: unknown }
+
+function readOsmCache<T>(key: string, ttlMs: number): T | null {
+  try {
+    const raw = localStorage.getItem(OSM_CACHE_KEY);
+    const entries = raw ? JSON.parse(raw) as OsmCacheEntry[] : [];
+    if (!Array.isArray(entries)) return null;
+    const entry = entries.find((item) => item.key === key && Date.now() - item.savedAt <= ttlMs);
+    return entry ? entry.value as T : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeOsmCache<T>(key: string, value: T): void {
+  try {
+    const raw = localStorage.getItem(OSM_CACHE_KEY);
+    const entries = raw ? JSON.parse(raw) as OsmCacheEntry[] : [];
+    const next: OsmCacheEntry[] = Array.isArray(entries) ? entries.filter((item) => item.key !== key) : [];
+    next.unshift({ key, savedAt: Date.now(), value });
+    let bounded = next.slice(0, OSM_CACHE_MAX_ITEMS);
+    let serialized = JSON.stringify(bounded);
+    while (serialized.length > 1_500_000 && bounded.length > 1) {
+      bounded = bounded.slice(0, -1);
+      serialized = JSON.stringify(bounded);
+    }
+    localStorage.setItem(OSM_CACHE_KEY, serialized);
+  } catch {
+    // Offline cache is best-effort and must never block routing.
+  }
 }
 
 function buildCandidates(raw: string): string[] {
@@ -139,6 +175,9 @@ function formatOsrmStepVietnamese(step: {
 
 export async function osmReverseGeocode(lat: number, lon: number): Promise<string> {
   const coordFallback = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  const cacheKey = `reverse:${lat.toFixed(4)}:${lon.toFixed(4)}`;
+  const cachedAddress = readOsmCache<string>(cacheKey, 30 * 24 * 60 * 60 * 1000);
+  if (typeof navigator !== 'undefined' && !navigator.onLine && cachedAddress) return cachedAddress;
   if (!isNativeAndroid() && typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
     try {
       const resp = await fetch(`/api/osm/geocode?lat=${lat}&lon=${lon}`, {
@@ -147,6 +186,7 @@ export async function osmReverseGeocode(lat: number, lon: number): Promise<strin
       if (resp.ok) {
         const data = (await resp.json()) as { displayName?: string };
         if (data.displayName && !/^\d+\.\d+,\s*\d+\.\d+$/.test(data.displayName.trim())) {
+          writeOsmCache(cacheKey, data.displayName.trim());
           return data.displayName.trim();
         }
       }
@@ -164,6 +204,7 @@ export async function osmReverseGeocode(lat: number, lon: number): Promise<strin
     if (resp.ok) {
       const data = (await resp.json()) as { display_name?: string };
       if (data.display_name?.trim()) {
+        writeOsmCache(cacheKey, data.display_name.trim());
         return data.display_name.trim();
       }
     }
@@ -171,12 +212,15 @@ export async function osmReverseGeocode(lat: number, lon: number): Promise<strin
     // Fallback below
   }
 
-  return coordFallback;
+  return cachedAddress || coordFallback;
 }
 
 export async function osmGeocodeAddress(address: string): Promise<GeocodedPoint | null> {
   const clean = (address || '').trim();
   if (!clean) return null;
+  const cacheKey = `geocode:${stripAccentsLower(clean)}`;
+  const cachedPoint = readOsmCache<GeocodedPoint>(cacheKey, 30 * 24 * 60 * 60 * 1000);
+  if (typeof navigator !== 'undefined' && !navigator.onLine && cachedPoint) return { ...cachedPoint, fromCache: true };
 
   // Check if input is already raw "lat, lon"
   const coordMatch = clean.match(/^(-?\d{1,3}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/);
@@ -274,6 +318,9 @@ export async function osmCalculateRoute(
 ): Promise<OsmRouteResult> {
   const osrmProfile =
     profile === 'bike' ? 'cycling' : profile === 'foot' ? 'walking' : 'driving';
+  const routeCacheKey = `route:${profile}:${fromLat.toFixed(5)},${fromLon.toFixed(5)}>${toLat.toFixed(5)},${toLon.toFixed(5)}`;
+  const cachedRoute = readOsmCache<OsmRouteResult>(routeCacheKey, 7 * 24 * 60 * 60 * 1000);
+  if (typeof navigator !== 'undefined' && !navigator.onLine && cachedRoute) return { ...cachedRoute, fromCache: true };
 
   if (!isNativeAndroid() && typeof window !== 'undefined' && window.location.protocol.startsWith('http')) {
     try {
@@ -289,13 +336,15 @@ export async function osmCalculateRoute(
           steps?: OsmRouteStep[];
         };
         if (data.ok && Array.isArray(data.coordinates) && data.coordinates.length >= 2) {
-          return {
-            source: data.source || 'osrm',
+          const route = {
+            source: data.source || 'osrm' as const,
             distanceMeters: data.distanceMeters || 0,
             durationSeconds: data.durationSeconds || 0,
             coordinates: data.coordinates,
             steps: data.steps || [],
           };
+          if (route.source === 'osrm') writeOsmCache(routeCacheKey, route);
+          return route;
         }
       }
     } catch {
@@ -328,7 +377,7 @@ export async function osmCalculateRoute(
       };
       const route = data.routes?.[0];
       if (route?.geometry?.coordinates?.length) {
-        return {
+        const routeResult: OsmRouteResult = {
           source: 'osrm',
           distanceMeters: Math.round(route.distance || 0),
           durationSeconds: Math.round(route.duration || 0),
@@ -339,11 +388,15 @@ export async function osmCalculateRoute(
             durationSeconds: Math.round(s.duration || 0),
           })),
         };
+        writeOsmCache(routeCacheKey, routeResult);
+        return routeResult;
       }
     }
   } catch {
-    // Fallback to Haversine direct line
+    // Fallback to cached route before returning an approximate straight line.
   }
+
+  if (cachedRoute) return { ...cachedRoute, fromCache: true };
 
   const toRad = (deg: number) => (deg * Math.PI) / 180;
   const R = 6371000;

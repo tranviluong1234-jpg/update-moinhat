@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { WeatherState } from '../types/app';
+import { subscribeFloatingToast } from '../services/toastBus';
 
 interface DynamicWeatherIslandProps {
   enabled: boolean;
@@ -25,6 +26,8 @@ export const DynamicWeatherIsland: React.FC<DynamicWeatherIslandProps> = ({
 }) => {
   const [expanded, setExpanded] = useState(false);
   const [bouncing, setBouncing] = useState(false);
+  const [compactVisible, setCompactVisible] = useState(true);
+  const [hasAppToast, setHasAppToast] = useState(false);
   const lastAlertKeyRef = useRef<string>('');
   const bounceTimerRef = useRef<number | null>(null);
 
@@ -32,6 +35,20 @@ export const DynamicWeatherIsland: React.FC<DynamicWeatherIslandProps> = ({
   const alertKey = stormBadge
     ? `${stormBadge.badgeText}|${stormBadge.pendingDeliveries}`
     : rainAlertMessage || '';
+
+  useEffect(() => subscribeFloatingToast((toast) => setHasAppToast(Boolean(toast))), []);
+
+  // Weather/status capsule is transient: show for five seconds, then leave the camera area clear.
+  useEffect(() => {
+    if (!enabled || hidden || (!weather && !hasStormAlert)) {
+      setCompactVisible(false);
+      return;
+    }
+    setCompactVisible(true);
+    setExpanded(false);
+    const timer = window.setTimeout(() => setCompactVisible(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [enabled, hidden, weather?.city, weather?.tempC, weather?.summary, hasStormAlert, alertKey]);
 
   useEffect(() => {
     if (!enabled || !hasStormAlert || !alertKey) {
@@ -74,8 +91,9 @@ export const DynamicWeatherIsland: React.FC<DynamicWeatherIslandProps> = ({
     }
   }, [enabled]);
 
-  if (!enabled || hidden) return null;
+  if (!enabled || hidden || hasAppToast) return null;
   if (!hasStormAlert && !weather) return null;
+  if (!expanded && !compactVisible) return null;
 
   const badgeTextNormalized = (stormBadge?.badgeText || '').toLowerCase();
   const shortAlertLabel = badgeTextNormalized.includes('mưa to')
@@ -137,6 +155,7 @@ export const DynamicWeatherIsland: React.FC<DynamicWeatherIslandProps> = ({
               type="button"
               onClick={() => {
                 setBouncing(false);
+                setCompactVisible(true);
                 setExpanded(true);
               }}
               aria-label={formattedTitle}
@@ -239,6 +258,11 @@ export const DynamicWeatherIsland: React.FC<DynamicWeatherIslandProps> = ({
             <p className="text-[11.5px] text-white/85 leading-relaxed font-medium">
               {rainAlertMessage || weather?.summary || 'Đang theo dõi thời tiết khu vực của anh.'}
             </p>
+            {weather?.sourceName && (
+              <p className="text-[10px] text-white/55">
+                Nguồn: {weather.sourceName}{weather.fromCache ? ' · dữ liệu đã lưu, chưa xác minh mới nhất' : ''}
+              </p>
+            )}
 
             {stormBadge && stormBadge.pendingDeliveries > 0 && (
               <p className="text-[11px] font-bold text-amber-300">

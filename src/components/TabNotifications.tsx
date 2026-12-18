@@ -21,6 +21,7 @@ import {
   nativeOpenAppSettings,
   nativeSetNotificationPlaybackPaused,
   nativeSyncNotificationTtsConfig,
+  type InstalledAppInfo,
 } from '../utils/capacitorBridge';
 import { dispatchActionTtsEvent } from '../utils/tts';
 import { Icon3D, Icon3DName } from './Icon3D';
@@ -67,6 +68,7 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
 }) => {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [scanningApps, setScanningApps] = useState(false);
+  const [profileScanNote, setProfileScanNote] = useState('');
   const [appSearch, setAppSearch] = useState('');
   const [draftApps, setDraftApps] = useState<MonitoredApp[]>(apps);
   const [gpsPermanentlyDenied, setGpsPermanentlyDenied] = useState(
@@ -343,7 +345,9 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
             gpsPermanentlyDenied: !grantedResult && gpsPermanentlyDenied,
           },
         });
-        onSpeakText(grantedResult ? `Đã bật quyền ${label}` : `Đã tắt hoặc chưa cấp quyền ${label}`);
+        onSpeakText(key === 'installedApps'
+      ? grantedResult ? 'Đã quét được danh sách ứng dụng trên thiết bị.' : 'Chưa quét được danh sách ứng dụng thực tế.'
+      : grantedResult ? `Đã bật quyền ${label}` : `Đã tắt hoặc chưa cấp quyền ${label}`);
         return;
       } finally {
         window.setTimeout(() => {
@@ -402,15 +406,18 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
       if (bridge) {
         const res = await bridge.getInstalledApps();
         if (res.apps && res.apps.length > 0) {
-          const prevSelected = new Set(apps.filter((a) => a.selected).map((a) => a.packageName));
+          const prevSelectedMap = new Map(apps.map((a) => [a.packageName, a.selected]));
           const prevIconMap = new Map(apps.map((a) => [a.packageName, a.iconBase64]));
+          setProfileScanNote(res.profileScanNote || 'Đã quét danh sách ứng dụng trong hồ sơ Android hiện có quyền truy cập.');
           const realApps = res.apps
             .filter((app) => app.installed !== false)
             .map((app) => ({
               ...app,
               iconBase64: app.iconBase64 || prevIconMap.get(app.packageName),
               installed: true,
-              selected: prevSelected.size > 0 ? prevSelected.has(app.packageName) : Boolean(app.selected),
+              selected: prevSelectedMap.has(app.packageName)
+                ? Boolean(prevSelectedMap.get(app.packageName))
+                : Boolean(app.selected),
             }));
           setFailedIconPkgs({});
           setDraftApps(realApps);
@@ -418,7 +425,13 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
           setScanningApps(false);
           return;
         }
+        setProfileScanNote('Android không trả về ứng dụng nào trong lần quét này. Danh sách cũ được giữ nguyên; chưa xác nhận quét thành công.');
+      } else {
+        setProfileScanNote('Không có cầu nối Android để quét ứng dụng thật. Danh sách cũ được giữ nguyên.');
       }
+      setDraftApps(apps.filter((a) => a.installed));
+    } catch (error) {
+      setProfileScanNote(error instanceof Error ? `Không quét được ứng dụng: ${error.message}` : 'Không quét được ứng dụng trên thiết bị.');
       setDraftApps(apps.filter((a) => a.installed));
     } finally {
       setScanningApps(false);
@@ -940,8 +953,9 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
             </div>
 
             <p className="text-xs app-text-muted">
-              Chỉ hiển thị các app đang cài đặt trên thiết bị. Tích chọn những app muốn đọc thành tiếng rồi bấm Lưu.
+              Chỉ hiển thị ứng dụng Android thực tế được PackageManager/LauncherApps trả về. Tích chọn ứng dụng muốn đọc rồi bấm Lưu.
             </p>
+            {profileScanNote && <p role="status" className="rounded-xl border border-sky-300/50 bg-sky-500/10 px-3 py-2 text-[11px] app-text-muted">{profileScanNote}</p>}
 
             <div className="relative">
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />

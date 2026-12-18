@@ -234,13 +234,13 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const speakButtonPrompts = settings.buttonVoicePromptsEnabled !== false && settings.actionVoiceFeedback;
 
   const depositMethodLabel =
-    order.depositMethod === 'transfer' ? 'Chuyển khoản' : 'Tiền mặt';
+    order.depositMethod === 'transfer' ? 'Chuyển khoản' : order.depositMethod === 'cash' ? 'Tiền mặt' : 'Chưa chọn';
   const remainingMethodLabel =
     order.remainingMethod === 'transfer'
       ? 'Chuyển khoản'
       : order.remainingMethod === 'cod'
         ? 'COD'
-        : 'Tiền mặt';
+        : order.remainingMethod === 'cash' ? 'Tiền mặt' : 'Chưa chọn';
 
   const hasOrderCode = Boolean(order.orderCode?.trim());
   const displayOrderCode = order.orderCode?.trim().startsWith('#')

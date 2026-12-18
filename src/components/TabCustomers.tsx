@@ -236,9 +236,20 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
               matchingForCard.length > 0 &&
               matchingForCard.every((r) => r.syncStatus === 'synced');
             const hasWarrantyEvent = matchingForCard.some((r) => r.type === 'warranty');
+            const matchingOrders = orders.filter((o) => doesRecordBelongToCustomer(o, customer));
+            const latestOrder = [...matchingOrders].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+            const currentDebt = matchingOrders.length
+              ? matchingOrders.reduce((sum, order) => sum + Math.max(0, order.remainingAmount || 0), 0)
+              : Math.max(0, customer.totalDebt || 0);
 
             return (
-              <div key={customer.id} className="app-card app-card-interactive p-5 space-y-4">
+              <div key={customer.id} className={`app-card app-card-interactive p-5 space-y-4 border ${currentDebt > 0 ? 'border-red-500/90 ring-1 ring-red-400/35' : 'border-transparent'}`}>
+                {currentDebt > 0 && (
+                  <div className="flex items-center gap-2 rounded-xl bg-red-500/10 border border-red-500/35 px-3 py-2 text-red-700 dark:text-red-300">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-white font-black">!</span>
+                    <span className="text-xs font-extrabold">CÒN CÔNG NỢ: {formatVND(currentDebt)}</span>
+                  </div>
+                )}
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="text-xs app-text-muted font-semibold">
@@ -252,20 +263,30 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
                     <p className="text-sm font-extrabold font-mono tabular-nums">
                       {formatVND(customer.totalSpent)}
                     </p>
-                    {customer.totalDebt > 0 && (
-                      <p className="text-xs font-mono tabular-nums text-amber-600 dark:text-amber-300 font-bold">
-                        Nợ: {formatVND(customer.totalDebt)}
+                    {currentDebt > 0 && (
+                      <p className="text-xs font-mono tabular-nums text-red-600 dark:text-red-300 font-extrabold">
+                        ! Nợ: {formatVND(currentDebt)}
                       </p>
                     )}
                   </div>
                 </div>
 
-                <div className="app-card-muted p-3.5 text-xs space-y-1">
-                  <p className="font-bold">Máy đã mua: {customer.lastProduct}</p>
-                  <p className="app-text-muted">
-                    Ngày mua: {new Date(customer.lastOrderDate).toLocaleDateString('vi-VN')}
-                    {customer.address ? ` · ${customer.address}` : ''}
-                  </p>
+                <div className="app-card-muted p-3.5 text-xs flex gap-3 items-start">
+                  <div className="w-24 min-h-[112px] shrink-0 rounded-xl overflow-hidden bg-gradient-to-br from-indigo-500 to-fuchsia-500 flex items-center justify-center border border-white/70">
+                    {(latestOrder?.productImage) ? (
+                      <img src={latestOrder.productImage} alt={latestOrder.productName} className="w-full h-full min-h-[112px] object-cover" />
+                    ) : (
+                      <Icon3D name="inventory" size={38} />
+                    )}
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <p className="font-bold">Máy đã mua: {latestOrder?.productName || customer.lastProduct}</p>
+                    <p className="app-text-muted">
+                      Ngày mua: {new Date(latestOrder?.createdAt || customer.lastOrderDate).toLocaleDateString('vi-VN')}
+                      {customer.address ? ` · ${customer.address}` : ''}
+                    </p>
+                    {currentDebt > 0 && <p className="font-extrabold text-red-600 dark:text-red-300">! Chưa thanh toán đủ</p>}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">

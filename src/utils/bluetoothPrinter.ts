@@ -674,7 +674,7 @@ export function buildOrderLinesForEscPos(
         `${isEn ? 'Deposit/Da coc' : 'Da coc'}: ${formatVND(depositAmt).replace('₫', 'd')} (Chuyen khoan${bankSuffix})`
       );
     } else {
-      const methodText = order.depositMethod === 'transfer' ? 'Chuyen khoan' : 'Tien mat';
+      const methodText = order.depositMethod === 'transfer' ? 'Chuyen khoan' : order.depositMethod === 'cash' ? 'Tien mat' : 'Chua chon';
       lines.push(`${isEn ? 'Deposit/Da coc' : 'Da coc'}: ${formatVND(depositAmt).replace('₫', 'd')} (${methodText})`);
     }
   }
@@ -696,7 +696,7 @@ export function buildOrderLinesForEscPos(
           ? 'Chuyen khoan'
           : order.remainingMethod === 'cod'
             ? 'COD'
-            : 'Tien mat';
+            : order.remainingMethod === 'cash' ? 'Tien mat' : 'Chua chon';
       lines.push(`${isEn ? 'Balance/Con lai' : 'Con lai'}: ${formatVND(remainingAmt).replace('₫', 'd')} (${methodText})`);
     }
   }

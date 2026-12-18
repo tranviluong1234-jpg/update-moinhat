@@ -75,6 +75,8 @@ interface TabWebProps {
   miniBrowserRef: React.RefObject<AssistantMiniBrowserHandle | null>;
   activeEmbed: ActiveEmbedState | null;
   onSetActiveEmbed: React.Dispatch<React.SetStateAction<ActiveEmbedState | null>>;
+  bottomNavHidden?: boolean;
+  onUserScroll?: () => void;
 }
 
 const AUTO_HIDE_AFTER_END_MS = 10_000;
@@ -87,6 +89,8 @@ export const TabWeb: React.FC<TabWebProps> = ({
   miniBrowserRef,
   activeEmbed,
   onSetActiveEmbed,
+  bottomNavHidden = false,
+  onUserScroll,
 }) => {
   const [playerState, setPlayerState] = useState<MediaPlayerState>(() =>
     getMediaPlayerState()
@@ -962,9 +966,6 @@ export const TabWeb: React.FC<TabWebProps> = ({
                     />
                     <div className="flex-1 min-w-0 space-y-1">
                       <p className="text-sm font-extrabold truncate">{place.name}</p>
-                      <p className="text-xs font-bold text-amber-600 dark:text-amber-300">
-                        ★ {place.rating} · {place.reviews}
-                      </p>
                       <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                         {place.status}
                       </p>
@@ -1061,6 +1062,8 @@ export const TabWeb: React.FC<TabWebProps> = ({
         open={showMiniBrowser}
         isTabActive={isTabActive}
         fullScreenMode
+        bottomNavHidden={bottomNavHidden}
+        onContentScroll={onUserScroll}
         onClose={onCloseMiniBrowser}
         onStatusToast={(msg) =>
           showFloatingToast({

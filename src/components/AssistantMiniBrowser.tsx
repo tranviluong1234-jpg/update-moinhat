@@ -110,6 +110,8 @@ interface AssistantMiniBrowserProps {
   open: boolean;
   isTabActive?: boolean;
   fullScreenMode?: boolean;
+  bottomNavHidden?: boolean;
+  onContentScroll?: () => void;
   onClose: () => void;
   onStatusToast?: (msg: string) => void;
 }
@@ -201,7 +203,7 @@ function isDirectWebViewSource(source: BrowserSourceId): boolean {
 export const AssistantMiniBrowser = forwardRef<
   AssistantMiniBrowserHandle,
   AssistantMiniBrowserProps
->(({ open, isTabActive = true, fullScreenMode = false, onClose, onStatusToast }, ref) => {
+>(({ open, isTabActive = true, fullScreenMode = false, bottomNavHidden = false, onContentScroll, onClose, onStatusToast }, ref) => {
   const [tabs, setTabs] = useState<BrowserTabState[]>(() => [createEmptyTab('all')]);
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
   const [expanded, setExpanded] = useState(true);
@@ -225,6 +227,10 @@ export const AssistantMiniBrowser = forwardRef<
   const [iframeLoading, setIframeLoading] = useState(false);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const onContentScrollRef = useRef(onContentScroll);
+  useEffect(() => {
+    onContentScrollRef.current = onContentScroll;
+  }, [onContentScroll]);
   const voiceRecRef = useRef<BrowserSpeechRecLike | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const lastOpenedUrlKeyRef = useRef<string>('');
@@ -308,6 +314,8 @@ export const AssistantMiniBrowser = forwardRef<
                 ) || prev.label,
             }));
           }
+        } else if (payload.event === 'scroll') {
+          onContentScrollRef.current?.();
         } else if (payload.event === 'ssl_error' || payload.event === 'error') {
           setNativeAlert({
             kind: payload.event,
@@ -1385,7 +1393,7 @@ export const AssistantMiniBrowser = forwardRef<
       }}
       className={`app-card overflow-hidden flex flex-col border border-white/60 shadow-[0_18px_48px_rgba(37,99,235,0.18)] transition-all duration-200 ${
         fullScreenMode
-          ? 'h-[calc(100dvh-112px)] min-h-[420px]'
+          ? bottomNavHidden ? 'h-[100dvh] min-h-[420px]' : 'h-[calc(100dvh-112px)] min-h-[420px]'
           : expanded
             ? 'h-[76dvh] min-h-[420px]'
             : 'h-[56dvh] min-h-[380px]'
@@ -1847,7 +1855,7 @@ export const AssistantMiniBrowser = forwardRef<
       )}
 
       {/* 6. Main content viewport */}
-      <div className="flex-1 min-h-0 overflow-y-auto relative bg-white/35 dark:bg-slate-950/35">
+      <div onScroll={onContentScroll} className="flex-1 min-h-0 overflow-y-auto relative bg-white/35 dark:bg-slate-950/35">
         {/* Offline recovery state */}
         {!isOnline ? (
           <div className="p-6 flex flex-col items-center justify-center text-center gap-3 min-h-[260px]">

@@ -502,6 +502,8 @@ export default function App() {
   const bottomNavRef = useRef<HTMLElement>(null);
   const [bottomBarHeight, setBottomBarHeight] = useState(86);
   const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [webNavHidden, setWebNavHidden] = useState(false);
+  const webNavIdleTimerRef = useRef<number | null>(null);
   const [exitToastVisible, setExitToastVisible] = useState(false);
 
   const activeTabRef = useRef<TabId>(activeTab);
@@ -529,7 +531,6 @@ export default function App() {
   };
 
   const [tabSlideDir, setTabSlideDir] = useState<'left' | 'right' | null>(null);
-  const [swipeDragX, setSwipeDragX] = useState(0);
   const swipeTouchRef = useRef<{
     active: boolean;
     handled: boolean;
@@ -591,7 +592,12 @@ export default function App() {
     swipeTouchRef.current.active = false;
     swipeTouchRef.current.locked = 'none';
     swipeTouchRef.current.target = null;
-    setSwipeDragX(0);
+    const main = mainScrollRef.current;
+    if (main) {
+      main.style.transform = '';
+      main.style.transition = '';
+      main.style.willChange = '';
+    }
   };
 
   const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
@@ -637,6 +643,10 @@ export default function App() {
       resetSwipeGesture();
       return;
     }
+    if (mainScrollRef.current) {
+      mainScrollRef.current.style.transition = 'none';
+      mainScrollRef.current.style.willChange = 'transform';
+    }
     swipeTouchRef.current = {
       active: true,
       handled: false,
@@ -665,7 +675,12 @@ export default function App() {
       } else {
         s.locked = 'y';
         s.active = false;
-        setSwipeDragX(0);
+        const main = mainScrollRef.current;
+        if (main) {
+          main.style.transform = '';
+          main.style.transition = '';
+          main.style.willChange = '';
+        }
         return;
       }
     }
@@ -675,8 +690,11 @@ export default function App() {
     const atStartEdge = currIdx <= 0 && dx > 0;
     const atEndEdge = currIdx >= tabs.length - 1 && dx < 0;
     const damp = atStartEdge || atEndEdge ? 0.14 : 0.34;
-    const clamped = Math.max(-38, Math.min(38, Math.round(dx * damp)));
-    setSwipeDragX(clamped);
+    const clamped = Math.max(-38, Math.min(38, dx * damp));
+    // Update the compositor transform directly. Avoid React state updates on every
+    // touchmove, which rerender the entire business dashboard and cause swipe jank.
+    const main = mainScrollRef.current;
+    if (main) main.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
   };
 
   const handleMainTouchEnd = () => {
@@ -688,7 +706,12 @@ export default function App() {
     s.active = false;
     s.locked = 'none';
     s.target = null;
-    setSwipeDragX(0);
+    const main = mainScrollRef.current;
+    if (main) {
+      main.style.transform = '';
+      main.style.transition = '';
+      main.style.willChange = '';
+    }
 
     if (!wasActive || !wasLockedX || alreadyHandled) return;
     if (Math.abs(dx) < TAB_SWIPE_THRESHOLD_PX) return;
@@ -701,6 +724,36 @@ export default function App() {
     handleSelectTab(tabs[nextIdx].id);
     window.setTimeout(() => setTabSlideDir(null), 240);
   };
+
+  const handleWebContentScroll = () => {
+    if (activeTabRef.current !== 'web') return;
+    setWebNavHidden(true);
+    if (webNavIdleTimerRef.current !== null) {
+      window.clearTimeout(webNavIdleTimerRef.current);
+    }
+    webNavIdleTimerRef.current = window.setTimeout(() => {
+      setWebNavHidden(false);
+      webNavIdleTimerRef.current = null;
+    }, 420);
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'web') {
+      setWebNavHidden(false);
+      if (webNavIdleTimerRef.current !== null) {
+        window.clearTimeout(webNavIdleTimerRef.current);
+        webNavIdleTimerRef.current = null;
+      }
+      return;
+    }
+    const onScroll = () => handleWebContentScroll();
+    window.addEventListener('scroll', onScroll, true);
+    return () => window.removeEventListener('scroll', onScroll, true);
+  }, [activeTab]);
+
+  useEffect(() => () => {
+    if (webNavIdleTimerRef.current !== null) window.clearTimeout(webNavIdleTimerRef.current);
+  }, []);
 
   const handleSelectTab = (tabId: TabId) => {
     const prevTab = activeTabRef.current;
@@ -1758,6 +1811,54 @@ export default function App() {
     speak(text);
   };
 
+  const handleGlobalAlertAction = async (actionId: string) => {
+    if (actionId === 'open_key_settings') {
+      setOpenKeyGuideTrigger((v) => v + 1);
+      setActiveTab('settings');
+      setGlobalAlert(null);
+    } else if (actionId === 'use_offline') {
+      setGlobalAlert(null);
+      speakAction('Em đã chuyển sang chế độ Offline cho anh rồi nhé.');
+    } else if (actionId === 'grant_mic') {
+      const micRes = await getBridge()?.requestMicrophonePermission?.().catch(() => null);
+      const ok = isNativeAndroid() ? Boolean(micRes?.granted) : await requestAecMicrophone();
+      setGlobalAlert(null);
+      if (ok) speakAction('Đã cấp quyền Micro thành công.');
+    } else if (actionId === 'grant_notif') {
+      const bridge = getBridge();
+      if (bridge) {
+        await bridge.requestPostNotificationsPermission?.().catch(() => {});
+        await bridge.requestNotificationAccess().catch(() => {});
+      } else {
+        try {
+          if (typeof Notification !== 'undefined') await Notification.requestPermission();
+        } catch { /* Ignore unsupported browser permission prompt. */ }
+      }
+      setActiveTab('notifications');
+      setGlobalAlert(null);
+    } else if (actionId === 'go_customers') {
+      setActiveTab('customers');
+      setGlobalAlert(null);
+    } else {
+      setGlobalAlert(null);
+    }
+  };
+
+  const showGlobalAlertInCapsule = (alert: GlobalErrorAlert) => {
+    setGlobalAlert(alert);
+    showFloatingToast({
+      severity: alert.severity,
+      title: alert.title,
+      message: alert.message,
+      details: alert.message,
+      actions: (alert.actions || []).map((action) => ({
+        label: action.label,
+        primary: action.primary,
+        onClick: () => { void handleGlobalAlertAction(action.actionId); },
+      })),
+    });
+  };
+
   const reportAppError = (kind: GlobalErrorAlert['kind'], customMsg?: string) => {
     const speakErrThrottled = (spoken: string) => {
       const now = Date.now();
@@ -1814,7 +1915,7 @@ export default function App() {
         message: msg,
         source: 'microphone',
       });
-      setGlobalAlert({
+      showGlobalAlertInCapsule({
         id: `err-${Date.now()}`,
         kind,
         severity: 'error',
@@ -1838,7 +1939,7 @@ export default function App() {
         message: msg,
         source: 'notifications',
       });
-      setGlobalAlert({
+      showGlobalAlertInCapsule({
         id: `err-${Date.now()}`,
         kind,
         severity: 'error',
@@ -1946,18 +2047,16 @@ export default function App() {
     const timer = window.setTimeout(() => {
       const msg = `Anh hay giao hàng giờ này, hôm nay có ${pendingToday} đơn cần giao`;
       if (settings.assistantEnabled) speak(msg);
-      setGlobalAlert((cur) =>
-        cur
-          ? cur
-          : {
-              id: `habit-${Date.now()}`,
-              kind: 'habit_reminder',
-              severity: 'info',
-              title: `💡 Nhắc thói quen giao hàng (${targetHour}h)`,
-              message: msg,
-              actions: [{ label: 'Xem khách & đơn', actionId: 'go_customers', primary: true }],
-            }
-      );
+      if (!globalAlert) {
+        showGlobalAlertInCapsule({
+          id: `habit-${Date.now()}`,
+          kind: 'habit_reminder',
+          severity: 'info',
+          title: `💡 Nhắc thói quen giao hàng (${targetHour}h)`,
+          message: msg,
+          actions: [{ label: 'Xem khách & đơn', actionId: 'go_customers', primary: true }],
+        });
+      }
     }, 4500);
 
     return () => window.clearTimeout(timer);
@@ -2320,10 +2419,13 @@ export default function App() {
       humidity: forecast.humidity,
       windKmh: forecast.windKmh,
       willRainSoon: forecast.isHeavyRainOrStorm,
-      summary: forecast.isHeavyRainOrStorm
+      summary: `${forecast.isHeavyRainOrStorm
         ? forecast.speechMessage
-        : `Chưa có cảnh báo mưa bão tại ${forecast.city}. ${forecast.condition}, ${forecast.tempC}°C.`,
+        : `Chưa có cảnh báo mưa bão tại ${forecast.city}. ${forecast.condition}, ${forecast.tempC}°C. Nguồn: ${forecast.sourceName || 'Open-Meteo'}.${forecast.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh trực tiếp.' : ''}`}`,
       checkedAt: new Date().toISOString(),
+      fromCache: forecast.fromCache,
+      dataNote: forecast.fromCache ? 'Dữ liệu đã lưu ngoại tuyến; chưa xác minh mới nhất.' : undefined,
+      sourceName: forecast.sourceName,
     });
 
     if (forecast.isHeavyRainOrStorm) {
@@ -2461,6 +2563,7 @@ export default function App() {
       const first = expiring[0];
       const msg = `Hôm nay / sắp tới có ${expiring.length} máy đến hạn bảo hành (gần nhất: ${first.order.customerName} - ${first.order.productName}, hết hạn ${first.expiryDisplay}).`;
       setCalendarToast(msg);
+      showFloatingToast({ severity: 'warning', title: 'Nhắc bảo hành', message: msg, details: msg });
       window.setTimeout(() => {
         if (settings.assistantEnabled) speak(msg);
       }, 3200);
@@ -2510,6 +2613,7 @@ export default function App() {
     if (batch.syncedCount > 0) {
       const msg = `Đã đồng bộ ${batch.syncedCount} sự kiện lên Google Lịch: ${batch.syncedSummaries.join(', ')}.`;
       setCalendarToast(msg);
+      showFloatingToast({ severity: 'success', title: 'Google Lịch', message: msg, details: msg });
       window.setTimeout(() => {
         setCalendarToast((cur) => (cur === msg ? null : cur));
       }, 6500);
@@ -2536,9 +2640,28 @@ export default function App() {
     ].filter(Boolean);
 
     if (!getGoogleAccessToken()) {
-      setCalendarToast(
-        `Đã lưu lịch đơn #${savedOrder.orderCode}: ${labelParts.join(' & ')}. Đăng nhập Google để tự động đồng bộ lên Google Lịch.`
-      );
+      const msg = `Đã lưu lịch đơn #${savedOrder.orderCode}: ${labelParts.join(' & ')}. Đăng nhập Google để tự động đồng bộ lên Google Lịch.`;
+      setCalendarToast(msg);
+      showFloatingToast({
+        severity: 'info',
+        title: 'Lịch giao máy & bảo hành',
+        message: msg,
+        details: msg,
+        actions: [{
+          label: 'Đăng nhập Google',
+          primary: true,
+          onClick: () => {
+            void googleSignIn().then(async (res) => {
+              setGoogleProfile(res.profile);
+              setGoogleAccessReady(true);
+              setSettings((prev) => ({ ...prev, ownerName: res.profile.displayName || prev.ownerName, googleEmail: res.profile.email || prev.googleEmail }));
+              await flushPendingCalendarReminders();
+            }).catch((err: unknown) => {
+              showFloatingToast({ severity: 'error', title: 'Google Lịch', message: err instanceof Error ? err.message : 'Chưa hoàn tất đăng nhập Google.' });
+            });
+          },
+        }],
+      });
       return;
     }
 
@@ -2553,9 +2676,9 @@ export default function App() {
 
     if (batch.authRequired) {
       setGoogleAccessReady(false);
-      setCalendarToast(
-        `Đã lưu lịch đơn #${savedOrder.orderCode}: ${labelParts.join(' & ')}. Phiên Google đã hết hạn, bấm Đăng nhập Google để đồng bộ.`
-      );
+      const msg = `Đã lưu lịch đơn #${savedOrder.orderCode}: ${labelParts.join(' & ')}. Phiên Google đã hết hạn, bấm Đăng nhập Google để đồng bộ.`;
+      setCalendarToast(msg);
+      showFloatingToast({ severity: 'warning', title: 'Phiên Google hết hạn', message: msg, details: msg, actions: [{ label: 'Mở Cài đặt', primary: true, onClick: () => handleSelectTab('settings') }] });
       return;
     }
 
@@ -2566,6 +2689,7 @@ export default function App() {
     if (batch.syncedCount > 0) {
       const msg = `Đã lưu & đồng bộ Google Lịch đơn #${savedOrder.orderCode}: ${batch.syncedSummaries.join(' & ')}.`;
       setCalendarToast(msg);
+      showFloatingToast({ severity: 'success', title: 'Google Lịch', message: msg, details: msg });
       if (settings.buttonVoicePromptsEnabled !== false) {
         window.setTimeout(() => {
           setCalendarToast((cur) => (cur === msg ? null : cur));
@@ -2573,6 +2697,7 @@ export default function App() {
       }
     } else if (batch.errorMessage) {
       setCalendarToast(batch.errorMessage);
+      showFloatingToast({ severity: 'warning', title: 'Google Lịch chưa đồng bộ', message: batch.errorMessage, details: batch.errorMessage });
     }
   };
 
@@ -3357,6 +3482,13 @@ export default function App() {
     opts?: { skipJsTts?: boolean; logLine?: string }
   ) => {
     upsertNotificationHistoryLog(item, { logLine: opts?.logLine });
+    const capsuleMessage = [item.sender, item.message].filter(Boolean).join(': ');
+    showFloatingToast({
+      severity: 'info',
+      title: item.appName || 'Thông báo mới',
+      message: capsuleMessage || 'Có thông báo mới.',
+      details: capsuleMessage || 'Có thông báo mới.',
+    });
 
     const proactiveCandidate = analyzeNotificationForProactivePrompt(
       item,
@@ -3764,18 +3896,16 @@ export default function App() {
         onTouchMove={handleMainTouchMove}
         onTouchEnd={handleMainTouchEnd}
         onTouchCancel={resetSwipeGesture}
-        style={
-          swipeDragX !== 0
-            ? { transform: `translate3d(${swipeDragX}px, 0, 0)`, transition: 'none' }
-            : undefined
-        }
-        className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-visible max-w-7xl w-full mx-auto px-3 md:px-6 ${
-          settings.weatherAlertEnabled
-            ? 'pt-[max(40px,calc(env(safe-area-inset-top)+34px))]'
-            : activeTab === 'assistant'
-              ? 'pt-2 sm:pt-3'
-              : 'pt-2.5 sm:pt-3.5'
-        } lg:py-7 ${
+        onScroll={activeTab === 'web' ? handleWebContentScroll : undefined}
+        className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-visible w-full mx-auto ${activeTab === 'web' ? 'max-w-none px-0 pt-0' : 'max-w-7xl px-3 md:px-6'} ${
+          activeTab === 'web'
+            ? 'pt-0'
+            : settings.weatherAlertEnabled
+              ? 'pt-[max(40px,calc(env(safe-area-inset-top)+34px))]'
+              : activeTab === 'assistant'
+                ? 'pt-2 sm:pt-3'
+                : 'pt-2.5 sm:pt-3.5'
+        } ${activeTab === 'web' ? 'lg:py-0' : 'lg:py-7'} ${
           tabSlideDir === 'left'
             ? 'tab-slide-left'
             : tabSlideDir === 'right'
@@ -3920,8 +4050,9 @@ export default function App() {
               onQuickCreateOrder={(item) => {
                 setOrderPrefill({
                   productName: item.name,
-                  productImage: item.imageUrl,
+                  productImage: item.imageUrl || item.imageUrls?.[0],
                   totalPrice: item.price,
+                  warranty: item.warranty || '',
                 });
                 handleSelectTab('orders');
               }}
@@ -4178,6 +4309,8 @@ export default function App() {
               miniBrowserRef={miniBrowserRef}
               activeEmbed={activeEmbed}
               onSetActiveEmbed={setActiveEmbed}
+              bottomNavHidden={webNavHidden}
+              onUserScroll={handleWebContentScroll}
             />
           </div>
         )}
@@ -4314,7 +4447,7 @@ export default function App() {
         {/* Bottom spacer reserving fixed bottom tab bar height + 14px protruding center orb */}
         <div
           className="lg:hidden shrink-0 pointer-events-none"
-          style={{ height: `${keyboardOffset > 100 ? Math.min(keyboardOffset + 24, 340) : bottomBarHeight + 24}px` }}
+          style={{ height: `${keyboardOffset > 100 ? Math.min(keyboardOffset + 24, 340) : activeTab === 'web' && webNavHidden ? 0 : bottomBarHeight + 24}px` }}
           aria-hidden="true"
         />
       </main>
@@ -4325,7 +4458,7 @@ export default function App() {
         style={{ position: 'fixed', left: 0, right: 0, bottom: 0 }}
         aria-hidden={keyboardOffset > 100}
         className={`lg:hidden z-40 min-h-[78px] bg-white/80 text-slate-900 backdrop-blur-2xl border-t border-white/85 rounded-t-[24px] shadow-[0_-8px_32px_rgba(79,70,229,0.16),inset_0_1.5px_1px_rgba(255,255,255,0.9)] px-[2px] pt-[5px] pb-[max(5px,env(safe-area-inset-bottom))] transition-transform duration-150 overflow-visible ${
-          keyboardOffset > 100 ? 'translate-y-full pointer-events-none' : 'translate-y-0'
+          keyboardOffset > 100 || (activeTab === 'web' && webNavHidden) ? 'translate-y-full pointer-events-none' : 'translate-y-0'
         }`}
       >
         <div className="flex items-stretch justify-between w-full gap-[2px] sm:gap-[4px]">
@@ -4419,54 +4552,6 @@ export default function App() {
           })}
         </div>
       </nav>
-
-      {/* Calendar Warranty & Delivery Toast */}
-      {calendarToast && (
-        <div className="fixed top-20 left-4 z-50 max-w-sm app-card p-3.5 space-y-2.5 shadow-2xl">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-extrabold">
-              <Icon3D name="calendar" size={28} />
-              <span>Google Lịch Giao Máy &amp; Bảo Hành</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCalendarToast(null)}
-              aria-label="Đóng thông báo lịch"
-              className="btn-glass-secondary px-2 py-0.5 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Đóng</span>
-            </button>
-          </div>
-          <p className="text-xs font-semibold leading-relaxed">{calendarToast}</p>
-          {(!googleAccessReady || !getGoogleAccessToken()) &&
-            calendarReminders.some((r) => !r.googleEventId && r.syncStatus !== 'synced') && (
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const res = await googleSignIn();
-                    setGoogleProfile(res.profile);
-                    setGoogleAccessReady(true);
-                    setSettings((prev) => ({
-                      ...prev,
-                      ownerName: res.profile.displayName || prev.ownerName,
-                      googleEmail: res.profile.email || prev.googleEmail,
-                    }));
-                    await flushPendingCalendarReminders();
-                  } catch (err: unknown) {
-                    setCalendarToast(
-                      err instanceof Error ? err.message : 'Chưa hoàn tất đăng nhập Google.'
-                    );
-                  }
-                }}
-                className="w-full min-h-[38px] px-3 rounded-xl bg-white text-[#1f1f1f] border border-[#747775] hover:bg-slate-50 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <span>Đăng nhập Google &amp; Đồng bộ ngay</span>
-              </button>
-            )}
-        </div>
-      )}
 
       {/* Explicit Confirmation Modal Before Updating Already-Synced Google Calendar Events */}
       {pendingCalendarPatchConfirm && pendingCalendarPatchConfirm.length > 0 && (
@@ -4565,10 +4650,11 @@ export default function App() {
                     address: alertData.address || '',
                     productName: alertData.productHint || '',
                     depositAmount: alertData.amount,
-                    depositMethod: alertData.source === 'bank' ? 'transfer' : 'cash',
+                    depositMethod: alertData.source === 'bank' ? 'transfer' : undefined,
                     bankName: alertData.bankName,
-                    autoFillNotice:
-                      'Máy gì, giá bao nhiêu anh? (Đã điền sẵn khách, tiền cọc & chuyển khoản)',
+                    autoFillNotice: alertData.source === 'bank'
+                      ? 'Máy gì, giá bao nhiêu anh? (Đã điền khách và khoản cọc chuyển khoản từ thông báo ngân hàng)'
+                      : 'Máy gì, giá bao nhiêu anh? (Đã điền khách và khoản cọc; anh chọn phương thức nhận tiền)',
                   });
                   setActiveTab('orders');
                   speak('Máy gì, giá bao nhiêu anh?');
@@ -4872,93 +4958,6 @@ export default function App() {
                 <span>Lưu JPG</span>
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* Global Spoken Error / Warning Liquid Glass Bubble (API Key, WiFi, Mic, Notif, Habit) */}
-      {globalAlert && (
-        <div className="fixed top-20 right-3 left-3 sm:left-auto sm:w-[400px] z-50">
-          <div
-            className={`app-card p-4 space-y-3 shadow-2xl border-2 backdrop-blur-xl ${
-              globalAlert.severity === 'error'
-                ? 'bg-rose-500/20 border-rose-400/80 text-rose-950 dark:text-rose-100'
-                : globalAlert.severity === 'warning'
-                  ? 'bg-amber-400/25 border-amber-300/90 text-amber-950 dark:text-amber-100'
-                  : globalAlert.severity === 'success'
-                    ? 'bg-emerald-500/20 border-emerald-400/80 text-emerald-950 dark:text-emerald-100'
-                    : 'bg-violet-500/20 border-violet-300/80 text-slate-900 dark:text-white'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="space-y-1">
-                <p className="text-sm font-extrabold">{globalAlert.title}</p>
-                <p className="text-xs font-semibold leading-relaxed">{globalAlert.message}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setGlobalAlert(null)}
-                aria-label="Đóng cảnh báo"
-                className="btn-glass-secondary px-2 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-                <span>Đóng</span>
-              </button>
-            </div>
-
-            {globalAlert.actions && globalAlert.actions.length > 0 && (
-              <div className="flex flex-wrap gap-2">
-                {globalAlert.actions.map((act) => (
-                  <button
-                    key={act.actionId}
-                    type="button"
-                    onClick={async () => {
-                      if (act.actionId === 'open_key_settings') {
-                        setOpenKeyGuideTrigger((v) => v + 1);
-                        setActiveTab('settings');
-                        setGlobalAlert(null);
-                      } else if (act.actionId === 'use_offline') {
-                        setGlobalAlert(null);
-                        speakAction('Em đã chuyển sang chế độ Offline cho anh rồi nhé.');
-                      } else if (act.actionId === 'grant_mic') {
-                        const micRes = await getBridge()?.requestMicrophonePermission?.().catch(() => null);
-                        const ok = isNativeAndroid()
-                          ? Boolean(micRes?.granted)
-                          : await requestAecMicrophone();
-                        setGlobalAlert(null);
-                        if (ok) speakAction('Đã cấp quyền Micro thành công.');
-                      } else if (act.actionId === 'grant_notif') {
-                        const bridge = getBridge();
-                        if (bridge) {
-                          await bridge.requestPostNotificationsPermission?.().catch(() => {});
-                          await bridge.requestNotificationAccess().catch(() => {});
-                        } else {
-                          try {
-                            if (typeof Notification !== 'undefined') {
-                              await Notification.requestPermission();
-                            }
-                          } catch {
-                            // Ignore
-                          }
-                        }
-                        setActiveTab('notifications');
-                        setGlobalAlert(null);
-                      } else if (act.actionId === 'go_customers') {
-                        setActiveTab('customers');
-                        setGlobalAlert(null);
-                      } else {
-                        setGlobalAlert(null);
-                      }
-                    }}
-                    className={`${
-                      act.primary ? 'btn-glass-3d' : 'btn-glass-secondary'
-                    } min-h-[34px] px-3 text-xs font-extrabold cursor-pointer`}
-                  >
-                    {act.label}
-                  </button>
-                ))}
-              </div>
-            )}
           </div>
         </div>
       )}

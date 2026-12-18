@@ -253,7 +253,7 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
                         <span aria-hidden="true">·</span>
                         <span>{new Date(order.createdAt).toLocaleDateString('vi-VN')}</span>
                         <span aria-hidden="true">·</span>
-                        <span>{order.depositMethod === 'transfer' ? order.bankName || 'Chuyển khoản' : 'Tiền mặt'}</span>
+                        <span>{order.depositMethod === 'transfer' ? order.bankName || 'Chuyển khoản' : order.depositMethod === 'cash' ? 'Tiền mặt' : 'Chưa chọn'}</span>
                       </div>
                       <p className="font-bold text-sm truncate mt-0.5">
                         {order.customerName} — {order.productName}

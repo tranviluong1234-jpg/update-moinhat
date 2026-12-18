@@ -182,7 +182,7 @@ export function serializeDatabaseToCsv(snapshot: LocalDatabaseSnapshot): string 
         o.totalPrice,
         o.depositAmount,
         o.remainingAmount,
-        `${o.depositMethod === 'transfer' ? o.bankName || 'Chuyển khoản' : 'Tiền mặt'} | ${o.deliveryDate}`,
+        `${o.depositMethod === 'transfer' ? o.bankName || 'Chuyển khoản' : o.depositMethod === 'cash' ? 'Tiền mặt' : 'Chưa chọn'} | ${o.deliveryDate}`,
       ]
         .map(escapeCsvCell)
         .join(',')

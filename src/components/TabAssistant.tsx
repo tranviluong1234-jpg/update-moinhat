@@ -112,6 +112,8 @@ import {
 } from '../services/mediaPlayerStore';
 import {
   lookupLotteryPublic,
+  lookupNewsRss,
+  lookupOpenKnowledge,
   lookupMoviePublic,
   lookupMusicPublic,
   lookupPlacesPublic,
@@ -1009,19 +1011,42 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
   const buildOrderPayloadFromDraft = (
     draft: VoiceOrderDraft
   ): Omit<Order, 'id' | 'orderCode' | 'createdAt' | 'status'> => {
-    const remainingAmount = Math.max(
-      0,
-      draft.totalPrice + draft.shippingFee - draft.depositAmount
-    );
-    const matchedBank =
-      VIETNAMESE_BANKS.find(
-        (b) =>
-          (draft.bankName &&
-            stripAccentsLower(b.shortName).includes(stripAccentsLower(draft.bankName))) ||
-          b.id === savedBank.bankId
-      ) || VIETNAMESE_BANKS[0];
-
+    const remainingAmount = Math.max(0, draft.totalPrice + draft.shippingFee - draft.depositAmount);
+    const matchedBank = draft.bankName
+      ? VIETNAMESE_BANKS.find((bank) =>
+          stripAccentsLower(bank.shortName).includes(stripAccentsLower(draft.bankName || '')) ||
+          stripAccentsLower(bank.fullName).includes(stripAccentsLower(draft.bankName || ''))
+        )
+      : undefined;
     const usesTransfer = draft.depositMethod === 'transfer' || draft.remainingMethod === 'transfer';
+
+    const paymentDeposit = draft.depositAmount > 0 && draft.depositMethod
+      ? draft.depositMethod === 'transfer'
+        ? {
+            method: 'transfer' as const,
+            amount: draft.depositAmount,
+            bankName: draft.bankName || undefined,
+            bankCode: matchedBank?.code,
+            bankLogo: matchedBank?.logo,
+            accountNumber: draft.bankAccountNumber || undefined,
+            accountName: draft.bankAccountOwner || undefined,
+          }
+        : { method: 'cash' as const, amount: draft.depositAmount }
+      : undefined;
+
+    const paymentRemaining = remainingAmount > 0 && draft.remainingMethod
+      ? draft.remainingMethod === 'transfer'
+        ? {
+            method: 'transfer' as const,
+            amount: remainingAmount,
+            bankName: draft.bankName || undefined,
+            bankCode: matchedBank?.code,
+            bankLogo: matchedBank?.logo,
+            accountNumber: draft.bankAccountNumber || undefined,
+            accountName: draft.bankAccountOwner || undefined,
+          }
+        : { method: 'cash' as const, amount: remainingAmount }
+      : undefined;
 
     return {
       customerName: draft.customerName || 'Khách mới',
@@ -1036,38 +1061,12 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       remainingAmount,
       remainingMethod: draft.remainingMethod,
       deliveryDate: draft.deliveryDate,
-      bankId: usesTransfer ? matchedBank.id : undefined,
-      bankName: usesTransfer ? draft.bankName || matchedBank.shortName : undefined,
-      bankAccountNumber: usesTransfer ? draft.bankAccountNumber || savedBank.accountNumber : undefined,
-      bankAccountOwner: usesTransfer ? draft.bankAccountOwner || savedBank.accountOwner : undefined,
-      paymentDeposit:
-        draft.depositAmount > 0
-          ? draft.depositMethod === 'transfer'
-            ? {
-                method: 'transfer',
-                amount: draft.depositAmount,
-                bankName: draft.bankName || matchedBank.shortName,
-                bankCode: matchedBank.code,
-                bankLogo: matchedBank.logo,
-                accountNumber: draft.bankAccountNumber || savedBank.accountNumber,
-                accountName: draft.bankAccountOwner || savedBank.accountOwner,
-              }
-            : { method: 'cash', amount: draft.depositAmount }
-          : undefined,
-      paymentRemaining:
-        remainingAmount > 0
-          ? draft.remainingMethod === 'transfer'
-            ? {
-                method: 'transfer',
-                amount: remainingAmount,
-                bankName: draft.bankName || matchedBank.shortName,
-                bankCode: matchedBank.code,
-                bankLogo: matchedBank.logo,
-                accountNumber: draft.bankAccountNumber || savedBank.accountNumber,
-                accountName: draft.bankAccountOwner || savedBank.accountOwner,
-              }
-            : { method: 'cash', amount: remainingAmount }
-          : undefined,
+      bankId: usesTransfer ? matchedBank?.id : undefined,
+      bankName: usesTransfer ? draft.bankName || undefined : undefined,
+      bankAccountNumber: usesTransfer ? draft.bankAccountNumber || undefined : undefined,
+      bankAccountOwner: usesTransfer ? draft.bankAccountOwner || undefined : undefined,
+      paymentDeposit,
+      paymentRemaining,
       warranty: draft.warranty,
       notes: draft.notes,
     };
@@ -1154,7 +1153,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     const depText =
       draft.depositAmount > 0
         ? `cọc ${formatVNMoneySpeech(draft.depositAmount)}${
-            draft.depositMethod === 'transfer' ? ' chuyển khoản' : ' tiền mặt'
+            draft.depositMethod === 'transfer' ? ' chuyển khoản' : draft.depositMethod === 'cash' ? ' tiền mặt' : ' chưa chọn phương thức nhận cọc'
           }`
         : 'không cọc';
     const spoken = `Đơn hàng: ${draft.customerName || 'Khách mới'}, ${draft.productName}, giá ${formatVNMoneySpeech(
@@ -1355,6 +1354,80 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       const localIntent = detectLocalIntent(text, customers);
+
+      if (localIntent?.kind === 'news_query') {
+        setLoading(true);
+        setShowMiniBrowser(true);
+        onNavigateTab('web');
+        try {
+          const news = await lookupNewsRss(localIntent.query);
+          if (news.ok && news.items.length > 0) {
+            const newsText = news.items.map((item, index) => `${index + 1}. ${item.title}${item.description ? `\n${item.description}` : ''}\nNguồn: ${item.source}`).join('\n\n');
+            const sourceWarning = news.sourceErrors.length ? `\n\nLưu ý: một số nguồn RSS không phản hồi: ${news.sourceErrors.join('; ')}.` : '';
+            onAddMessage({
+              id: `msg-${Date.now()}-rss`,
+              role: 'assistant',
+              text: `Tin công khai từ RSS${localIntent.query ? ` về ${localIntent.query}` : ''}:${news.fromCache ? ' (dữ liệu đã lưu, chưa xác minh bản mới nhất)' : ''}\n\n${newsText}${sourceWarning}`,
+              timestamp: new Date().toISOString(),
+              mediaOptions: news.items.map((item, index) => ({ id: `rss-${index}`, label: `${item.source}: ${item.title.slice(0, 52)}`, url: item.url })),
+              actionSummary: `Đọc ${news.items.length} tin RSS`,
+              webQuery: localIntent.query || 'tin mới nhất',
+            });
+            if (settings.assistantReadAloud) speakAndGlow(sanitizeTextForTts(`Có ${news.items.length} tin RSS. ${news.items.slice(0, 3).map((item) => item.title).join('. ')}`, 420), false);
+          } else {
+            const message = 'Hiện chưa lấy được bản tin RSS phù hợp từ các nguồn công khai. Em không tự tạo tin; anh có thể mở trang tin để kiểm tra trực tiếp.';
+            onAddMessage({
+              id: `msg-${Date.now()}-rss-empty`,
+              role: 'assistant',
+              text: message,
+              timestamp: new Date().toISOString(),
+              mediaOptions: [
+                { id: 'rss-gov', label: 'Báo Chính phủ', url: 'https://baochinhphu.vn/' },
+                { id: 'rss-vne', label: 'VnExpress', url: 'https://vnexpress.net/' },
+              ],
+              actionSummary: 'Nguồn RSS chưa trả dữ liệu',
+            });
+            if (settings.assistantReadAloud) speakAndGlow(message, false);
+          }
+        } catch {
+          const message = 'Không kết nối được nguồn tin RSS lúc này. Em chưa xác minh được tin mới.';
+          onAddMessage({ id: `msg-${Date.now()}-rss-error`, role: 'assistant', text: message, timestamp: new Date().toISOString() });
+          if (settings.assistantReadAloud) speakAndGlow(message, false);
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (localIntent?.kind === 'knowledge_query') {
+        setLoading(true);
+        setShowMiniBrowser(true);
+        onNavigateTab('web');
+        try {
+          const knowledge = await lookupOpenKnowledge(localIntent.query);
+          const message = knowledge.ok
+            ? `${knowledge.title}\n\n${knowledge.summary}\n\nNguồn: ${knowledge.source}.${knowledge.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh cập nhật mới nhất.' : ''} Đây là thông tin tóm tắt; anh có thể mở nguồn để xem đầy đủ.`
+            : `${knowledge.error || 'Chưa tìm được mục kiến thức phù hợp.'} Em không tự đoán nội dung.`;
+          onAddMessage({
+            id: `msg-${Date.now()}-knowledge`,
+            role: 'assistant',
+            text: message,
+            timestamp: new Date().toISOString(),
+            mediaOptions: [{ id: 'knowledge-source', label: knowledge.ok ? `Mở ${knowledge.source}` : 'Tìm trên Wikipedia', url: knowledge.url }],
+            actionSummary: knowledge.ok ? `Tra cứu ${knowledge.source}: ${knowledge.title}` : 'Nguồn kiến thức chưa trả kết quả',
+            webQuery: localIntent.query,
+          });
+          if (settings.assistantReadAloud) speakAndGlow(sanitizeTextForTts(message, 480), false);
+        } catch {
+          const message = 'Không kết nối được Wikipedia hoặc Wikidata lúc này. Em chưa có dữ liệu để xác minh câu trả lời.';
+          onAddMessage({ id: `msg-${Date.now()}-knowledge-error`, role: 'assistant', text: message, timestamp: new Date().toISOString() });
+          if (settings.assistantReadAloud) speakAndGlow(message, false);
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
       const isShoppingIntent =
         localIntent?.kind === 'shopping' || isShoppingOrSuggestionQuery(text);
       const isHighPriorityNonOrderIntent = Boolean(
@@ -1460,13 +1533,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
               totalPrice: 0,
               depositAmount: 0,
               depositExplicitNone: false,
-              depositMethod: 'cash',
-              remainingMethod: 'cash',
               shippingFee: 0,
               deliveryDate: new Date().toISOString().slice(0, 10),
-              bankName: savedBank.bankName,
-              bankAccountNumber: savedBank.accountNumber,
-              bankAccountOwner: savedBank.accountOwner,
               notes: `Từ tin nhắn ${latestInq.appName}: ${latestInq.message}`,
               missingFields: [
                 ...(latestInq.detectedProduct === 'sản phẩm' ? (['productName'] as const) : []),
@@ -1895,6 +1963,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'play_movie' || localIntent?.kind === 'search_media') {
+        setShowMiniBrowser(true);
+        onNavigateTab('web');
         setLoading(true);
         try {
           const mediaKind = localIntent.kind === 'play_movie' ? 'movie' : localIntent.mediaKind;
@@ -2143,6 +2213,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'maps_directions') {
+        setShowMiniBrowser(true);
+        onNavigateTab('web');
         setLoading(true);
         try {
           const gps = await getQuickGpsForMaps(3000);
@@ -2183,6 +2255,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'maps_search') {
+        setShowMiniBrowser(true);
+        onNavigateTab('web');
         setLoading(true);
         try {
           const [connected, gps] = await Promise.all([
@@ -2292,6 +2366,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'play_music') {
+        setShowMiniBrowser(true);
+        onNavigateTab('web');
         setLoading(true);
         try {
           const [outcome, musicRes] = await Promise.all([
@@ -4343,7 +4419,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                           <p className="text-xs font-extrabold truncate">{place.name}</p>
                           <p className="text-[11px] text-slate-600 truncate">{place.address}</p>
                           <p className="text-[10px] font-bold text-amber-700">
-                            ★ {place.rating} · {place.status}
+                            {place.rating ? `★ ${place.rating} · ` : ''}{place.status}
                           </p>
                         </div>
                         <button

@@ -280,13 +280,8 @@ export function parseVoiceOrderDraft(
         totalPrice: 0,
         depositAmount: 0,
         depositExplicitNone: false,
-        depositMethod: 'cash',
-        remainingMethod: 'cash',
         shippingFee: 0,
         deliveryDate: new Date().toISOString().slice(0, 10),
-        bankName: savedBank.bankName,
-        bankAccountNumber: savedBank.accountNumber,
-        bankAccountOwner: savedBank.accountOwner,
         missingFields: [],
       };
 

@@ -67,6 +67,7 @@ interface RouteResult {
   durationSeconds: number;
   coordinates: Array<[number, number]>;
   steps: RouteStep[];
+  fromCache?: boolean;
 }
 
 type TravelProfile = 'driving' | 'bike' | 'foot';
@@ -768,8 +769,11 @@ export const OsmMapModal: React.FC<OsmMapModalProps> = ({
             durationSeconds: data.durationSeconds || 0,
             coordinates: data.coordinates,
             steps: data.steps || [],
+            fromCache: data.fromCache,
           };
           setRoute(nextRoute);
+          if (data.fromCache) setStatusNote('Đang dùng lộ trình đã lưu ngoại tuyến; đường đi và thời gian có thể đã thay đổi.');
+          else if (data.source === 'fallback') setStatusNote('Chỉ tính được đường thẳng ước tính; chưa lấy được lộ trình đường bộ thực tế.');
 
           const sig = `${originPoint.lat.toFixed(3)},${originPoint.lon.toFixed(3)}->${destPoint.lat.toFixed(
             3

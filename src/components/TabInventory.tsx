@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
 import { InventoryItem, Order } from '../types/app';
 import { stripAccentsLower } from '../utils/assistantEngine';
 import { compressImageFileToDataUrl, formatMoneyInput, formatVND, parseMoneyInput } from '../utils/format';
@@ -20,6 +22,10 @@ interface LearnedMachineTemplate {
   price: number;
   condition?: string;
   imageUrl?: string;
+  warranty?: string;
+  productionYear?: string;
+  imageUrls?: string[];
+  videoUrl?: string;
 }
 
 const DEFAULT_MACHINE_CONDITION = 'Máy mới 100%, mô tơ liền trục';
@@ -36,7 +42,11 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   const [priceDisplay, setPriceDisplay] = useState('0');
   const [stock, setStock] = useState('1');
   const [condition, setCondition] = useState(DEFAULT_MACHINE_CONDITION);
-  const [imageUrl, setImageUrl] = useState('');
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
+  const [videoUrl, setVideoUrl] = useState('');
+  const [productionYear, setProductionYear] = useState('');
+  const [warranty, setWarranty] = useState('');
+  const [mediaError, setMediaError] = useState('');
   const [search, setSearch] = useState('');
 
   const learnedTemplates = useMemo<LearnedMachineTemplate[]>(() => {
@@ -53,7 +63,11 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           name: cleanName,
           price: item.price,
           condition: item.condition,
-          imageUrl: item.imageUrl,
+          imageUrl: item.imageUrl || item.imageUrls?.[0],
+          imageUrls: item.imageUrls,
+          videoUrl: item.videoUrl,
+          warranty: item.warranty,
+          productionYear: item.productionYear,
         });
       }
     }
@@ -73,6 +87,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
             ? `Bảo hành ${ord.warranty.trim()}`
             : DEFAULT_MACHINE_CONDITION,
           imageUrl: ord.productImage,
+          warranty: ord.warranty,
         });
       } else {
         if (!existing.imageUrl && ord.productImage) {
@@ -97,19 +112,62 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     if (found.condition) {
       setCondition(found.condition);
     }
-    if (found.imageUrl) {
-      setImageUrl(found.imageUrl);
+    setImageUrls(found.imageUrls?.length ? found.imageUrls : found.imageUrl ? [found.imageUrl] : []);
+    setVideoUrl(found.videoUrl || '');
+    setWarranty(found.warranty || '');
+    setProductionYear(found.productionYear || '');
+  };
+
+  const readFileAsDataUrl = (file: File): Promise<string> => new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Không đọc được tệp.'));
+    reader.onload = () => typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Tệp rỗng.'));
+    reader.readAsDataURL(file);
+  });
+
+  const persistVideoFile = async (file: File): Promise<string> => {
+    if (!file.type.startsWith('video/')) throw new Error('Vui lòng chọn tệp video hợp lệ.');
+    if (file.size > 25 * 1024 * 1024) throw new Error('Video vượt quá 25 MB. Vui lòng chọn video ngắn hơn.');
+    const dataUrl = await readFileAsDataUrl(file);
+    if (Capacitor.isNativePlatform()) {
+      const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+      const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-80) || 'machine-video.mp4';
+      const path = `inventory-media/${Date.now()}-${safeName}`;
+      await Filesystem.writeFile({ path, data: base64, directory: Directory.Data, recursive: true });
+      const saved = await Filesystem.getUri({ path, directory: Directory.Data });
+      return Capacitor.convertFileSrc(saved.uri);
     }
+    if (file.size > 3 * 1024 * 1024) {
+      throw new Error('Trên trình duyệt, video tối đa 3 MB; trong APK Android hỗ trợ đến 25 MB.');
+    }
+    return dataUrl;
   };
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter((file) => file.type.startsWith('image/'));
+    if (!files.length) return;
+    setMediaError('');
+    try {
+      const compressed = await Promise.all(files.map((file) => compressImageFileToDataUrl(file)));
+      setImageUrls((prev) => [...prev, ...compressed].slice(0, 8));
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'Không thể tải ảnh.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setMediaError('');
     try {
-      const compressed = await compressImageFileToDataUrl(file);
-      setImageUrl(compressed);
-    } catch {
-      // Ignore invalid file
+      const savedUrl = await persistVideoFile(file);
+      setVideoUrl(savedUrl);
+    } catch (error) {
+      setMediaError(error instanceof Error ? error.message : 'Không thể lưu video.');
+    } finally {
+      e.target.value = '';
     }
   };
 
@@ -121,20 +179,30 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
       name: name.trim(),
       price: numericPrice,
       stock: Math.max(1, parseInt(stock, 10) || 1),
-      imageUrl: imageUrl || undefined,
+      imageUrl: imageUrls[0] || undefined,
+      imageUrls: imageUrls.length ? imageUrls : undefined,
+      videoUrl: videoUrl || undefined,
+      productionYear: productionYear.trim() || undefined,
+      warranty: warranty.trim() || undefined,
       condition: condition.trim() || undefined,
     });
     setName('');
     setPriceDisplay('0');
     setStock('1');
     setCondition(DEFAULT_MACHINE_CONDITION);
-    setImageUrl('');
+    setImageUrls([]);
+    setVideoUrl('');
+    setProductionYear('');
+    setWarranty('');
+    setMediaError('');
   };
 
   const filtered = inventory.filter(
     (item) =>
       item.name.toLowerCase().includes(search.toLowerCase()) ||
-      (item.condition || '').toLowerCase().includes(search.toLowerCase())
+      (item.condition || '').toLowerCase().includes(search.toLowerCase()) ||
+      (item.productionYear || '').includes(search) ||
+      (item.warranty || '').toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -232,18 +300,60 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           />
         </div>
 
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold">Năm sản xuất</label>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1950}
+              max={new Date().getFullYear() + 1}
+              value={productionYear}
+              onChange={(e) => setProductionYear(e.target.value)}
+              placeholder="Ví dụ: 2024"
+              className="w-full min-h-[44px] px-3.5 text-sm app-input"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold">Thời gian bảo hành</label>
+            <input
+              type="text"
+              value={warranty}
+              onChange={(e) => setWarranty(e.target.value)}
+              placeholder="Để trống nếu không có"
+              className="w-full min-h-[44px] px-3.5 text-sm app-input"
+            />
+          </div>
+        </div>
+
         <div className="space-y-2">
           <label className="text-xs font-bold block">Hình ảnh máy</label>
           <label className="btn-glass-secondary min-h-[48px] px-4 py-2.5 flex items-center justify-center gap-2.5 text-sm font-bold cursor-pointer">
             <Icon3D name="camera" size={28} />
-            <span>{imageUrl ? 'Đổi hình ảnh máy' : 'Thêm hình ảnh máy'}</span>
-            <input type="file" accept="image/*" onChange={handleImageUpload} className="hidden" />
+            <span>{imageUrls.length ? `Thêm ảnh máy (${imageUrls.length}/8)` : 'Thêm hình ảnh máy'}</span>
+            <input type="file" accept="image/*" multiple onChange={handleImageUpload} className="hidden" />
           </label>
-          {imageUrl && (
-            <div className="rounded-2xl overflow-hidden aspect-[4/3] border border-white/60">
-              <img src={imageUrl} alt="Xem trước máy" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+          {imageUrls.length > 0 && (
+            <div className="grid grid-cols-3 gap-2">
+              {imageUrls.map((url, index) => (
+                <div key={`${index}-${url.slice(0, 20)}`} className="relative">
+                  <img src={url} alt={`Ảnh máy ${index + 1}`} className="w-full h-24 object-cover rounded-xl border border-white/60" />
+                  <button type="button" onClick={() => setImageUrls((prev) => prev.filter((_, i) => i !== index))} aria-label={`Xóa ảnh ${index + 1}`} className="absolute top-1 right-1 rounded-full bg-slate-900/80 text-white w-6 h-6 text-xs">×</button>
+                </div>
+              ))}
             </div>
           )}
+        </div>
+
+        <div className="space-y-2">
+          <label className="text-xs font-bold block">Video máy (không bắt buộc)</label>
+          <label className="btn-glass-secondary min-h-[48px] px-4 py-2.5 flex items-center justify-center gap-2.5 text-sm font-bold cursor-pointer">
+            <Icon3D name="web" size={28} />
+            <span>{videoUrl ? 'Đã thêm video máy' : 'Thêm video máy'}</span>
+            <input type="file" accept="video/*" onChange={handleVideoUpload} className="hidden" />
+          </label>
+          {videoUrl && <video src={videoUrl} controls playsInline preload="metadata" className="w-full max-h-48 rounded-xl bg-black" />}
+          {mediaError && <p role="alert" className="text-xs font-semibold text-red-600">{mediaError}</p>}
         </div>
 
         <button
@@ -286,9 +396,9 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
             {filtered.map((item) => (
               <div key={item.id} className="app-card app-card-interactive overflow-hidden flex flex-col">
                 <div className="aspect-[4/3] w-full bg-white/30 relative overflow-hidden">
-                  {item.imageUrl ? (
+                  {(item.imageUrls?.[0] || item.imageUrl) ? (
                     <img
-                      src={item.imageUrl}
+                      src={item.imageUrls?.[0] || item.imageUrl}
                       alt={item.name}
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
@@ -300,6 +410,13 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                     </div>
                   )}
                 </div>
+                {(item.imageUrls?.length || 0) > 1 && (
+                  <div className="px-3 pt-2 flex gap-2 overflow-x-auto">
+                    {item.imageUrls!.slice(1, 5).map((url, index) => (
+                      <img key={`${item.id}-thumb-${index}`} src={url} alt={`Ảnh phụ ${index + 2} của ${item.name}`} className="w-14 h-12 rounded-lg object-cover border border-white/70 shrink-0" />
+                    ))}
+                  </div>
+                )}
 
                 <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                   <div>
@@ -310,6 +427,12 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                     <p className="text-lg font-extrabold font-mono tabular-nums mt-1.5 text-purple-700 dark:text-purple-300">
                       {formatVND(item.price)}
                     </p>
+                    {(item.productionYear || item.warranty) && (
+                      <p className="mt-1 text-[11px] app-text-muted">
+                        {[item.productionYear ? `Năm SX ${item.productionYear}` : '', item.warranty ? `Bảo hành ${item.warranty}` : ''].filter(Boolean).join(' · ')}
+                      </p>
+                    )}
+                    {item.videoUrl && <video src={item.videoUrl} controls playsInline preload="metadata" className="mt-2 w-full max-h-36 rounded-xl bg-black" />}
                   </div>
 
                   <div className="flex items-center gap-2 pt-2 border-t border-white/40">

@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -27,24 +28,31 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Verify pre-installed Android SDK & install compileSdk 37 packages via sdkmanager
+      - name: Install Android SDK Platform 37
         run: |
           set -euo pipefail
+
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           test -d "$SDK_ROOT"
+
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
-          SDKMANAGER=""
-          if [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
-            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-          else
-            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -maxdepth 3 -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | head -n 1 || true)"
           fi
-          test -n "$SDKMANAGER"
+
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::Cannot find Android sdkmanager."
+            exit 1
+          fi
+
           echo "Using sdkmanager: $SDKMANAGER"
 
-          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+
           "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
             "platform-tools" \
             "platforms;android-37" \
@@ -60,16 +68,18 @@ jobs:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          set -euo pipefail
+
           if [ -f android/app/google-services.json ]; then
             echo "Using the committed Firebase Android config."
           elif [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > android/app/google-services.json
-            echo "Decoded android/app/google-services.json from secret fallback."
+            echo "Decoded Firebase config."
           elif [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Wrote android/app/google-services.json from secret fallback."
+            echo "Wrote Firebase config."
           else
-            echo "::error::Missing real android/app/google-services.json for com.viluong.ai.business."
+            echo "::error::Missing real android/app/google-services.json."
             exit 1
           fi
 
@@ -83,15 +93,13 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Install dependencies without modifying committed lockfiles
+      - name: Install dependencies using committed Bun lockfile
         run: |
           set -euo pipefail
-          # Use package.json for CI dependency resolution while preserving the
-          # project's existing bun.lock byte-for-byte. Do not delete or rewrite
-          # user lockfiles as part of an APK build.
-          npm install --no-package-lock --no-audit --no-fund
-          test -d node_modules
           test -s bun.lock
+          bun install --frozen-lockfile
+          test -d node_modules
+          echo "Dependencies installed from committed bun.lock."
 
       - name: Type-check & build web bundle
         env:
@@ -102,13 +110,17 @@ jobs:
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || vars.VITE_FIREBASE_MESSAGING_SENDER_ID || '540206566071' }}
           VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || vars.VITE_FIREBASE_APP_ID || '1:540206566071:web:b9b261373f8b358f0bdb32' }}
         run: |
+          set -euo pipefail
+
           for v in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
             if [ -z "${!v:-}" ]; then
               echo "::error::Missing build env variable $v"
               exit 1
             fi
           done
-          echo "Firebase Web project_id for Vite build: $VITE_FIREBASE_PROJECT_ID"
+
+          echo "Firebase Web project_id: $VITE_FIREBASE_PROJECT_ID"
+
           if [ -f android/app/google-services.json ]; then
             node -e '
               const fs = require("fs");
@@ -116,30 +128,36 @@ jobs:
               const pid = d?.project_info?.project_id || "";
               const clients = Array.isArray(d?.client) ? d.client : [];
               const matchingClient = clients.find((c) => c?.client_info?.android_client_info?.package_name === "com.viluong.ai.business");
-              console.log("Android google-services.json project_id:", pid || "unknown");
+
               if (pid && process.env.VITE_FIREBASE_PROJECT_ID && pid !== process.env.VITE_FIREBASE_PROJECT_ID) {
-                console.error(`::error::VITE_FIREBASE_PROJECT_ID (${process.env.VITE_FIREBASE_PROJECT_ID}) does not match android/app/google-services.json project_id (${pid})`);
+                console.error("Firebase project_id mismatch.");
                 process.exit(1);
               }
+
               if (!matchingClient) {
-                console.error("::error::android/app/google-services.json does not contain package_name com.viluong.ai.business");
+                console.error("Missing package_name com.viluong.ai.business.");
                 process.exit(1);
               }
+
               const oauthClients = Array.isArray(matchingClient.oauth_client) ? matchingClient.oauth_client : [];
               const hasWebClient = oauthClients.some((o) => o && o.client_type === 3);
+
               if (!hasWebClient) {
-                console.error("::error::android/app/google-services.json has no client_type=3 (Web OAuth Client / default_web_client_id). Enable Google Sign-In + add SHA-1/SHA-256 in Firebase Console and re-download google-services.json.");
+                console.error("Missing Web OAuth Client (client_type=3).");
                 process.exit(1);
               }
             '
           fi
+
           bun run lint
           bun run build
+
           grep -q "$VITE_FIREBASE_PROJECT_ID" dist/assets/*.js
           rm -f dist/*.zip
 
       - name: Sync Capacitor Android project & verify latest assets
         run: |
+          set -euo pipefail
           npx --no-install cap sync android
           rm -rf android/app/src/main/assets/public/assets/aistudio
           test -f android/app/src/main/assets/public/index.html
@@ -148,6 +166,7 @@ jobs:
 
       - name: Verify Gradle wrapper & make executable
         run: |
+          set -euo pipefail
           test -f android/gradlew
           test -f android/gradle/wrapper/gradle-wrapper.jar
           chmod +x android/gradlew
@@ -158,6 +177,7 @@ jobs:
 
       - name: Verify APK output
         run: |
+          set -euo pipefail
           test -f android/app/build/outputs/apk/debug/app-debug.apk
           ls -lh android/app/build/outputs/apk/debug/app-debug.apk
 
@@ -168,3 +188,4 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+          

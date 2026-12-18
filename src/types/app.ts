@@ -37,6 +37,10 @@ export interface InventoryItem {
   price: number;
   stock: number;
   imageUrl?: string;
+  imageUrls?: string[];
+  videoUrl?: string;
+  productionYear?: string;
+  warranty?: string;
   condition?: string;
   createdAt: string;
 }
@@ -51,12 +55,12 @@ export interface Order {
   productImage?: string;
   totalPrice: number;
   depositAmount: number;
-  depositMethod: PaymentMethod;
+  depositMethod?: PaymentMethod;
   shippingFee: number;
   shippingPaidBy?: 'customer' | 'owner';
   shippingPayment?: PaymentDetail;
   remainingAmount: number;
-  remainingMethod: RemainingMethod;
+  remainingMethod?: RemainingMethod;
   deliveryDate: string;
   bankId?: string;
   bankName?: string;
@@ -113,7 +117,7 @@ export interface BankAccountSaved {
 export interface MonitoredApp {
   packageName: string;
   name: string;
-  category: 'social' | 'bank' | 'system' | 'business';
+  category: 'social' | 'bank' | 'system' | 'business' | 'delivery' | 'weather' | 'calendar' | 'alarm';
   isSystem: boolean;
   installed: boolean;
   selected: boolean;
@@ -145,8 +149,8 @@ export interface NotificationLogEntry {
 
 export interface AssistantPlaceCard {
   name: string;
-  rating: string;
-  reviews: string;
+  rating?: string;
+  reviews?: string;
   status: string;
   address: string;
   image: string;
@@ -175,8 +179,8 @@ export interface VoiceOrderDraft {
   totalPrice: number;
   depositAmount: number;
   depositExplicitNone?: boolean;
-  depositMethod: PaymentMethod;
-  remainingMethod: RemainingMethod;
+  depositMethod?: PaymentMethod;
+  remainingMethod?: RemainingMethod;
   shippingFee: number;
   deliveryDate: string;
   bankName?: string;
@@ -352,6 +356,7 @@ export interface LotteryResultPayload {
   prizes?: LotteryPrizeEntry[];
   sourceName?: string;
   sourceUrl?: string;
+  fromCache?: boolean;
   message: string;
 }
 
@@ -364,6 +369,9 @@ export interface WeatherState {
   willRainSoon: boolean;
   summary: string;
   checkedAt: string;
+  fromCache?: boolean;
+  dataNote?: string;
+  sourceName?: string;
 }
 
 export interface GlobalErrorAlert {

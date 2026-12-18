@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "react-example",
+      "name": "vi-luong-ai-business",
       "dependencies": {
         "@capacitor-community/contacts": "^8.0.0",
         "@capacitor-community/media": "^9.1.0",
@@ -57,7 +57,7 @@
 
     "@capacitor-community/media": ["@capacitor-community/media@9.1.0", "", { "peerDependencies": { "@capacitor/core": ">=8.0.0" } }, "sha512-HTd+n2pPBE7otRqYzr09sOrAb59t/bVzCME19dVixKmDP09rxB+Mt6aj0c5AhMoKS8Jw4712r5tk+gifHTlW/Q=="],
 
-    "@capacitor-firebase/authentication": ["@capacitor-firebase/authentication@9.0.0", "", { "peerDependencies": { "@capacitor/core": ">=9.0.0", "firebase": "^13.0.0" }, "optionalPeers": ["firebase"] }],
+    "@capacitor-firebase/authentication": ["@capacitor-firebase/authentication@9.0.0", "", { "peerDependencies": { "@capacitor/core": ">=9.0.0", "firebase": "^13.0.0" }, "optionalPeers": ["firebase"] }, "sha512-ZRyoT5jZoLk3Ks24aTxf3+LYdZQRywZWTN9tVCXyUuog4BxkwwJRRlO+BZYhLSa1o687VhYmzUFEBfQ66NCxIg=="],
 
     "@capacitor/android": ["@capacitor/android@9.1.0", "", { "peerDependencies": { "@capacitor/core": "^9.1.0" } }, "sha512-aP5oOStCT8VkeZBvKRnQ9Ovv7hRX/1HhV1Any3B/0msJ2e2IEVP2O60wLy5jExCKKHIrovh3HnNhZpOgKFbNrQ=="],
 

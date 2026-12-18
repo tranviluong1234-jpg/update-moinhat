@@ -15,6 +15,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
@@ -38,6 +40,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.UserHandle;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.provider.ContactsContract;
@@ -1163,7 +1166,28 @@ public class ViLuongBridgePlugin extends Plugin {
             || pkgLower.contains("messaging")
             || pkgLower.contains("dialer")
             || pkgLower.contains("incallui")
-            || pkgLower.contains("telecom");
+            || pkgLower.contains("telecom")
+            // Delivery / transport apps selected by default
+            || pkgLower.contains("grab")
+            || pkgLower.contains("ahamove")
+            || pkgLower.contains("ghn")
+            || pkgLower.contains("ghtk")
+            || pkgLower.contains("viettelpost")
+            || pkgLower.contains("jtexpress")
+            || pkgLower.contains("ninjavan")
+            || pkgLower.contains("shopeefood")
+            || pkgLower.contains("grabfood")
+            || pkgLower.contains("beapp")
+            // Weather, calendar and alarm apps selected by default
+            || pkgLower.contains("weather")
+            || pkgLower.contains("accuweather")
+            || pkgLower.contains("calendar")
+            || pkgLower.contains("deskclock")
+            || pkgLower.contains("alarmclock")
+            || pkgLower.contains("clock")
+            || pkgLower.contains("gojek")
+            || pkgLower.contains("greensm")
+            || pkgLower.contains("gsm.customer");
     }
 
     private String detectAppCategory(String pkgLower, boolean isSystem) {
@@ -1197,6 +1221,27 @@ public class ViLuongBridgePlugin extends Plugin {
             || pkgLower.contains("zalopay")) {
             return "bank";
         }
+        if (pkgLower.contains("grab")
+            || pkgLower.contains("ahamove")
+            || pkgLower.contains("ghn")
+            || pkgLower.contains("ghtk")
+            || pkgLower.contains("viettelpost")
+            || pkgLower.contains("jtexpress")
+            || pkgLower.contains("ninjavan")
+            || pkgLower.contains("shopeefood")
+            || pkgLower.contains("grabfood")
+            || pkgLower.contains("beapp")) {
+            return "delivery";
+        }
+        if (pkgLower.contains("weather") || pkgLower.contains("accuweather")) {
+            return "weather";
+        }
+        if (pkgLower.contains("calendar")) {
+            return "calendar";
+        }
+        if (pkgLower.contains("deskclock") || pkgLower.contains("alarmclock") || pkgLower.contains("clock")) {
+            return "alarm";
+        }
         if (pkgLower.contains("zalo")
             || pkgLower.contains("facebook")
             || pkgLower.contains("orca")
@@ -1213,6 +1258,8 @@ public class ViLuongBridgePlugin extends Plugin {
     public void getInstalledApps(PluginCall call) {
         BG_IO_EXECUTOR.execute(() -> {
             JSArray appsArray = new JSArray();
+            int accessibleProfileCount = 1;
+            String profileScanNote = "";
             try {
                 Context ctx = getContext();
                 if (ctx == null) {
@@ -1227,8 +1274,9 @@ public class ViLuongBridgePlugin extends Plugin {
                 SharedPreferences prefs = ctx.getSharedPreferences(NotificationReaderService.PREFS_NAME, Context.MODE_PRIVATE);
                 boolean hasSavedSelection = prefs.contains(NotificationReaderService.KEY_MONITORED_PACKAGES);
                 Set<String> savedMonitored = hasSavedSelection
-                    ? prefs.getStringSet(NotificationReaderService.KEY_MONITORED_PACKAGES, new HashSet<>())
+                    ? new HashSet<>(prefs.getStringSet(NotificationReaderService.KEY_MONITORED_PACKAGES, new HashSet<>()))
                     : new HashSet<>();
+                Set<String> scannedBefore = new HashSet<>(prefs.getStringSet("vl_scanned_package_names", new HashSet<>()));
 
                 String defaultSmsPkg = "";
                 try {
@@ -1278,6 +1326,50 @@ public class ViLuongBridgePlugin extends Plugin {
                     }
                 }
 
+                // Include launchable apps from Android user profiles that LauncherApps explicitly exposes.
+                // Some OEM Dual Apps containers are private to the launcher and cannot be enumerated here;
+                // those limitations are reported instead of claiming that every clone was scanned.
+                try {
+                    LauncherApps launcherApps = (LauncherApps) ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE);
+                    if (launcherApps != null) {
+                        List<UserHandle> profiles = launcherApps.getProfiles();
+                        if (profiles != null) {
+                            accessibleProfileCount = profiles.size();
+                            for (UserHandle profile : profiles) {
+                                try {
+                                    List<LauncherActivityInfo> profileActivities = launcherApps.getActivityList(null, profile);
+                                    if (profileActivities == null) continue;
+                                    for (LauncherActivityInfo activity : profileActivities) {
+                                        ApplicationInfo profileApp = activity.getApplicationInfo();
+                                        if (profileApp == null || profileApp.packageName == null || profileApp.packageName.equals(selfPkg)) continue;
+                                        if (!uniqueMap.containsKey(profileApp.packageName)) {
+                                            uniqueMap.put(profileApp.packageName, profileApp);
+                                        }
+                                    }
+                                } catch (SecurityException profileDenied) {
+                                    profileScanNote = "Android/MagicOS đã giới hạn truy cập một hồ sơ ứng dụng; ứng dụng kép trong hồ sơ đó có thể không xuất hiện.";
+                                } catch (Throwable profileError) {
+                                    profileScanNote = "Không đọc được đầy đủ danh sách ứng dụng của một hồ sơ Android.";
+                                }
+                            }
+                        }
+                    } else {
+                        profileScanNote = "Thiết bị không cung cấp LauncherApps; chỉ quét được hồ sơ ứng dụng hiện tại.";
+                    }
+                } catch (SecurityException profileDenied) {
+                    profileScanNote = "Android/MagicOS không cấp quyền liệt kê hồ sơ ứng dụng khác; không thể xác nhận đã quét mọi ứng dụng kép.";
+                } catch (Throwable profileError) {
+                    profileScanNote = "Không thể liệt kê hồ sơ ứng dụng bổ sung; kết quả chỉ gồm ứng dụng PackageManager hiện tại.";
+                }
+
+                Set<String> scannedNow = new HashSet<>(scannedBefore);
+                scannedNow.addAll(uniqueMap.keySet());
+                prefs.edit().putStringSet("vl_scanned_package_names", scannedNow).apply();
+
+                if (profileScanNote.isEmpty()) {
+                    profileScanNote = "Đã kiểm tra " + accessibleProfileCount + " hồ sơ Android mà hệ thống cho phép truy cập. Ứng dụng kép dùng chung package có thể gộp thành một mục; quyền nhận thông báo phụ thuộc Android/MagicOS.";
+                }
+
                 List<ApplicationInfo> sorted = new ArrayList<>(uniqueMap.values());
                 Collections.sort(sorted, (a, b) -> {
                     String la = pm.getApplicationLabel(a).toString();
@@ -1295,8 +1387,9 @@ public class ViLuongBridgePlugin extends Plugin {
                         if (label.isEmpty()) label = pkg;
 
                         boolean isPriorityComm = isRelevantCommunicationOrFinancePackage(lower);
+                        boolean isNewlyDiscovered = !scannedBefore.contains(pkg);
                         boolean selected = hasSavedSelection
-                            ? (savedMonitored != null && savedMonitored.contains(pkg))
+                            ? (savedMonitored.contains(pkg) || (isNewlyDiscovered && isPriorityComm))
                             : isPriorityComm;
 
                         JSObject obj = new JSObject();
@@ -1314,11 +1407,14 @@ public class ViLuongBridgePlugin extends Plugin {
                     } catch (Throwable ignored) {
                     }
                 }
-            } catch (Throwable ignored) {
+            } catch (Throwable scanError) {
+                profileScanNote = "Quét ứng dụng Android thất bại: " + (scanError.getMessage() == null ? scanError.getClass().getSimpleName() : scanError.getMessage());
             }
 
             JSObject ret = new JSObject();
             ret.put("apps", appsArray);
+            ret.put("profileCount", accessibleProfileCount);
+            ret.put("profileScanNote", profileScanNote);
             call.resolve(ret);
         });
     }

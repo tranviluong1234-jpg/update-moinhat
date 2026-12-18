@@ -154,13 +154,13 @@ export function showFloatingToast(input: {
   actions?: ToastAction[];
 }): FloatingToastPayload {
   const severity: ToastSeverity = input.severity || 'info';
-  const defaultMs = severity === 'error' || severity === 'warning' ? 6200 : 4200;
   const next: FloatingToastPayload = {
     id: `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     severity,
     title: input.title,
     message: input.message,
-    durationMs: Math.min(10000, Math.max(1800, input.durationMs ?? defaultMs)),
+    // All in-app capsule notifications share the requested five-second display window.
+    durationMs: 5000,
     details: input.details,
     showDiagnosticsButton: input.showDiagnosticsButton,
     actions: input.actions,

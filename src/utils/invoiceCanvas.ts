@@ -156,7 +156,7 @@ export async function exportOrderInvoiceJpg(
   ctx.font = '23px "Manrope", sans-serif';
   ctx.fillText(`Giá máy: ${formatVND(order.totalPrice)}`, textStartX, y + 114);
   ctx.fillText(
-    `Đã cọc (${order.depositMethod === 'transfer' ? 'Chuyển khoản' : 'Tiền mặt'}): ${formatVND(order.depositAmount)}   ·   Phí ship: ${formatVND(order.shippingFee)}`,
+    `Đã cọc (${order.depositMethod === 'transfer' ? 'Chuyển khoản' : order.depositMethod === 'cash' ? 'Tiền mặt' : 'Chưa chọn'}): ${formatVND(order.depositAmount)}   ·   Phí ship: ${formatVND(order.shippingFee)}`,
     textStartX,
     y + 154
   );
@@ -164,7 +164,7 @@ export async function exportOrderInvoiceJpg(
   ctx.fillStyle = borderColor;
   ctx.font = 'bold 28px "JetBrains Mono", monospace';
   ctx.fillText(
-    `Còn lại (${order.remainingMethod === 'transfer' ? 'Chuyển khoản' : order.remainingMethod === 'cod' ? 'COD' : 'Tiền mặt'}): ${formatVND(order.remainingAmount)}`,
+    `Còn lại (${order.remainingMethod === 'transfer' ? 'Chuyển khoản' : order.remainingMethod === 'cod' ? 'COD' : order.remainingMethod === 'cash' ? 'Tiền mặt' : 'Chưa chọn'}): ${formatVND(order.remainingAmount)}`,
     textStartX,
     y + 196
   );

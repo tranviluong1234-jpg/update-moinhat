@@ -133,7 +133,7 @@ export const FloatingToastBubble: React.FC = () => {
     if (!toast) return;
     const hardMaxTimer = window.setTimeout(() => {
       dismissFloatingToast(toast.id);
-    }, Math.min(14000, Math.max(5500, (toast.durationMs || 5000) + 4500)));
+    }, 5000);
     return () => window.clearTimeout(hardMaxTimer);
   }, [toast]);
 
@@ -253,16 +253,21 @@ export const FloatingToastBubble: React.FC = () => {
             }
           }}
           style={{
-            left: 'max(12px, env(safe-area-inset-left))',
-            right: 'max(12px, env(safe-area-inset-right))',
-            width: 'auto',
-            maxWidth: '430px',
-            marginInline: 'auto',
-            transform: swipeOffset.x !== 0 || swipeOffset.y !== 0
-              ? `translate(${swipeOffset.x}px, ${swipeOffset.y}px)`
-              : undefined,
+            left: '50%',
+            right: 'auto',
+            width: 'max-content',
+            maxWidth: 'min(92vw, 430px)',
+            marginInline: '0',
+            transform: `translate(calc(-50% + ${swipeOffset.x}px), ${swipeOffset.y}px)`,
           }}
-          className={`fixed top-[max(72px,calc(env(safe-area-inset-top)+12px))] z-[75] max-w-[430px] overflow-hidden rounded-2xl border backdrop-blur-xl shadow-2xl transition-all duration-200 touch-pan-y ${
+          onClick={() => {
+            if (!diagOpen) {
+              setDetailText(toast.details || toast.message);
+              setDiagOpen(true);
+              dismissFloatingToast(toast.id);
+            }
+          }}
+          className={`fixed top-[max(4px,env(safe-area-inset-top))] left-1/2 z-[75] max-w-[92vw] overflow-hidden rounded-full border backdrop-blur-xl shadow-2xl transition-all duration-200 touch-pan-y cursor-pointer ${
             styles.shell
           } ${exiting ? 'opacity-0 -translate-y-2 scale-[0.98]' : 'toast-slide-in opacity-100'}`}
         >
@@ -276,7 +281,7 @@ export const FloatingToastBubble: React.FC = () => {
                   {toast.title}
                 </p>
               )}
-              <p className="line-clamp-3 text-xs leading-relaxed text-slate-100/95">
+              <p className="line-clamp-1 text-xs leading-relaxed text-slate-100/95">
                 {toast.message}
               </p>
               {(toast.showDiagnosticsButton || toast.details || (toast.actions && toast.actions.length > 0)) && (
@@ -285,7 +290,8 @@ export const FloatingToastBubble: React.FC = () => {
                     <button
                       key={`${act.label}-${idx}`}
                       type="button"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
                         act.onClick();
                         handleCloseToast();
                       }}
@@ -301,9 +307,11 @@ export const FloatingToastBubble: React.FC = () => {
                   {(toast.showDiagnosticsButton || toast.details) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setDetailText(toast.details || null);
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDetailText(toast.details || toast.message);
                         setDiagOpen(true);
+                        dismissFloatingToast(toast.id);
                       }}
                       className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-white/25 cursor-pointer"
                     >
@@ -315,7 +323,7 @@ export const FloatingToastBubble: React.FC = () => {
             </div>
             <button
               type="button"
-              onClick={handleCloseToast}
+              onClick={(e) => { e.stopPropagation(); handleCloseToast(); }}
               aria-label="Đóng thông báo"
               className="shrink-0 rounded-lg p-1 text-slate-300 transition hover:bg-white/15 hover:text-white cursor-pointer"
             >

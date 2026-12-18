@@ -1041,7 +1041,7 @@ function pumpWebSpeechQueue(runId: number): void {
         const remaining = task.chunks.slice(task.chunkIndex).join(' ');
         activeWebTask = null;
         markJsTtsState(false, task.channel);
-        void nativeSpeakNativeTts(remaining || task.fullText, false, {
+        void nativeSpeakNativeTts(normalizeVietnameseTtsText(remaining || task.fullText), false, {
           volume: Math.round(task.volume * 100),
           speechRate: task.rate,
         });
@@ -1063,7 +1063,7 @@ function pumpWebSpeechQueue(runId: number): void {
         const remaining = task.chunks.slice(task.chunkIndex).join(' ');
         activeWebTask = null;
         markJsTtsState(false, task.channel);
-        void nativeSpeakNativeTts(remaining || task.fullText, false, {
+        void nativeSpeakNativeTts(normalizeVietnameseTtsText(remaining || task.fullText), false, {
           volume: Math.round(task.volume * 100),
           speechRate: task.rate,
         });
@@ -1084,7 +1084,7 @@ function pumpWebSpeechQueue(runId: number): void {
       const remaining = task.chunks.slice(task.chunkIndex).join(' ');
       activeWebTask = null;
       markJsTtsState(false, task.channel);
-      void nativeSpeakNativeTts(remaining || task.fullText, false, {
+      void nativeSpeakNativeTts(normalizeVietnameseTtsText(remaining || task.fullText), false, {
         volume: Math.round(task.volume * 100),
         speechRate: task.rate,
       });
@@ -1094,6 +1094,47 @@ function pumpWebSpeechQueue(runId: number): void {
       fallbackRemainingWebTaskToAudio(task, runId);
     }
   }
+}
+
+/** Normalize common Vietnamese business values before they reach either WebView or native TTS. */
+export function normalizeVietnameseTtsText(raw: string): string {
+  if (!raw) return '';
+  let text = String(raw).replace(/\s+/g, ' ').trim();
+
+  // Phone numbers with optional spaces/dots/dashes are read digit-by-digit, not grouped as money.
+  text = text.replace(/(?<!\d)(0(?:[\s.-]?\d){9})(?!\d)/g, (phone) => phone.replace(/\D/g, '').split('').join(' '));
+
+  // Currency amounts with separators: 6.000.000đ, 250,000 VND, etc.
+  text = text.replace(/(?<![\p{L}\d])([0-9][0-9.,]*)(?:\s*)(VNĐ|VND|₫|đ)(?![\p{L}])/giu, (_match, digits: string) => {
+    const normalized = digits.replace(/[.,](?=\d{3}(?:\D|$))/g, '').replace(',', '.');
+    const amount = Number(normalized);
+    return Number.isFinite(amount) ? formatVNMoneySpeech(amount) : `${digits} đồng`;
+  });
+
+  const replacements: Array<[RegExp, string]> = [
+    [/\bTP\.\s*HCM\b/gi, 'Thành phố Hồ Chí Minh'],
+    [/\bTPHCM\b/gi, 'Thành phố Hồ Chí Minh'],
+    [/\bSĐT\b|\bSDT\b/gi, 'số điện thoại'],
+    [/\bVNĐ\b|\bVND\b/gi, 'đồng'],
+    [/\bkm\b/gi, 'ki lô mét'],
+    [/\bcm\b/gi, 'xen ti mét'],
+    [/\bmm\b/gi, 'mi li mét'],
+    [/\bkg\b/gi, 'ki lô gam'],
+    [/\bmg\b/gi, 'mi li gam'],
+    [/\bml\b/gi, 'mi li lít'],
+    [/\bGB\b/gi, 'ghi ga bai'],
+    [/\bMB\b/gi, 'mê ga bai'],
+    [/\bJUKI\b/gi, 'Ju ki'],
+    [/\bACB\b/g, 'A C B'],
+    [/\bBIDV\b/g, 'B I D V'],
+    [/\bTPBank\b/gi, 'Tê Pê Bank'],
+  ];
+  text = text.replace(/(\d+(?:[.,]\d+)?)\s*°\s*C\b/gi, '$1 độ C');
+  text = text.replace(/(\d+(?:[.,]\d+)?)\s*%/g, '$1 phần trăm');
+  text = text.replace(/(\d+(?:[.,]\d+)?)\s*m²\b/gi, '$1 mét vuông');
+  text = text.replace(/(\d+(?:[.,]\d+)?)\s*m³\b/gi, '$1 mét khối');
+  for (const [pattern, value] of replacements) text = text.replace(pattern, value);
+  return text.replace(/\s+/g, ' ').trim();
 }
 
 export function speakVietnamese(
@@ -1114,7 +1155,7 @@ export function speakVietnamese(
   }
 ) {
   if (options?.enabled === false) return;
-  const cleanText = (text || '').trim();
+  const cleanText = normalizeVietnameseTtsText(text || '');
   if (!cleanText) return;
   const channel: 'assistant' | 'notification' = options?.channel || 'assistant';
   const isAlert = Boolean(options?.isAlert);
@@ -1652,7 +1693,7 @@ export function buildOrderReadBackSegments(order: Order): string[] {
   if (order.depositAmount > 0) {
     segments.push(
       `Đã cọc ${formatVNMoneySpeech(order.depositAmount)} bằng ${
-        order.depositMethod === 'transfer' ? order.bankName || 'chuyển khoản' : 'tiền mặt'
+        order.depositMethod === 'transfer' ? order.bankName || 'chuyển khoản' : order.depositMethod === 'cash' ? 'tiền mặt' : 'chưa chọn phương thức nhận cọc'
       }`
     );
   }

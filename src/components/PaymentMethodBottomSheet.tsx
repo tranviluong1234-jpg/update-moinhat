@@ -126,11 +126,11 @@ export const PaymentMethodBottomSheet: React.FC<PaymentMethodBottomSheetProps> =
         };
       setSelectedBank(matched);
       setAccountNumberStr(formatBankAccountInput(initialValue.accountNumber || ''));
-      setAccountName((initialValue.accountName || savedBank.accountOwner || 'TRAN VI LUONG').toUpperCase());
+      setAccountName((initialValue.accountName || savedBank.accountOwner || '').toUpperCase());
     } else {
       setSelectedBank(null);
       setAccountNumberStr(formatBankAccountInput(savedBank.accountNumber || ''));
-      setAccountName((savedBank.accountOwner || 'TRAN VI LUONG').toUpperCase());
+      setAccountName((savedBank.accountOwner || '').toUpperCase());
     }
   }, [isOpen]);
 

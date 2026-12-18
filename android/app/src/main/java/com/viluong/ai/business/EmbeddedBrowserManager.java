@@ -11,6 +11,7 @@ import android.net.http.SslError;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
@@ -89,6 +90,7 @@ public final class EmbeddedBrowserManager {
     private int boundY = 0;
     private int boundWidth = 0;
     private int boundHeight = 0;
+    private long lastScrollEventAt = 0L;
 
     private EmbeddedBrowserManager() {
     }
@@ -178,7 +180,17 @@ public final class EmbeddedBrowserManager {
         destroyInternal();
         activityRef = new WeakReference<>(activity);
 
-        WebView wv = new WebView(activity);
+        WebView wv = new WebView(activity) {
+            @Override
+            protected void onScrollChanged(int left, int top, int oldLeft, int oldTop) {
+                super.onScrollChanged(left, top, oldLeft, oldTop);
+                long now = SystemClock.uptimeMillis();
+                if (isVisible && now - lastScrollEventAt >= 120L) {
+                    lastScrollEventAt = now;
+                    emitEvent("scroll", currentUrl, currentTitle, 0, 0, null, null);
+                }
+            }
+        };
         wv.setBackgroundColor(Color.WHITE);
         wv.setVerticalScrollBarEnabled(true);
         wv.setHorizontalScrollBarEnabled(false);

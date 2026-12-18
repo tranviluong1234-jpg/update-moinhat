@@ -64,16 +64,66 @@ function normalizeLookupAccents(raw: string): string {
     .trim();
 }
 
+const PUBLIC_LOOKUP_CACHE_KEY = 'vl_public_lookup_cache_v1';
+const PUBLIC_LOOKUP_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PUBLIC_LOOKUP_CACHE_MAX_ITEMS = 8;
+
+interface PublicLookupCacheEntry {
+  url: string;
+  body: string;
+  finalUrl: string;
+  savedAt: number;
+}
+
+function readPublicLookupCache(url: string, ttlMs = PUBLIC_LOOKUP_CACHE_TTL_MS): PublicLookupCacheEntry | null {
+  try {
+    const raw = localStorage.getItem(PUBLIC_LOOKUP_CACHE_KEY);
+    const entries = raw ? JSON.parse(raw) as PublicLookupCacheEntry[] : [];
+    if (!Array.isArray(entries)) return null;
+    const now = Date.now();
+    const valid = entries.filter((entry) => entry && typeof entry.url === 'string' && typeof entry.body === 'string' && now - entry.savedAt <= ttlMs);
+    const match = valid.find((entry) => entry.url === url);
+    if (valid.length !== entries.length) localStorage.setItem(PUBLIC_LOOKUP_CACHE_KEY, JSON.stringify(valid.slice(0, PUBLIC_LOOKUP_CACHE_MAX_ITEMS)));
+    return match || null;
+  } catch {
+    return null;
+  }
+}
+
+function savePublicLookupCache(entry: PublicLookupCacheEntry): void {
+  if (!entry.body || entry.body.length > 180_000) return;
+  try {
+    const raw = localStorage.getItem(PUBLIC_LOOKUP_CACHE_KEY);
+    const entries = raw ? JSON.parse(raw) as PublicLookupCacheEntry[] : [];
+    const safeEntries = Array.isArray(entries) ? entries.filter((item) => item?.url !== entry.url) : [];
+    safeEntries.unshift(entry);
+    let bounded = safeEntries.slice(0, PUBLIC_LOOKUP_CACHE_MAX_ITEMS);
+    let serialized = JSON.stringify(bounded);
+    while (serialized.length > 1_500_000 && bounded.length > 1) {
+      bounded = bounded.slice(0, -1);
+      serialized = JSON.stringify(bounded);
+    }
+    localStorage.setItem(PUBLIC_LOOKUP_CACHE_KEY, serialized);
+  } catch {
+    // Cache is best-effort; never block a live lookup or business operation.
+  }
+}
+
 export async function fetchPublicText(
   url: string,
-  options?: { timeoutMs?: number; accept?: string; preferNativeOnAndroid?: boolean }
-): Promise<{ ok: boolean; status: number; body: string; finalUrl: string; error?: string }> {
+  options?: { timeoutMs?: number; accept?: string; preferNativeOnAndroid?: boolean; cacheTtlMs?: number }
+): Promise<{ ok: boolean; status: number; body: string; finalUrl: string; error?: string; fromCache?: boolean; cachedAt?: number }> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_LOOKUP_TIMEOUT_MS;
   const preferNative = options?.preferNativeOnAndroid !== false && isNativeAndroid();
+  const cached = readPublicLookupCache(url, options?.cacheTtlMs ?? PUBLIC_LOOKUP_CACHE_TTL_MS);
+  if (typeof navigator !== 'undefined' && !navigator.onLine && cached) {
+    return { ok: true, status: 200, body: cached.body, finalUrl: cached.finalUrl || url, fromCache: true, cachedAt: cached.savedAt };
+  }
 
   if (preferNative) {
     const nativeRes = await nativeFetchPublicWebUrl(url, timeoutMs);
     if (nativeRes.ok && nativeRes.body) {
+      savePublicLookupCache({ url, body: nativeRes.body, finalUrl: nativeRes.finalUrl || url, savedAt: Date.now() });
       return {
         ok: true,
         status: nativeRes.status,
@@ -93,11 +143,23 @@ export async function fetchPublicText(
     });
     const body = await res.text();
     if (res.ok && body) {
+      savePublicLookupCache({ url, body, finalUrl: res.url || url, savedAt: Date.now() });
       return {
         ok: true,
         status: res.status,
         body,
         finalUrl: res.url || url,
+      };
+    }
+    if (res.status >= 500 && cached) {
+      return {
+        ok: true,
+        status: 200,
+        body: cached.body,
+        finalUrl: cached.finalUrl || url,
+        fromCache: true,
+        cachedAt: cached.savedAt,
+        error: `Nguồn chính phản hồi HTTP ${res.status}; đang dùng dữ liệu đã lưu, chưa xác minh bản mới.`,
       };
     }
     return {
@@ -111,6 +173,7 @@ export async function fetchPublicText(
     if (!preferNative && isNativeAndroid()) {
       const fallbackNative = await nativeFetchPublicWebUrl(url, timeoutMs);
       if (fallbackNative.ok && fallbackNative.body) {
+        savePublicLookupCache({ url, body: fallbackNative.body, finalUrl: fallbackNative.finalUrl || url, savedAt: Date.now() });
         return {
           ok: true,
           status: fallbackNative.status,
@@ -118,6 +181,17 @@ export async function fetchPublicText(
           finalUrl: fallbackNative.finalUrl,
         };
       }
+    }
+    if (cached) {
+      return {
+        ok: true,
+        status: 200,
+        body: cached.body,
+        finalUrl: cached.finalUrl || url,
+        fromCache: true,
+        cachedAt: cached.savedAt,
+        error: 'Đang dùng kết quả đã lưu ngoại tuyến; chưa xác minh dữ liệu mới nhất.',
+      };
     }
     return {
       ok: false,
@@ -131,21 +205,30 @@ export async function fetchPublicText(
   }
 }
 
-export async function fetchPublicJson<T>(
+export async function fetchPublicJsonWithMeta<T>(
   url: string,
-  options?: { timeoutMs?: number; preferNativeOnAndroid?: boolean }
-): Promise<T | null> {
+  options?: { timeoutMs?: number; preferNativeOnAndroid?: boolean; cacheTtlMs?: number }
+): Promise<{ data: T | null; fromCache: boolean; cachedAt?: number; error?: string }> {
   const res = await fetchPublicText(url, {
     timeoutMs: options?.timeoutMs ?? DEFAULT_LOOKUP_TIMEOUT_MS,
     accept: 'application/json, text/plain, */*',
     preferNativeOnAndroid: options?.preferNativeOnAndroid ?? false,
+    cacheTtlMs: options?.cacheTtlMs,
   });
-  if (!res.ok || !res.body) return null;
+  if (!res.ok || !res.body) return { data: null, fromCache: false, error: res.error || 'Nguồn không trả dữ liệu.' };
   try {
-    return JSON.parse(res.body) as T;
+    return { data: JSON.parse(res.body) as T, fromCache: Boolean(res.fromCache), cachedAt: res.cachedAt, error: res.error };
   } catch {
-    return null;
+    return { data: null, fromCache: Boolean(res.fromCache), cachedAt: res.cachedAt, error: 'Dữ liệu JSON không hợp lệ.' };
   }
+}
+
+export async function fetchPublicJson<T>(
+  url: string,
+  options?: { timeoutMs?: number; preferNativeOnAndroid?: boolean; cacheTtlMs?: number }
+): Promise<T | null> {
+  const result = await fetchPublicJsonWithMeta<T>(url, options);
+  return result.data;
 }
 
 /* ============================================================================
@@ -726,6 +809,7 @@ export async function lookupLotteryPublic(stationQueryOrSlug = ''): Promise<{
     timeoutMs: 8500,
     accept: 'application/rss+xml, application/xml, text/xml',
     preferNativeOnAndroid: true,
+    cacheTtlMs: 48 * 60 * 60 * 1000,
   });
 
   if (rssRes.ok && rssRes.body) {
@@ -757,9 +841,10 @@ export async function lookupLotteryPublic(stationQueryOrSlug = ''): Promise<{
             prizes: parsed.prizes,
             sourceName: 'xskt.com.vn',
             sourceUrl: station.rssUrl,
-            message: msg,
+            message: `${msg}${rssRes.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh kết quả mới nhất.' : ''}`,
+            fromCache: rssRes.fromCache,
           },
-          ttsSummary: sanitizeTextForTts(msg),
+          ttsSummary: sanitizeTextForTts(`${msg}${rssRes.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh kết quả mới nhất.' : ''}`),
           fallbackUrl: station.minhNgocUrl || minhNgocHome,
         };
       }
@@ -782,9 +867,10 @@ export async function lookupLotteryPublic(stationQueryOrSlug = ''): Promise<{
           prizes: parsed.prizes,
           sourceName: 'xskt.com.vn',
           sourceUrl: station.rssUrl,
-          message: `Kết quả xổ số đài ${station.name} (${dDate}):`,
+          message: `Kết quả xổ số đài ${station.name} (${dDate}):${rssRes.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh kết quả mới nhất.' : ''}`,
+          fromCache: rssRes.fromCache,
         },
-        ttsSummary: buildLotteryTtsSummary(station.name, dDate, parsed.prizes),
+        ttsSummary: `${buildLotteryTtsSummary(station.name, dDate, parsed.prizes)}${rssRes.fromCache ? ' Lưu ý: đây là kết quả đã lưu, chưa xác minh kỳ mới nhất.' : ''}`,
         fallbackUrl: station.minhNgocUrl || minhNgocHome,
       };
     }
@@ -829,6 +915,7 @@ export interface PublicProductLookupResult {
   items: PublicProductItem[];
   fallbackLinks: Array<{ store: string; url: string }>;
   ttsSummary: string;
+  fromCache?: boolean;
 }
 
 function extractPriceRange(query: string): { cleanQuery: string; minPrice?: number; maxPrice?: number } {
@@ -883,7 +970,7 @@ export async function lookupProductsPublic(
   ];
 
   // Keyless public Tiki Search API (JSON, no key required)
-  const tikiData = await fetchPublicJson<{
+  const tikiResponse = await fetchPublicJsonWithMeta<{
     data?: Array<{
       id?: number;
       name?: string;
@@ -895,7 +982,9 @@ export async function lookupProductsPublic(
   }>(`https://tiki.vn/api/v2/products?limit=8&q=${encoded}`, {
     timeoutMs: 8000,
     preferNativeOnAndroid: true,
+    cacheTtlMs: 24 * 60 * 60 * 1000,
   });
+  const tikiData = tikiResponse.data;
 
   let items: PublicProductItem[] = [];
   if (Array.isArray(tikiData?.data)) {
@@ -930,7 +1019,7 @@ export async function lookupProductsPublic(
             .map((i) => `${i.title} giá ${i.priceText}`)
             .join(', ')}.`,
           340
-        )
+        ) + (tikiResponse.fromCache ? ' Lưu ý: kết quả lấy từ bộ nhớ đệm; giá và tình trạng hàng có thể đã thay đổi.' : '')
       : sanitizeTextForTts(
           `Đã chuẩn bị trang tìm kiếm "${query}" trên Shopee, Lazada, Tiki và TikTok Shop để anh bấm xem trực tiếp.`,
           260
@@ -942,6 +1031,123 @@ export async function lookupProductsPublic(
     items,
     fallbackLinks,
     ttsSummary,
+    fromCache: tikiResponse.fromCache,
+  };
+}
+
+/* ============================================================================
+ * OPEN KNOWLEDGE + PUBLIC RSS NEWS (NO API KEY)
+ * ============================================================================ */
+
+export interface PublicNewsItem {
+  title: string;
+  description: string;
+  url: string;
+  publishedAt?: string;
+  source: string;
+}
+
+export interface PublicNewsLookupResult {
+  ok: boolean;
+  query: string;
+  items: PublicNewsItem[];
+  sourceErrors: string[];
+  fromCache?: boolean;
+}
+
+function extractXmlTag(block: string, tag: string): string {
+  const match = block.match(new RegExp(`<${tag}(?:\\s+[^>]*)?>([\\s\\S]*?)</${tag}>`, 'i'));
+  return match ? decodeHtmlAndEntities(match[1].replace(/<[^>]+>/g, ' ').trim()) : '';
+}
+
+export async function lookupNewsRss(query = ''): Promise<PublicNewsLookupResult> {
+  const feeds = [
+    { source: 'Công báo Chính phủ – Văn bản mới ban hành', url: 'https://congbao.chinhphu.vn/cac-van-ban-moi-ban-hanh.rss' },
+    { source: 'VnExpress – Tin mới nhất', url: 'https://vnexpress.net/rss/tin-moi-nhat.rss' },
+  ];
+  const errors: string[] = [];
+  const q = normalizeLookupAccents(query);
+  const merged: PublicNewsItem[] = [];
+  let usedCache = false;
+
+  for (const feed of feeds) {
+    const response = await fetchPublicText(feed.url, {
+      timeoutMs: 7000,
+      accept: 'application/rss+xml, application/xml, text/xml, */*',
+      preferNativeOnAndroid: true,
+    });
+    if (!response.ok || !response.body) {
+      errors.push(`${feed.source}: ${response.error || 'không lấy được RSS'}`);
+      continue;
+    }
+    usedCache = usedCache || Boolean(response.fromCache);
+    const itemBlocks = response.body.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+    for (const block of itemBlocks) {
+      const title = extractXmlTag(block, 'title');
+      const description = sanitizeTextForTts(extractXmlTag(block, 'description'), 260);
+      const link = extractXmlTag(block, 'link') || (block.match(/<link\b[^>]*href=["']([^"']+)["']/i)?.[1] || '');
+      const publishedAt = extractXmlTag(block, 'pubDate');
+      if (!title || !/^https?:\/\//i.test(link)) continue;
+      const searchable = normalizeLookupAccents(`${title} ${description}`);
+      if (q && !searchable.includes(q)) continue;
+      merged.push({ title, description, url: link, publishedAt, source: feed.source });
+    }
+  }
+
+  const unique = Array.from(new Map(merged.map((item) => [item.url, item])).values()).slice(0, 8);
+  return { ok: unique.length > 0, query, items: unique, sourceErrors: errors, fromCache: usedCache };
+}
+
+export interface OpenKnowledgeResult {
+  ok: boolean;
+  title: string;
+  summary: string;
+  url: string;
+  source: 'Wikipedia' | 'Wikidata' | 'none';
+  fromCache?: boolean;
+  error?: string;
+}
+
+export async function lookupOpenKnowledge(query: string): Promise<OpenKnowledgeResult> {
+  const cleanQuery = query.trim();
+  if (!cleanQuery) return { ok: false, title: '', summary: '', url: 'https://vi.wikipedia.org/', source: 'none', error: 'Chưa có từ khóa tra cứu.' };
+
+  const wikiUrl = `https://vi.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(cleanQuery.replace(/\s+/g, '_'))}`;
+  const wikiResponse = await fetchPublicJsonWithMeta<{ title?: string; extract?: string; content_urls?: { desktop?: { page?: string } }; type?: string }>(wikiUrl, { timeoutMs: 7000, preferNativeOnAndroid: true, cacheTtlMs: 7 * 24 * 60 * 60 * 1000 });
+  const wiki = wikiResponse.data;
+  if (wiki?.extract) {
+    return {
+      ok: true,
+      title: wiki.title || cleanQuery,
+      summary: sanitizeTextForTts(wiki.extract, 650),
+      url: wiki.content_urls?.desktop?.page || `https://vi.wikipedia.org/wiki/${encodeURIComponent(cleanQuery.replace(/\s+/g, '_'))}`,
+      source: 'Wikipedia',
+      fromCache: wikiResponse.fromCache,
+    };
+  }
+
+  const wdUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(cleanQuery)}&language=vi&uselang=vi&format=json&origin=*`;
+  const wdResponse = await fetchPublicJsonWithMeta<{ search?: Array<{ id?: string; label?: string; description?: string; concepturi?: string }> }>(wdUrl, { timeoutMs: 7000, preferNativeOnAndroid: true, cacheTtlMs: 7 * 24 * 60 * 60 * 1000 });
+  const wd = wdResponse.data;
+  const first = wd?.search?.find((item) => item.id && (item.label || item.description));
+  if (first) {
+    return {
+      ok: true,
+      title: first.label || cleanQuery,
+      summary: sanitizeTextForTts(first.description || `Đã tìm thấy mục dữ liệu ${first.id} trên Wikidata.`, 420),
+      url: first.concepturi || `https://www.wikidata.org/wiki/${first.id}`,
+      source: 'Wikidata',
+      fromCache: wdResponse.fromCache,
+    };
+  }
+
+  return {
+    ok: false,
+    title: cleanQuery,
+    summary: '',
+    url: `https://vi.wikipedia.org/w/index.php?search=${encodeURIComponent(cleanQuery)}`,
+    source: 'none',
+    error: 'Không lấy được bài phù hợp từ Wikipedia hoặc Wikidata lúc này.',
   };
 }
 
@@ -1027,6 +1233,7 @@ export async function lookupPlacesPublic(
   googleMapsSearchUrl: string;
   googleMapsDirUrl: string;
   ttsSummary: string;
+  fromCache?: boolean;
 }> {
   const query = rawQuery
     .replace(/^(?:tìm|gợi ý|cho\s+tôi\s+tìm)\s+/i, '')
@@ -1043,7 +1250,7 @@ export async function lookupPlacesPublic(
       ).toFixed(4)},${(userCoords.lat - 0.08).toFixed(4)}`
     : '';
 
-  const nomRes = await fetchPublicJson<
+  const nomResponse = await fetchPublicJsonWithMeta<
     Array<{
       display_name?: string;
       name?: string;
@@ -1054,9 +1261,10 @@ export async function lookupPlacesPublic(
     }>
   >(
     `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=5&countrycodes=vn${viewboxParam}&q=${encodedQ}`,
-    { timeoutMs: 7500, preferNativeOnAndroid: isNativeAndroid() }
+    { timeoutMs: 7500, preferNativeOnAndroid: isNativeAndroid(), cacheTtlMs: 24 * 60 * 60 * 1000 }
   );
-
+  const nomRes = nomResponse.data;
+  let usedCache = Boolean(nomResponse.fromCache);
   let cards: AssistantPlaceCard[] = [];
 
   if (Array.isArray(nomRes) && nomRes.length > 0) {
@@ -1074,8 +1282,6 @@ export async function lookupPlacesPublic(
       const hours = item.extratags?.opening_hours;
       return {
         name,
-        rating: (4.7 - idx * 0.1).toFixed(1),
-        reviews: distLabel,
         status: hours ? `Giờ mở cửa: ${hours}` : distLabel,
         address: address || 'Việt Nam',
         image: getPlaceCategoryImage(name, query, idx),
@@ -1095,12 +1301,14 @@ export async function lookupPlacesPublic(
     const photonUrl = userCoords
       ? `https://photon.komoot.io/api/?q=${encodedQ}&lat=${userCoords.lat}&lon=${userCoords.lon}&limit=5`
       : `https://photon.komoot.io/api/?q=${encodedQ}&limit=5`;
-    const photon = await fetchPublicJson<{
+    const photonResponse = await fetchPublicJsonWithMeta<{
       features?: Array<{
         geometry?: { coordinates?: [number, number] };
         properties?: { name?: string; street?: string; district?: string; city?: string; country?: string };
       }>;
-    }>(photonUrl, { timeoutMs: 7000 });
+    }>(photonUrl, { timeoutMs: 7000, cacheTtlMs: 24 * 60 * 60 * 1000 });
+    const photon = photonResponse.data;
+    usedCache = usedCache || Boolean(photonResponse.fromCache);
 
     if (Array.isArray(photon?.features) && photon.features.length > 0) {
       cards = photon.features.map((f, idx) => {
@@ -1116,8 +1324,6 @@ export async function lookupPlacesPublic(
         }
         return {
           name,
-          rating: (4.6 - idx * 0.1).toFixed(1),
-          reviews: distLabel,
           status: distLabel,
           address: addrParts.join(', ') || 'Việt Nam',
           image: getPlaceCategoryImage(name, query, idx),
@@ -1142,7 +1348,7 @@ export async function lookupPlacesPublic(
             .map((c) => `${c.name}, ${c.address}`)
             .join('; ')}. Anh bấm mở Google Maps để xem đường đi nhé.`,
           360
-        )
+        ) + (usedCache ? ' Lưu ý: một phần kết quả lấy từ bộ nhớ đệm, địa chỉ hoặc tình trạng hoạt động có thể đã thay đổi.' : '')
       : sanitizeTextForTts(
           `Chưa lấy được danh sách chi tiết cho "${query}", em đã gắn sẵn nút mở tìm kiếm và chỉ đường trên Google Maps bên dưới.`,
           240
@@ -1153,5 +1359,6 @@ export async function lookupPlacesPublic(
     googleMapsSearchUrl,
     googleMapsDirUrl,
     ttsSummary,
+    fromCache: usedCache,
   };
 }

@@ -45,6 +45,10 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
     private static final long POST_TTS_ECHO_COOLDOWN_MS = 400L;
     private static final long JS_TTS_WATCHDOG_MS = 28000L;
     private static final long COMMAND_WATCHDOG_MS = 18000L;
+    // AudioRecord may need several read/stop cycles to release the hardware input.
+    // Never start SpeechRecognizer while the wake recorder still owns the microphone.
+    private static final int MAX_WAKE_MIC_RELEASE_RETRIES = 30;
+    private static final long WAKE_MIC_RELEASE_RETRY_MS = 60L;
     private static final long DUPLICATE_SPEECH_WINDOW_MS = 1800L;
 
     public enum MicMode {
@@ -1641,10 +1645,23 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
                 return;
             }
 
-            if (wakeAudioRecordActive && waitRetries < 6) {
+            if (wakeAudioRecordActive && waitRetries < MAX_WAKE_MIC_RELEASE_RETRIES) {
                 wakeReleasePendingForSpeech = true;
                 AiForegroundService.setWakeListenerPaused(true);
-                mainHandler.postDelayed(() -> startCommandRecognitionInternal(callback, ownedByBackgroundBubble, waitRetries + 1, diagnosticSessionId), 60L);
+                mainHandler.postDelayed(() -> startCommandRecognitionInternal(callback, ownedByBackgroundBubble, waitRetries + 1, diagnosticSessionId), WAKE_MIC_RELEASE_RETRY_MS);
+                return;
+            }
+            if (wakeAudioRecordActive) {
+                // Fail closed: a second recognizer must not contend with a recorder
+                // that has not confirmed release. The normal callback path reports
+                // the failure and restores the appropriate wake/listening state.
+                wakeReleasePendingForSpeech = false;
+                logMicStep(requestedLogSessionId, 12, "wake_mic_release_timeout",
+                    "AudioRecord still active after " + MAX_WAKE_MIC_RELEASE_RETRIES + " retries; SpeechRecognizer not started");
+                if (callback != null) {
+                    callback.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY);
+                }
+                scheduleDrainSpeechQueue();
                 return;
             }
             wakeReleasePendingForSpeech = false;
@@ -2149,7 +2166,6 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
             String myPkg = appContext.getPackageName();
             ComponentName gsa = null;
             ComponentName aiai = null;
-            ComponentName googleTts = null;
             ComponentName firstExternal = null;
 
             if (services != null) {
@@ -2168,8 +2184,6 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
                         gsa = candidate;
                     } else if ("com.google.android.as".equals(pkg) && aiai == null) {
                         aiai = candidate;
-                    } else if ("com.google.android.tts".equals(pkg) && googleTts == null) {
-                        googleTts = candidate;
                     }
                 }
             }
@@ -2182,9 +2196,6 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
                     } catch (Exception ignored) {
                     }
                 }
-                if (googleTts != null && !googleTts.equals(gsa)) {
-                    return SpeechRecognizer.createSpeechRecognizer(appContext, googleTts);
-                }
                 if (firstExternal != null) {
                     return SpeechRecognizer.createSpeechRecognizer(appContext, firstExternal);
                 }
@@ -2192,8 +2203,9 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
 
             ComponentName chosen = gsa != null
                 ? gsa
-                : (aiai != null ? aiai : (googleTts != null ? googleTts : firstExternal));
+                : (aiai != null ? aiai : firstExternal);
             if (chosen != null) {
+                Log.i(TAG, "Using platform RecognitionService: " + chosen.flattenToShortString());
                 return SpeechRecognizer.createSpeechRecognizer(appContext, chosen);
             }
         } catch (Exception ignored) {
