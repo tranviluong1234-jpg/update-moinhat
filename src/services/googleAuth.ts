@@ -1,7 +1,6 @@
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import {
   FirebaseAuthentication,
-  type SignInWithGoogleOptions,
   type User as NativeFirebaseUser,
 } from '@capacitor-firebase/authentication';
 import { GoogleUserProfile } from '../types/app';
@@ -119,7 +118,9 @@ export function initGoogleAuth(
           saveGoogleProfile(profile);
           onUser(profile, getGoogleAccessToken());
         } else {
-          cachedCurrentProfile = null;
+          // Clear both the in-memory and persisted profile when Firebase reports sign-out.
+          saveGoogleProfile(null);
+          saveGoogleAccessToken(null);
         }
         onTokenCheck?.();
       });
@@ -176,7 +177,12 @@ function formatGoogleSignInError(err: unknown): Error {
 
   if (lower.includes('not implemented')) {
     return new Error(
-      'Plugin FirebaseAuthentication chưa được nạp trong bản APK Android này. Anh cần đặt google-services.json vào android/app/ và chạy npx cap sync android trước khi build APK.'
+      'Plugin FirebaseAuthentication chưa được nạp trong APK. Kiểm tra plugin 9.x tương thích Capacitor 9, chạy npm install rồi npx cap sync android và build lại APK.'
+    );
+  }
+  if (lower.includes('credential_not_available') || lower.includes('no credentials available')) {
+    return new Error(
+      'Android không tìm thấy thông tin đăng nhập Google khả dụng. Hãy kiểm tra tài khoản Google đã được thêm vào máy, Google Play services/Google Play system đã cập nhật và thử lại.'
     );
   }
   if (
@@ -264,42 +270,29 @@ async function signInNativeAndroid(): Promise<{
     );
   }
 
-  // Use classic GoogleSignInClient flow (useCredentialManager: false) so @capacitor-firebase/authentication
-  // invokes GoogleAuthUtil.getToken() and returns a real OAuth accessToken for Google Drive & Calendar.
-  const primaryOptions: SignInWithGoogleOptions = {
-    scopes: SCOPES,
-    useCredentialManager: false,
-  };
+  // Request the Drive and Calendar scopes in the same native consent flow.
+  // Do not silently retry without scopes: that can authenticate Firebase while leaving
+  // Google Drive without an OAuth access token, which looks like a successful login but
+  // cannot upload or restore business data.
+  const signInOptions = { scopes: SCOPES };
 
-  let nativeResult;
+  let nativeResult: Awaited<ReturnType<typeof FirebaseAuthentication.signInWithGoogle>>;
   try {
-    nativeResult = await FirebaseAuthentication.signInWithGoogle(primaryOptions);
-  } catch (primaryErr: unknown) {
-    const rawMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr || '');
+    nativeResult = await FirebaseAuthentication.signInWithGoogle(signInOptions);
+  } catch (nativeError: unknown) {
+    const rawMsg = nativeError instanceof Error ? nativeError.message : String(nativeError || '');
     const lower = rawMsg.toLowerCase();
-    const isCancelOrConfig =
-      lower.includes('cancel') ||
-      lower.includes('12501') ||
+    if (
       lower.includes('10:') ||
       lower.includes('code: 10') ||
       lower.includes('developer_error') ||
-      lower.includes('not implemented') ||
-      lower.includes('default_web_client_id');
-    if (isCancelOrConfig) {
-      if (!lower.includes('cancel') && !lower.includes('12501')) {
-        const diagHint = await buildNativeFirebaseDiagHint();
-        if (diagHint) {
-          throw new Error(`${rawMsg}${diagHint}`);
-        }
-      }
-      throw primaryErr;
+      lower.includes('default_web_client_id') ||
+      lower.includes('not implemented')
+    ) {
+      const diagHint = await buildNativeFirebaseDiagHint();
+      throw new Error(`${rawMsg}${diagHint}`);
     }
-
-    // Fallback without Drive/Calendar scopes if OAuth consent screen restricts unverified scopes
-    const fallbackOptions: SignInWithGoogleOptions = {
-      useCredentialManager: false,
-    };
-    nativeResult = await FirebaseAuthentication.signInWithGoogle(fallbackOptions);
+    throw nativeError;
   }
 
   const accessToken = nativeResult.credential?.accessToken || null;
@@ -316,6 +309,10 @@ async function signInNativeAndroid(): Promise<{
 
   const profile = toProfile(nativeUser);
   saveGoogleProfile(profile);
+  if (!accessToken) {
+    // Keep the Firebase identity, but do not pretend that Drive is connected.
+    saveGoogleAccessToken(null);
+  }
   return { user: profile, profile, accessToken };
 }
 

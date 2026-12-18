@@ -11,7 +11,7 @@ import {
   NotificationItem,
   Order,
 } from '../types/app';
-import { getGoogleAccessToken } from './googleAuth';
+import { getGoogleAccessToken, saveGoogleAccessToken } from './googleAuth';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -60,6 +60,7 @@ export interface SmartBackupResult {
   sizeBytes: number;
   overwrittenToday: boolean;
   driveUploaded: boolean;
+  driveError: string | null;
   deletedDates: string[];
   totalRevenue: number;
 }
@@ -346,6 +347,7 @@ export function upsertAndPruneLocalBackup(
 async function driveFetchJson<T>(url: string, init: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   if (response.status === 401) {
+    saveGoogleAccessToken(null);
     throw new Error('AUTH_REQUIRED');
   }
   if (!response.ok) {
@@ -610,22 +612,31 @@ export async function runSmartBackup(options?: {
   const deletedSet = new Set<string>(localRes.deletedDates);
 
   let driveUploaded = false;
+  let driveError: string | null = null;
   let overwrittenToday = localRes.overwrittenToday;
 
-  if (options?.uploadToDrive !== false && getGoogleAccessToken()) {
-    try {
-      const uploadRes = await uploadBackupToDrive({
-        folderName: DEFAULT_DRIVE_FOLDER_NAME,
-        format: 'json',
-        customFileName: parts.fileName,
-      });
-      driveUploaded = true;
-      if (uploadRes.overwritten) overwrittenToday = true;
+  if (options?.uploadToDrive !== false) {
+    if (!getGoogleAccessToken()) {
+      driveError = 'Chưa có phiên Google Drive hợp lệ. Hãy đăng nhập Google để đồng bộ bản sao lưu.';
+    } else {
+      try {
+        const uploadRes = await uploadBackupToDrive({
+          folderName: DEFAULT_DRIVE_FOLDER_NAME,
+          format: 'json',
+          customFileName: parts.fileName,
+        });
+        driveUploaded = true;
+        if (uploadRes.overwritten) overwrittenToday = true;
 
-      const driveDeleted = await pruneOldDriveBackups(DEFAULT_DRIVE_FOLDER_NAME);
-      driveDeleted.forEach((d) => deletedSet.add(d));
-    } catch {
-      // Keep local backup intact even if Drive upload failed/offline
+        const driveDeleted = await pruneOldDriveBackups(DEFAULT_DRIVE_FOLDER_NAME);
+        driveDeleted.forEach((d) => deletedSet.add(d));
+      } catch (error) {
+        // The local backup remains safe, but surface the Drive failure to the caller.
+        const rawError = error instanceof Error ? error.message : String(error || 'Không rõ lỗi Google Drive');
+        driveError = rawError === 'AUTH_REQUIRED'
+          ? 'Phiên Google Drive đã hết hạn. Hãy đăng nhập Google lại để tiếp tục đồng bộ.'
+          : rawError;
+      }
     }
   }
 
@@ -640,6 +651,7 @@ export async function runSmartBackup(options?: {
     sizeBytes: localRes.entry.sizeBytes,
     overwrittenToday,
     driveUploaded,
+    driveError,
     deletedDates: Array.from(deletedSet),
     totalRevenue,
   };
@@ -686,6 +698,7 @@ export async function fetchDriveBackupPayload(fileId: string): Promise<LocalData
     headers: { Authorization: `Bearer ${token}` },
   });
   if (response.status === 401) {
+    saveGoogleAccessToken(null);
     throw new Error('AUTH_REQUIRED');
   }
   if (!response.ok) {

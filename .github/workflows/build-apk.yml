@@ -52,7 +52,7 @@ jobs:
           test -d "$SDK_ROOT/build-tools/37.0.0"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Decode optional google-services.json secret (never fabricated)
+      - name: Decode required google-services.json secret (never fabricated)
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
@@ -66,7 +66,8 @@ jobs:
           elif [ -f android/app/google-services.json ]; then
             echo "Using android/app/google-services.json from repository."
           else
-            echo "::warning::android/app/google-services.json is NOT present. Debug APK will compile without com.google.gms.google-services plugin, so native Firebase Google Sign-In requires setting secret GOOGLE_SERVICES_JSON_BASE64 (or GOOGLE_SERVICES_JSON) with your real file for com.viluong.ai.business."
+            echo "::error::Missing android/app/google-services.json. Set GOOGLE_SERVICES_JSON_BASE64 (recommended) or GOOGLE_SERVICES_JSON with the real Firebase Android config for com.viluong.ai.business."
+            exit 1
           fi
 
       - name: Cache Gradle packages
@@ -122,7 +123,8 @@ jobs:
               const oauthClients = Array.isArray(matchingClient.oauth_client) ? matchingClient.oauth_client : [];
               const hasWebClient = oauthClients.some((o) => o && o.client_type === 3);
               if (!hasWebClient) {
-                console.warn("::warning::android/app/google-services.json has no client_type=3 (Web OAuth Client / default_web_client_id). Enable Google Sign-In + add SHA-1/SHA-256 in Firebase Console and re-download google-services.json for native Google Sign-In.");
+                console.error("::error::android/app/google-services.json has no client_type=3 (Web OAuth Client / default_web_client_id). Enable Google Sign-In + add SHA-1/SHA-256 in Firebase Console and re-download google-services.json.");
+                process.exit(1);
               }
             '
           fi

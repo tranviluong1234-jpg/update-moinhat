@@ -2043,7 +2043,9 @@ export default function App() {
     try {
       const parts = formatBackupDateParts();
       const res = await runSmartBackup({
-        uploadToDrive: Boolean(getGoogleAccessToken()),
+        // Ask the backup service to report Drive status explicitly instead of silently
+        // treating a local-only backup as a completed cloud sync.
+        uploadToDrive: true,
         triggerFileDownload,
       });
       setSettings((prev) => ({
@@ -2051,11 +2053,16 @@ export default function App() {
         lastBackupFileName: res.fileName,
         lastBackupTime: res.timeLabel,
         lastAutoBackupDate: parts.dateKey,
-        lastSyncedAt: new Date().toISOString(),
+        ...(res.driveUploaded ? { lastSyncedAt: new Date().toISOString() } : {}),
       }));
-      let speech = `Đã sao lưu xong rồi anh, file ViLuongBUSINESS backup ${res.ddmmyyyy}, em đã ghi đè lên file cũ của hôm nay, không tạo file rác`;
+      let speech = `Đã lưu bản sao lưu ${res.ddmmyyyy} trên điện thoại`;
+      if (res.driveUploaded) {
+        speech += ' và đã đồng bộ lên Google Drive';
+      } else {
+        speech += `. Chưa đồng bộ lên Google Drive. ${res.driveError || 'Vui lòng đăng nhập lại Google Drive.'}`;
+      }
       if (res.deletedDates.length > 0) {
-        speech += `. Em đã xóa ${res.deletedDates.length} file cũ ngày ${res.deletedDates.join(', ')} để đỡ đầy bộ nhớ rồi anh`;
+        speech += `. Đã dọn ${res.deletedDates.length} bản sao lưu cũ`;
       }
       speakUrgent(speech);
     } finally {

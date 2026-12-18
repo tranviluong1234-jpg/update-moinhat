@@ -94,3 +94,8 @@ Mã nguồn TypeScript đã được sửa nhưng thư mục WebView assets tron
 6. **Kiểm tra Adaptive Hybrid Voice Engine trên HONOR WIN**:
    - Mở **Tab Cài đặt -> Chẩn đoán Adaptive Hybrid Voice Engine** -> bấm **Kiểm tra lại phần cứng thoại**.
    - Ghi nhận thực tế xem HONOR WIN có cấp quyền `CAPTURE_AUDIO_HOTWORD` / `SoundTrigger` cho APK bên thứ ba hay không (thông thường Android 14+ sẽ giữ quyền SoundTrigger cho trợ lý hệ thống và app tự động chạy ở chế độ `SOFTWARE_KWS` dùng `vosk-model-small-vn-0.4` ngoại tuyến).
+
+
+## Google Sign-In / Google Drive (bắt buộc cấu hình Android)
+
+Dự án chạy Capacitor 9 nên plugin `@capacitor-firebase/authentication` đã được nâng lên nhánh 9.x tương thích. Trước khi build APK Android, cần đặt file Firebase Android thật tại `android/app/google-services.json` cho package `com.viluong.ai.business`, có OAuth Web client (`client_type=3`). Xem `FIREBASE_ANDROID_SETUP.md` để lấy SHA-1/SHA-256, bật Google provider và cấu hình GitHub Actions secrets. Build Android sẽ dừng rõ ràng nếu file cấu hình thiếu/sai thay vì tạo APK có đăng nhập Google bị hỏng.

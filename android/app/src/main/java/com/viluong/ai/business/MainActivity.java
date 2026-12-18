@@ -283,7 +283,13 @@ public class MainActivity extends BridgeActivity {
         try {
             Class<?> cls = Class.forName(className);
             registerPlugin(cls.asSubclass(Plugin.class));
-        } catch (Throwable ignored) {
+            android.util.Log.i("ViLuongMainActivity", "Registered optional Capacitor plugin: " + className);
+        } catch (Throwable error) {
+            android.util.Log.e(
+                "ViLuongMainActivity",
+                "Could not register optional Capacitor plugin: " + className,
+                error
+            );
         }
     }
 
