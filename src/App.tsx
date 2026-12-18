@@ -39,7 +39,7 @@ import { audioTaskManager } from './services/audioTaskManager';
 import { handleNativeMediaSessionAction } from './services/mediaPlayerStore';
 import { recordErrorHistory, showFloatingToast } from './services/toastBus';
 import { hasOpenBackModal } from './utils/backNavigation';
-import { formatVND, normalizeVNPhone } from './utils/format';
+import { formatVND, normalizeVNPhone, normalizeVietnameseAddress, normalizeVietnamesePersonName } from './utils/format';
 import {
   getSafeLockScreenAnswer,
   isSensitiveBusinessQuery,
@@ -171,13 +171,11 @@ import { LockScreenPermissionsModal } from './components/LockScreenPermissionsMo
 
 function pruneNotificationLogs(
   logs: NotificationLogEntry[],
-  months: 1 | 2 | 3 = 3
+  months: 1 | 2 | 3 | 6 | 12 = 3
 ): NotificationLogEntry[] {
-  const validMonths: 1 | 2 | 3 = months === 1 || months === 2 || months === 3 ? months : 3;
-  const cutoff = Date.now() - validMonths * 30 * 24 * 60 * 60 * 1000;
-  return logs
-    .filter((entry) => !entry.timestampMs || entry.timestampMs >= cutoff)
-    .slice(0, 500);
+  const validMonths: 1 | 2 | 3 | 6 | 12 = [1, 2, 3, 6, 12].includes(months) ? months : 3;
+  const cutoff = Date.now() - (validMonths === 12 ? 365 : validMonths * 30) * 24 * 60 * 60 * 1000;
+  return logs.filter((entry) => !entry.timestampMs || entry.timestampMs >= cutoff).slice(0, 10000);
 }
 
 function loadStorage<T>(key: string, fallback: T): T {
@@ -329,8 +327,8 @@ export default function App() {
     }
   }, [activeTab]);
 
-  const [orders, setOrders] = useState<Order[]>(loadOrdersWithMigration);
-  const [customers, setCustomers] = useState<Customer[]>(loadCustomersWithMigration);
+  const [orders, setOrders] = useState<Order[]>(() => loadOrdersWithMigration().map((order) => ({ ...order, customerName: normalizeVietnamesePersonName(order.customerName || ''), address: normalizeVietnameseAddress(order.address || '') })));
+  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomersWithMigration().map((customer) => ({ ...customer, name: normalizeVietnamesePersonName(customer.name || ''), address: normalizeVietnameseAddress(customer.address || '') })));
   const [inventory, setInventory] = useState<InventoryItem[]>(loadInventoryWithMigration);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const loaded = loadStorage<Partial<AppSettings>>('vl_settings', DEFAULT_SETTINGS);
@@ -344,6 +342,8 @@ export default function App() {
       ...DEFAULT_SETTINGS,
       ...loaded,
       firebaseProjectId: normalizedProjectId,
+      ownerName: normalizeVietnamesePersonName(loaded.ownerName || DEFAULT_SETTINGS.ownerName || ''),
+      shopAddress: normalizeVietnameseAddress(loaded.shopAddress || DEFAULT_SETTINGS.shopAddress || ''),
       assistantVolume: getGlobalAssistantVolume(),
       onlinePriorityMode: hasExplicitPriority ? loaded.onlinePriorityMode : 'prefer_online',
       apiSaverMode: hasExplicitPriority ? Boolean(loaded.apiSaverMode) : false,
@@ -464,6 +464,12 @@ export default function App() {
   const [pinInput, setPinInput] = useState('');
   const [wakeTestSignal, setWakeTestSignal] = useState(0);
   const [wakeTestRemainder, setWakeTestRemainder] = useState<string | undefined>(undefined);
+  const [activeProactiveVoiceSuggestion, setActiveProactiveVoiceSuggestion] = useState<ProactiveNotifSuggestion | null>(null);
+  const [nativeBubbleOverlayActive, setNativeBubbleOverlayActive] = useState(false);
+  const proactiveReplyTimerRef = useRef<number | null>(null);
+  const proactiveReplyRetryRef = useRef(false);
+  const proactiveReplyHandlerRef = useRef<((command: string) => boolean) | null>(null);
+  useEffect(() => () => { if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current); }, []);
   const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveNotifSuggestion[]>(
     loadProactiveSuggestions
   );
@@ -1491,6 +1497,7 @@ export default function App() {
         if (payload?.wakeWordDetected && allowWakeNow) {
           const rem = typeof payload?.remainder === 'string' ? payload.remainder.trim() : '';
           setWakeTestRemainder(rem || undefined);
+          // Native AudioCoordinator has already spoken “Có tôi đây” and emits this event after TTS ends.
           setWakeTestSignal((v) => v + 1);
         }
       })
@@ -1539,6 +1546,8 @@ export default function App() {
           return;
         }
 
+        if (proactiveReplyHandlerRef.current?.(cmd)) return;
+
         // Route directly into TabAssistant's live AI engine (Gemini, orders, calendar, maps, media)
         setPendingAssistantCommand(cmd);
         setActiveTab('assistant');
@@ -1567,7 +1576,10 @@ export default function App() {
             ],
           });
         } else if (st === 'idle') {
+          setNativeBubbleOverlayActive(false);
           setActiveNativeBubbleSession(null);
+        } else if (st !== 'overlay_permission_required') {
+          setNativeBubbleOverlayActive(true);
         }
       })
       .then((h) => {
@@ -2263,10 +2275,7 @@ export default function App() {
       gpsCoords = { lat: settings.shopLat, lon: settings.shopLon };
     }
 
-    const fallbackCity =
-      settings.manualWeatherLocation?.trim() ||
-      settings.shopAddress?.trim() ||
-      'TP. Hồ Chí Minh';
+    const fallbackCity = settings.shopAddress?.trim() || 'TP. Hồ Chí Minh';
     let forecast: Awaited<ReturnType<typeof fetchDetailedRainForecast>> = null;
     try {
       forecast = await fetchDetailedRainForecast(fallbackCity, pendingToday, gpsCoords);
@@ -2388,6 +2397,25 @@ export default function App() {
   }, [settings.assistantEnabled, settings.hourlyAnnouncementHours, settings.assistantVolume, settings.voicePersona]);
 
   useEffect(() => {
+    if (!appReady || !isNativeAndroid()) return;
+    const syncNativeProactiveConfig = () => {
+      const bridge = getBridge();
+      if (bridge?.setProactiveNotificationConfig) {
+        void bridge.setProactiveNotificationConfig({
+          enabled: settings.proactiveNotifAssistantEnabled !== false,
+          voiceEnabled: settings.proactiveNotifVoiceEnabled !== false && settings.assistantEnabled,
+          quietHoursEnabled: settings.proactiveQuietHoursEnabled === true,
+          quietStartHour: Number(settings.proactiveQuietStartHour ?? 22),
+          quietEndHour: Number(settings.proactiveQuietEndHour ?? 7),
+        }).catch(() => {});
+      }
+    };
+    syncNativeProactiveConfig();
+    const interval = window.setInterval(syncNativeProactiveConfig, 60_000);
+    return () => window.clearInterval(interval);
+  }, [appReady, settings.proactiveNotifAssistantEnabled, settings.proactiveNotifVoiceEnabled, settings.assistantEnabled, settings.proactiveQuietHoursEnabled, settings.proactiveQuietStartHour, settings.proactiveQuietEndHour]);
+
+  useEffect(() => {
     if (!appReady) return;
     const stormOn = (settings.stormAlertEnabled ?? settings.weatherAlertEnabled) !== false;
     if (!stormOn) {
@@ -2399,12 +2427,12 @@ export default function App() {
     }, 2500);
     const interval = window.setInterval(() => {
       void runAutoStormCheck(false, false).catch(() => {});
-    }, 30 * 60 * 1000);
+    }, 10 * 60 * 1000);
     return () => {
       window.clearTimeout(initTimer);
       window.clearInterval(interval);
     };
-  }, [appReady, settings.stormAlertEnabled, settings.weatherAlertEnabled, settings.manualWeatherLocation, settings.shopAddress]);
+  }, [appReady, settings.stormAlertEnabled, settings.weatherAlertEnabled, settings.shopAddress]);
 
   useEffect(() => {
     if (!settings.weatherAlertEnabled || !rainAlertMessage) return;
@@ -2553,13 +2581,18 @@ export default function App() {
     opts?: { skipActionTts?: boolean }
   ): Order => {
     const orderCode = `DH${String(Date.now()).slice(-6)}`;
-    const newOrder: Order = {
+    const normalizedPayload = {
       ...payload,
+      customerName: normalizeVietnamesePersonName(payload.customerName),
+      address: normalizeVietnameseAddress(payload.address),
+    };
+    const newOrder: Order = {
+      ...normalizedPayload,
       id: `ord-${Date.now()}`,
       orderCode,
       createdAt: new Date().toISOString(),
       status:
-        payload.remainingAmount === 0
+        normalizedPayload.remainingAmount === 0
           ? 'paid'
           : payload.depositAmount > 0
             ? 'partial'
@@ -2568,25 +2601,25 @@ export default function App() {
 
     setOrders((prev) => [newOrder, ...prev]);
 
-    const cleanPhone = normalizeVNPhone(payload.phone);
+    const cleanPhone = normalizeVNPhone(normalizedPayload.phone);
     setCustomers((prev) => {
       const idx = prev.findIndex(
         (c) =>
           (cleanPhone && normalizeVNPhone(c.phone) === cleanPhone) ||
-          stripAccentsLower(c.name) === stripAccentsLower(payload.customerName)
+          stripAccentsLower(c.name) === stripAccentsLower(normalizedPayload.customerName)
       );
       if (idx >= 0) {
         const updated = [...prev];
         const existing = updated[idx];
         updated[idx] = {
           ...existing,
-          name: payload.customerName,
-          address: payload.address || existing.address,
-          lastProduct: payload.productName,
+          name: normalizedPayload.customerName,
+          address: normalizedPayload.address || existing.address,
+          lastProduct: normalizedPayload.productName,
           lastOrderCode: orderCode,
           lastOrderDate: newOrder.createdAt,
-          totalSpent: existing.totalSpent + payload.totalPrice,
-          totalDebt: existing.totalDebt + payload.remainingAmount,
+          totalSpent: existing.totalSpent + normalizedPayload.totalPrice,
+          totalDebt: existing.totalDebt + normalizedPayload.remainingAmount,
           orderCount: existing.orderCount + 1,
         };
         return updated;
@@ -2594,14 +2627,14 @@ export default function App() {
       return [
         {
           id: `cus-${Date.now()}`,
-          name: payload.customerName,
+          name: normalizedPayload.customerName,
           phone: cleanPhone || '0900000000',
-          address: payload.address,
-          lastProduct: payload.productName,
+          address: normalizedPayload.address,
+          lastProduct: normalizedPayload.productName,
           lastOrderCode: orderCode,
           lastOrderDate: newOrder.createdAt,
-          totalSpent: payload.totalPrice,
-          totalDebt: payload.remainingAmount,
+          totalSpent: normalizedPayload.totalPrice,
+          totalDebt: normalizedPayload.remainingAmount,
           orderCount: 1,
         },
         ...prev,
@@ -2611,7 +2644,7 @@ export default function App() {
     setInventory((prev) =>
       prev.map((item) => {
         const iNorm = stripAccentsLower(item.name);
-        const pNorm = stripAccentsLower(payload.productName);
+        const pNorm = stripAccentsLower(normalizedPayload.productName);
         if ((iNorm === pNorm || iNorm.includes(pNorm) || pNorm.includes(iNorm)) && item.stock > 0) {
           return { ...item, stock: item.stock - 1 };
         }
@@ -2630,7 +2663,7 @@ export default function App() {
       dispatchActionTtsEvent('save', {
         entity: 'đơn hàng',
         label: orderCode,
-        message: `Đã lưu đơn ${orderCode} của ${payload.customerName}`,
+        message: `Đã lưu đơn ${orderCode} của ${normalizedPayload.customerName}`,
       });
     }
     return newOrder;
@@ -2651,9 +2684,14 @@ export default function App() {
     const existing = orders.find((o) => o.id === orderId);
     if (!existing) return null;
 
+    const normalizedPayload = {
+      ...payload,
+      customerName: normalizeVietnamesePersonName(payload.customerName),
+      address: normalizeVietnameseAddress(payload.address),
+    };
     const updatedOrder: Order = {
       ...existing,
-      ...payload,
+      ...normalizedPayload,
       status:
         payload.remainingAmount === 0
           ? 'paid'
@@ -3126,7 +3164,7 @@ export default function App() {
   };
 
   const handleSaveCustomerReminderFromSuggestion = (sug: ProactiveNotifSuggestion) => {
-    const displayName = (sug.extracted.customerName || sug.sender || '').trim();
+    const displayName = normalizeVietnamesePersonName((sug.extracted.customerName || sug.sender || '').trim());
     const cleanPhone = normalizeVNPhone(sug.extracted.phone || '');
 
     if (displayName || cleanPhone) {
@@ -3219,14 +3257,90 @@ export default function App() {
     setActiveProactiveBanner((cur) => (cur?.id === suggestionId ? null : cur));
   };
 
+  const beginProactiveVoiceReply = (sug: ProactiveNotifSuggestion) => {
+    setActiveProactiveVoiceSuggestion(sug);
+    proactiveReplyRetryRef.current = false;
+    if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current);
+    setWakeTestRemainder(undefined);
+    setWakeTestSignal((v) => v + 1);
+    proactiveReplyTimerRef.current = window.setTimeout(() => {
+      if (proactiveReplyRetryRef.current) {
+        setActiveProactiveVoiceSuggestion(null);
+        return;
+      }
+      proactiveReplyRetryRef.current = true;
+      speakVietnamese('Anh Lương, anh muốn tạo đơn hay để sau ạ?', {
+        volume: settingsRef.current.assistantVolume,
+        persona: settingsRef.current.voicePersona,
+        enabled: settingsRef.current.assistantEnabled,
+        interrupt: true,
+        channel: 'notification',
+        onEnd: () => setWakeTestSignal((v) => v + 1),
+      });
+      proactiveReplyTimerRef.current = window.setTimeout(() => setActiveProactiveVoiceSuggestion(null), 12000);
+    }, 12000);
+  };
+
   const handleReplayProactiveSuggestion = (sug: ProactiveNotifSuggestion) => {
+    if (settings.proactiveNotifVoiceEnabled === false) return;
     speakVietnamese(sug.speechPrompt, {
       volume: settings.assistantVolume,
       persona: settings.voicePersona,
       enabled: true,
       interrupt: true,
+      channel: 'notification',
+      onEnd: () => beginProactiveVoiceReply(sug),
     });
   };
+
+  const handleProactiveVoiceReply = (command: string): boolean => {
+    const pending = activeProactiveVoiceSuggestion;
+    if (!pending) return false;
+    if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current);
+    const normalized = stripAccentsLower(command);
+    if (pending.possibleDuplicate) {
+      if (/\b(trung|lap lai|da nhan|giong giao dich|giao dich cu)\b/.test(normalized)) {
+        setActiveProactiveVoiceSuggestion(null);
+        handleDeferProactiveSuggestion(pending.id);
+        return true;
+      }
+      if (/\b(giao dich moi|moi|khac|tao don|lap don)\b/.test(normalized)) {
+        setActiveProactiveVoiceSuggestion(null);
+        handleCreateOrderFromProactiveSuggestion(pending);
+        return true;
+      }
+    } else if (/\b(co|tao don|lap don|dong y|duoc|ok)\b/.test(normalized)) {
+      setActiveProactiveVoiceSuggestion(null);
+      handleCreateOrderFromProactiveSuggestion(pending);
+      return true;
+    }
+    if (/\b(de sau|de luc khac|luu lai|xu ly sau)\b/.test(normalized)) {
+      setActiveProactiveVoiceSuggestion(null);
+      handleDeferProactiveSuggestion(pending.id);
+      return true;
+    }
+    if (/\b(khong|khong can|bo qua|huy)\b/.test(normalized)) {
+      setActiveProactiveVoiceSuggestion(null);
+      handleDismissProactiveSuggestion(pending.id);
+      return true;
+    }
+    if (!proactiveReplyRetryRef.current) {
+      proactiveReplyRetryRef.current = true;
+      speakVietnamese(pending.possibleDuplicate ? 'Anh xác nhận đây là giao dịch mới hay giao dịch trùng đã nhận rồi ạ?' : 'Em chưa nghe rõ. Anh nói có để tạo đơn, hoặc để sau nhé.', {
+        volume: settingsRef.current.assistantVolume,
+        persona: settingsRef.current.voicePersona,
+        enabled: true,
+        interrupt: true,
+        channel: 'notification',
+        onEnd: () => setWakeTestSignal((v) => v + 1),
+      });
+      proactiveReplyTimerRef.current = window.setTimeout(() => setActiveProactiveVoiceSuggestion(null), 12000);
+      return true;
+    }
+    setActiveProactiveVoiceSuggestion(null);
+    return false;
+  };
+  proactiveReplyHandlerRef.current = handleProactiveVoiceReply;
 
   const handleClearProactiveSuggestions = () => {
     proactiveSuggestionsRef.current = [];
@@ -3255,10 +3369,11 @@ export default function App() {
       const audioSnap = audioTaskManager.getSnapshot();
       const inQuiet = isWithinProactiveQuietHours(settingsRef.current);
       const canVoiceNow =
+        document.visibilityState === 'visible' &&
+        settingsRef.current.proactiveNotifVoiceEnabled !== false &&
         settingsRef.current.assistantEnabled &&
         !inQuiet &&
-        !audioSnap.notificationPaused &&
-        audioSnap.state !== 'EXTERNAL_APP';
+        !audioSnap.notificationPaused;
 
       let initialStatus: ProactiveNotifSuggestion['status'] = canVoiceNow
         ? 'pending'
@@ -3266,9 +3381,11 @@ export default function App() {
       let deferReason: string | undefined = !canVoiceNow
         ? inQuiet
           ? 'Đang trong giờ yên tĩnh — đã lưu gợi ý chờ.'
-          : !settingsRef.current.assistantEnabled
-            ? 'Giọng nói trợ lý đang tắt — đã lưu gợi ý chờ.'
-            : audioSnap.notificationPaused
+          : settingsRef.current.proactiveNotifVoiceEnabled === false
+            ? 'Giọng nói trợ lý chủ động đang tắt — chỉ hiện bong bóng.'
+            : !settingsRef.current.assistantEnabled
+              ? 'Giọng nói trợ lý đang tắt — đã lưu gợi ý chờ.'
+              : audioSnap.notificationPaused
               ? 'Đọc thông báo đang tạm dừng — đã lưu gợi ý chờ.'
               : 'Ứng dụng khác đang dùng âm thanh — đã lưu gợi ý chờ.'
         : undefined;
@@ -3286,6 +3403,7 @@ export default function App() {
               enabled: settingsRef.current.assistantEnabled,
               interrupt: false,
               channel: 'notification',
+              onEnd: () => beginProactiveVoiceReply(proactiveCandidate),
             });
           },
         });
@@ -3307,6 +3425,9 @@ export default function App() {
       const nextList = [savedSuggestion, ...proactiveSuggestionsRef.current].slice(0, 120);
       proactiveSuggestionsRef.current = nextList;
       setProactiveSuggestions(nextList);
+      if (settingsRef.current.assistantEnabled && settingsRef.current.proactiveNotifVoiceEnabled !== false && !inQuiet) {
+        setActiveProactiveVoiceSuggestion(savedSuggestion);
+      }
       if (!inQuiet) {
         setActiveProactiveBanner(savedSuggestion);
       }
@@ -3326,8 +3447,15 @@ export default function App() {
       const found = apps.find((a) => a.packageName === item.packageName);
       return found ? Boolean(found.selected) : true;
     };
+    const proactiveSilentMode = Boolean(
+      proactiveCandidate && (
+        settings.proactiveNotifVoiceEnabled === false ||
+        isWithinProactiveQuietHours(settings)
+      )
+    );
     const shouldSpeak =
       !opts?.skipJsTts &&
+      !proactiveSilentMode &&
       settings.assistantEnabled &&
       readMode !== 'off' &&
       (readMode === 'all' ||
@@ -4515,6 +4643,7 @@ export default function App() {
                   <p className="text-xs sm:text-sm font-extrabold break-words">
                     {activeProactiveBanner.shortSummary}
                   </p>
+                  {activeProactiveBanner.possibleDuplicate && <p className="mt-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">Có thể trùng với giao dịch đã nhận · cần xác nhận</p>}
                 </div>
               </div>
               <button
@@ -4538,7 +4667,7 @@ export default function App() {
                 className="btn-glass-3d min-h-[38px] px-3 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
               >
                 <ShoppingBag className="w-3.5 h-3.5" />
-                <span>Tạo đơn hàng ngay</span>
+                <span>{activeProactiveBanner.possibleDuplicate ? 'Giao dịch mới · Tạo đơn' : 'Tạo đơn hàng ngay'}</span>
               </button>
               <button
                 type="button"
@@ -4569,7 +4698,7 @@ export default function App() {
                 onClick={() => handleDeferProactiveSuggestion(activeProactiveBanner.id)}
                 className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold cursor-pointer"
               >
-                Nhắc sau
+                {activeProactiveBanner.possibleDuplicate ? 'Xác nhận trùng · Lưu lịch sử' : 'Lưu lịch sử'}
               </button>
             </div>
           </div>
@@ -5016,6 +5145,7 @@ export default function App() {
           setRainAlertMessage(null);
         }}
         onCommandDetected={(cmd) => {
+          if (proactiveReplyHandlerRef.current?.(cmd)) return;
           setPendingAssistantCommand(cmd);
           handleSelectTab('assistant');
         }}
@@ -5044,6 +5174,7 @@ export default function App() {
         onMicDenied={() => reportAppError('mic_permission')}
         triggerWakeTestSignal={wakeTestSignal}
         triggerWakeRemainder={wakeTestRemainder}
+        hideBubbleVisual={isNativeAndroid() && nativeBubbleOverlayActive}
       />
 
       {exitToastVisible && (

@@ -25,8 +25,8 @@ import { LiquidCheckbox, LiquidToggle } from './LiquidControls';
 
 interface TabHistoryProps {
   logs: NotificationLogEntry[];
-  retentionMonths: 1 | 2 | 3;
-  onChangeRetentionMonths: (months: 1 | 2 | 3) => void;
+  retentionMonths: 1 | 2 | 3 | 6 | 12;
+  onChangeRetentionMonths: (months: 1 | 2 | 3 | 6 | 12) => void;
   onClearAllHistory: () => void;
   onReplayLog: (entry: NotificationLogEntry) => void;
   onOpenNotificationsTab?: () => void;
@@ -156,7 +156,7 @@ export const TabHistory: React.FC<TabHistoryProps> = ({
     );
   }, [logs, searchQuery]);
 
-  const retentionOptions: Array<1 | 2 | 3> = [1, 2, 3];
+  const retentionOptions: Array<1 | 2 | 3 | 6 | 12> = [1, 2, 3, 6, 12];
 
   return (
     <div className="space-y-6 pb-4">
@@ -191,6 +191,14 @@ export const TabHistory: React.FC<TabHistoryProps> = ({
               {proactiveEnabled ? 'Đang bật' : 'Đang tắt'}
             </span>
           </div>
+        </div>
+
+        <div className="app-card-muted p-3.5 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold">Giọng nói trợ lý chủ động</p>
+            <p className="text-[11px] app-text-muted">Tắt để chỉ hiện bong bóng, không đọc và không mở phiên chờ trả lời.</p>
+          </div>
+          <LiquidToggle checked={settings.proactiveNotifVoiceEnabled !== false} onChange={() => onUpdateSettings({ proactiveNotifVoiceEnabled: settings.proactiveNotifVoiceEnabled === false })} ariaLabel="Bật tắt giọng nói trợ lý chủ động" />
         </div>
 
         {/* 4 Group Toggles + Quiet Hours */}
@@ -537,7 +545,7 @@ export const TabHistory: React.FC<TabHistoryProps> = ({
                         : 'btn-glass-secondary opacity-75 hover:opacity-100'
                     }`}
                   >
-                    {m} tháng
+                    {m === 12 ? '1 năm' : `${m} tháng`}
                   </button>
                 );
               })}
@@ -568,7 +576,7 @@ export const TabHistory: React.FC<TabHistoryProps> = ({
                 : 'Không tìm thấy lịch sử khớp từ khóa.'}
             </p>
             <p className="text-xs app-text-muted">
-              Các thông báo mới khi đến hoặc khi bấm Đọc thành tiếng / Đánh dấu đã đọc sẽ được lưu tại đây tối đa {retentionMonths} tháng.
+              Các thông báo mới khi đến hoặc khi bấm Đọc thành tiếng / Đánh dấu đã đọc sẽ được lưu tại đây tối đa {retentionMonths === 12 ? '1 năm' : `${retentionMonths} tháng`}.
             </p>
           </div>
         ) : (

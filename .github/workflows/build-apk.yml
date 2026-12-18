@@ -18,6 +18,9 @@ jobs:
         with:
           node-version: '24'
 
+      - name: Set up Bun (use committed bun.lock)
+        uses: oven-sh/setup-bun@v2
+
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
@@ -52,21 +55,21 @@ jobs:
           test -d "$SDK_ROOT/build-tools/37.0.0"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
 
-      - name: Decode required google-services.json secret (never fabricated)
+      - name: Prepare Firebase Android config
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+          if [ -f android/app/google-services.json ]; then
+            echo "Using the committed Firebase Android config."
+          elif [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > android/app/google-services.json
-            echo "Decoded android/app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            echo "Decoded android/app/google-services.json from secret fallback."
           elif [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
             printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
-            echo "Wrote android/app/google-services.json from GOOGLE_SERVICES_JSON secret."
-          elif [ -f android/app/google-services.json ]; then
-            echo "Using android/app/google-services.json from repository."
+            echo "Wrote android/app/google-services.json from secret fallback."
           else
-            echo "::error::Missing android/app/google-services.json. Set GOOGLE_SERVICES_JSON_BASE64 (recommended) or GOOGLE_SERVICES_JSON with the real Firebase Android config for com.viluong.ai.business."
+            echo "::error::Missing real android/app/google-services.json for com.viluong.ai.business."
             exit 1
           fi
 
@@ -80,13 +83,8 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Install dependencies
-        run: |
-          if [ -f package-lock.json ]; then
-            npm ci --legacy-peer-deps
-          else
-            npm install --legacy-peer-deps
-          fi
+      - name: Install dependencies from committed lockfile
+        run: bun install --frozen-lockfile
 
       - name: Type-check & build web bundle
         env:
@@ -128,14 +126,14 @@ jobs:
               }
             '
           fi
-          npm run lint
-          npm run build
+          bun run lint
+          bun run build
           grep -q "$VITE_FIREBASE_PROJECT_ID" dist/assets/*.js
           rm -f dist/*.zip
 
       - name: Sync Capacitor Android project & verify latest assets
         run: |
-          npx cap sync android
+          bunx cap sync android
           rm -rf android/app/src/main/assets/public/assets/aistudio
           test -f android/app/src/main/assets/public/index.html
           cmp -s dist/index.html android/app/src/main/assets/public/index.html

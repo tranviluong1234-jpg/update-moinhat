@@ -101,6 +101,9 @@ import {
   getBridge,
   isNativeAndroid,
   nativeGetAdaptiveVoiceDiagnostics,
+  nativeTestOfflineKws,
+  nativeStopOfflineKwsTest,
+  OfflineKwsTestResult,
   nativeGetCurrentGps,
   nativeGetDefaultAssistantStatus,
   nativeGetFirebaseAuthDiagnostics,
@@ -119,7 +122,7 @@ import {
   nativeTestWifiPrinter,
 } from '../utils/capacitorBridge';
 import { osmGeocodeAddress, osmReverseGeocode } from '../utils/osmRouting';
-import { compressImageFileToDataUrl, formatVND } from '../utils/format';
+import { compressImageFileToDataUrl, formatVND, normalizeVietnameseAddress, normalizeVietnamesePersonName } from '../utils/format';
 import { HabitKey } from '../utils/habitEngine';
 import {
   dispatchActionTtsEvent,
@@ -530,6 +533,8 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   const [localVoiceDiag, setLocalVoiceDiag] =
     useState<AdaptiveVoiceDiagnosticsSnapshot | null>(null);
   const [refreshingVoiceDiag, setRefreshingVoiceDiag] = useState(false);
+  const [testingOfflineKws, setTestingOfflineKws] = useState(false);
+  const [offlineKwsTestResult, setOfflineKwsTestResult] = useState<OfflineKwsTestResult | null>(null);
   const [togglingBgAssistant, setTogglingBgAssistant] = useState(false);
 
   const effectiveVoiceDiag = adaptiveVoiceDiagnostics || localVoiceDiag;
@@ -583,6 +588,22 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       if (next) setLocalVoiceDiag(next);
     } finally {
       setRefreshingVoiceDiag(false);
+    }
+  };
+
+  const handleStopOfflineKws = async () => {
+    await nativeStopOfflineKwsTest();
+  };
+
+  const handleTestOfflineKws = async () => {
+    if (testingOfflineKws) return;
+    setTestingOfflineKws(true);
+    setOfflineKwsTestResult(null);
+    try {
+      const result = await nativeTestOfflineKws();
+      setOfflineKwsTestResult(result);
+    } finally {
+      setTestingOfflineKws(false);
     }
   };
 
@@ -1128,7 +1149,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           <div className="flex items-center gap-3">
             <Icon3D name="smartphone" size={48} />
             <div>
-              <h2 className="text-base font-extrabold">Trợ Lý Liquid 3D · Quản lý 7 API Key</h2>
+              <h2 className="text-base font-extrabold">Quản lý AI · Google · Firebase & 7 API Key</h2>
               <p className="text-xs app-text-muted font-semibold">
                 OK Trợ lý · {aiHealth.connected ? 'Trực tuyến (Ưu tiên Online)' : 'Ngoại tuyến'} · Lưu mã hóa cục bộ trên máy
               </p>
@@ -1552,13 +1573,13 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
 
       {/* Row 1: Google Account + Cloud Sync */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="app-card p-5 space-y-4">
+        <div className="app-card-muted p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <Icon3D name="google" size={48} className="shrink-0" />
               <div className="min-w-0 flex-1">
-                <h2 className="text-base font-extrabold">Tài khoản Google & Trạng thái AI</h2>
-                <p className="text-xs app-text-muted">Thông tin chủ cửa hàng & kết nối Gemini máy chủ</p>
+                <h2 className="text-base font-extrabold">Kết nối Google / Firebase & trạng thái AI</h2>
+                <p className="text-xs app-text-muted">Gmail đồng bộ, Firebase và trạng thái kết nối AI · Thông tin cửa hàng quản lý ở mục Địa chỉ cửa hàng</p>
               </div>
             </div>
             <button
@@ -1573,16 +1594,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-bold">Tên chủ tài khoản</label>
-              <input
-                type="text"
-                value={settings.ownerName}
-                onChange={(e) => onUpdateSettings({ ownerName: e.target.value })}
-                className="w-full min-h-[44px] px-3.5 text-sm app-input"
-              />
-            </div>
-            <div className="space-y-1">
+<div className="space-y-1">
               <label className="text-xs font-bold">Gmail đồng bộ</label>
               <input
                 type="email"
@@ -1591,40 +1603,13 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                 className="w-full min-h-[44px] px-3.5 text-sm app-input"
               />
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-bold">Tên cửa hàng</label>
-              <input
-                type="text"
-                value={settings.businessName}
-                onChange={(e) => onUpdateSettings({ businessName: e.target.value })}
-                className="w-full min-h-[44px] px-3.5 text-sm font-bold app-input"
-              />
-            </div>
-            <div className="space-y-1">
+<div className="space-y-1">
               <label className="text-xs font-bold">Firebase Project ID</label>
               <input
                 type="text"
                 value={settings.firebaseProjectId}
                 onChange={(e) => onUpdateSettings({ firebaseProjectId: e.target.value })}
                 className="w-full min-h-[44px] px-3.5 text-sm font-mono app-input"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-bold">SĐT chủ cửa hàng</label>
-              <input
-                type="tel"
-                value={settings.ownerPhone || OWNER_IDENTITY.phone}
-                onChange={(e) => onUpdateSettings({ ownerPhone: e.target.value })}
-                className="w-full min-h-[44px] px-3.5 text-sm font-mono app-input"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-bold">Địa chỉ shop (tự điền)</label>
-              <input
-                type="text"
-                value={settings.shopAddress || OWNER_IDENTITY.shopAddress}
-                onChange={(e) => onUpdateSettings({ shopAddress: e.target.value })}
-                className="w-full min-h-[44px] px-3.5 text-sm app-input"
               />
             </div>
           </div>
@@ -1698,15 +1683,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                 </button>
               </div>
 
-              <button
-                type="button"
-                disabled={aiHealth.checking}
-                onClick={() => void checkAiHealth(true)}
-                className="btn-glass-3d min-h-[34px] px-3 text-[11px] font-extrabold flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${aiHealth.checking ? 'animate-spin' : ''}`} />
-                <span>{aiHealth.checking ? 'Đang thử kết nối...' : 'Thử kết nối lại Online'}</span>
-              </button>
+
             </div>
           </div>
         </div>
@@ -2856,6 +2833,25 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                   </p>
                 )}
 
+                <div className="rounded-xl border border-violet-300/60 bg-violet-500/5 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold">Thử nghe tiếng Việt ngoại tuyến (Vosk)</p>
+                      <p className="text-[11px] app-text-muted">Không cần API Key hoặc Internet · Nói “OK trợ lý” trong 6 giây.</p>
+                    </div>
+                    <button type="button" onClick={() => void (testingOfflineKws ? handleStopOfflineKws() : handleTestOfflineKws())} className={`min-h-[38px] px-3 text-xs font-extrabold ${testingOfflineKws ? 'btn-glass-secondary' : 'btn-glass-3d'}`}>
+                      {testingOfflineKws ? '■ Dừng nghe thử' : '🎙 Nghe thử'}
+                    </button>
+                  </div>
+                  {offlineKwsTestResult && (
+                    <div className={`rounded-lg p-2.5 text-xs font-semibold ${offlineKwsTestResult.ok && offlineKwsTestResult.detected ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200' : 'bg-amber-500/15 text-amber-800 dark:text-amber-200'}`}>
+                      <p>{offlineKwsTestResult.message}</p>
+                      {typeof offlineKwsTestResult.peakDb === 'number' && <p className="mt-1">Mức âm thanh đỉnh: {offlineKwsTestResult.peakDb} dB</p>}
+                      {offlineKwsTestResult.detail && <p className="mt-1 opacity-80">Engine: {offlineKwsTestResult.detail}</p>}
+                    </div>
+                  )}
+                </div>
+
                 {effectiveVoiceDiag.transitionHistory && effectiveVoiceDiag.transitionHistory.length > 0 && (
                   <div className="p-2.5 rounded-xl bg-white/45 dark:bg-slate-900/30 border border-white/55 space-y-1">
                     <p className="text-[10px] font-extrabold uppercase tracking-wide app-text-muted">
@@ -2946,7 +2942,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           </div>
         </div>
 
-        {/* Speech Rate Slider & Manual Weather Fallback */}
+        {/* Speech Rate Slider */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="app-card-muted p-4 rounded-[20px] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -3018,22 +3014,6 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             </div>
           </div>
 
-          <div className="app-card-muted p-4 rounded-[20px] space-y-2.5">
-            <label htmlFor="vl-manual-weather-loc" className="text-xs font-extrabold block">
-              🌦️ Khu vực thời tiết dự phòng (khi tắt GPS)
-            </label>
-            <input
-              id="vl-manual-weather-loc"
-              type="text"
-              value={settings.manualWeatherLocation || ''}
-              onChange={(e) => onUpdateSettings({ manualWeatherLocation: e.target.value })}
-              placeholder="VD: Quận Bình Tân, TP. Hồ Chí Minh"
-              className="app-input w-full px-3.5 py-2.5 text-sm font-medium rounded-xl"
-            />
-            <p className="text-[11px] app-text-muted leading-relaxed">
-              Khi GPS được cấp quyền, trợ lý tự xác định quận/phường hiện tại một lần (không quét nền liên tục). Nếu tắt GPS, trợ lý sẽ tra dữ liệu mưa trực tiếp Open-Meteo theo địa điểm anh nhập ở đây.
-            </p>
-          </div>
         </div>
 
         {/* Custom Pitch & System TTS Voice / Engine Selector */}

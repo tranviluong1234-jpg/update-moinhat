@@ -1235,7 +1235,14 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
     }
 
     public void enqueueNotificationSpeech(String text, boolean interruptReplayBatch) {
-        if (text == null || text.trim().isEmpty()) return;
+        enqueueNotificationSpeech(text, interruptReplayBatch, null);
+    }
+
+    public void enqueueNotificationSpeech(String text, boolean interruptReplayBatch, Runnable onFinished) {
+        if (text == null || text.trim().isEmpty()) {
+            if (onFinished != null) mainHandler.post(onFinished);
+            return;
+        }
         final String cleanText = text.trim();
         final String effectiveToken = "ntts_notif_" + utteranceCounter.incrementAndGet();
         mainHandler.post(() -> {
@@ -1250,7 +1257,7 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
             for (int i = 0; i < chunks.size(); i++) {
                 boolean isStart = (i == 0);
                 boolean isEnd = (i == chunks.size() - 1);
-                notificationQueue.offer(new SpeechItem(TtsChannel.NOTIFICATION, chunks.get(i), effectiveToken, isStart, isEnd, null));
+                notificationQueue.offer(new SpeechItem(TtsChannel.NOTIFICATION, chunks.get(i), effectiveToken, isStart, isEnd, isEnd ? onFinished : null));
             }
             scheduleDrainSpeechQueue();
         });

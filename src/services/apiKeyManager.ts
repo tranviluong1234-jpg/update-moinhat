@@ -334,6 +334,29 @@ export function saveApiKeyManagerConfig(cfg: ApiKeyManagerConfig): ApiKeyManager
   return clean;
 }
 
+function parseStoredApiKeyConfig(raw: string): ApiKeyManagerConfig | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<ApiKeyManagerConfig>;
+    if (!parsed || !Array.isArray(parsed.slots)) return null;
+    return refreshStatusesInPlace({
+      routingMode: parsed.routingMode === 'round_robin' ? 'round_robin' : 'priority',
+      cooldownMinutes: Number(parsed.cooldownMinutes || 20),
+      roundRobinCursor: Number(parsed.roundRobinCursor || 0),
+      slots: parsed.slots.slice(0, MAX_API_KEY_SLOTS).map((slot, index) => normalizeSlot(slot, index)),
+    });
+  } catch {
+    return null;
+  }
+}
+
+function usableStoredKeyCount(config: ApiKeyManagerConfig | null | undefined): number {
+  return config?.slots?.filter((slot) => String(slot.apiKey || '').trim().length > 0).length || 0;
+}
+
+function hasUsableStoredKeys(config: ApiKeyManagerConfig | null | undefined): boolean {
+  return usableStoredKeyCount(config) > 0;
+}
+
 export async function initApiKeyManagerVault(): Promise<ApiKeyManagerConfig> {
   const localCfg = loadApiKeyManagerConfig();
   if (hydratedFromNative) return localCfg;
@@ -344,20 +367,25 @@ export async function initApiKeyManagerVault(): Promise<ApiKeyManagerConfig> {
     try {
       const res = await bridge.loadSecureApiKeys();
       if (res?.payload && res.payload.trim().startsWith('{')) {
-        const parsed = JSON.parse(res.payload) as Partial<ApiKeyManagerConfig>;
-        const merged = refreshStatusesInPlace({
-          routingMode: parsed.routingMode === 'round_robin' ? 'round_robin' : 'priority',
-          cooldownMinutes: Number(parsed.cooldownMinutes || 20),
-          roundRobinCursor: Number(parsed.roundRobinCursor || 0),
-          slots: Array.isArray(parsed.slots)
-            ? parsed.slots.slice(0, MAX_API_KEY_SLOTS).map((s, i) => normalizeSlot(s, i))
-            : [],
-        });
+        const secureCfg = parseStoredApiKeyConfig(res.payload);
+        if (!hasUsableStoredKeys(secureCfg) && !hasUsableStoredKeys(localCfg)) {
+          // Empty secure storage is not authoritative; continue to Preferences in case
+          // keys were saved there by an earlier app version.
+        } else {
+        // Older Android secure-vault records may contain an empty slot list. Never let
+        // that empty record overwrite real keys already present in WebView/Preferences.
+        const merged = usableStoredKeyCount(localCfg) > usableStoredKeyCount(secureCfg)
+          ? localCfg
+          : (secureCfg || localCfg);
         const serialized = JSON.stringify(merged);
         localStorage.setItem(STORAGE_KEY, serialized);
         void Preferences.set({ key: STORAGE_KEY, value: serialized }).catch(() => {});
+        if (merged === localCfg && hasUsableStoredKeys(localCfg) && bridge?.saveSecureApiKeys) {
+          void bridge.saveSecureApiKeys({ payload: serialized }).catch(() => {});
+        }
         listeners.forEach((cb) => cb(merged));
         return merged;
+        }
       }
     } catch {
       // Fall back to Preferences / localStorage below
@@ -367,16 +395,14 @@ export async function initApiKeyManagerVault(): Promise<ApiKeyManagerConfig> {
   try {
     const prefRes = await Preferences.get({ key: STORAGE_KEY });
     if (prefRes?.value && prefRes.value.trim().startsWith('{')) {
-      const parsed = JSON.parse(prefRes.value) as Partial<ApiKeyManagerConfig>;
-      const merged = refreshStatusesInPlace({
-        routingMode: parsed.routingMode === 'round_robin' ? 'round_robin' : 'priority',
-        cooldownMinutes: Number(parsed.cooldownMinutes || 20),
-        roundRobinCursor: Number(parsed.roundRobinCursor || 0),
-        slots: Array.isArray(parsed.slots)
-          ? parsed.slots.slice(0, MAX_API_KEY_SLOTS).map((s, i) => normalizeSlot(s, i))
-          : [],
-      });
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      const prefCfg = parseStoredApiKeyConfig(prefRes.value);
+      const merged = usableStoredKeyCount(localCfg) > usableStoredKeyCount(prefCfg) ? localCfg : (prefCfg || localCfg);
+      const serialized = JSON.stringify(merged);
+      localStorage.setItem(STORAGE_KEY, serialized);
+      if (merged === localCfg && hasUsableStoredKeys(localCfg)) {
+        void Preferences.set({ key: STORAGE_KEY, value: serialized }).catch(() => {});
+        if (bridge?.saveSecureApiKeys) void bridge.saveSecureApiKeys({ payload: serialized }).catch(() => {});
+      }
       listeners.forEach((cb) => cb(merged));
       return merged;
     }

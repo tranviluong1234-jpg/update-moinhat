@@ -159,6 +159,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   readOrderBackAfterSave: true,
   autoOrderFromBankEnabled: true,
   proactiveNotifAssistantEnabled: true,
+  proactiveNotifVoiceEnabled: true,
   proactiveNotifGroups: {
     bank_transfer: true,
     deposit_debt: true,

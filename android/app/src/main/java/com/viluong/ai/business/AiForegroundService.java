@@ -1243,6 +1243,37 @@ public class AiForegroundService extends Service implements SensorEventListener 
         }
     }
 
+    /** Try vendor-compatible capture sources in order; some ROMs reject VOICE_RECOGNITION but accept MIC. */
+    private AudioRecord createStartedWakeRecorder(int rate, int minBufferBytes) {
+        int[] sources = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+            ? new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.UNPROCESSED}
+            : new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC};
+        StringBuilder failures = new StringBuilder();
+        for (int source : sources) {
+            AudioRecord candidate = null;
+            try {
+                candidate = new AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minBufferBytes * 2, 8192));
+                if (candidate.getState() != AudioRecord.STATE_INITIALIZED) {
+                    failures.append("source=").append(source).append(" state=").append(candidate.getState()).append("; ");
+                } else {
+                    candidate.startRecording();
+                    if (candidate.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
+                        lastAudioRecordError = "";
+                        return candidate;
+                    }
+                    failures.append("source=").append(source).append(" không vào RECORDING; ");
+                }
+            } catch (Throwable t) {
+                failures.append("source=").append(source).append(" ").append(t.getClass().getSimpleName()).append(": ").append(t.getMessage()).append("; ");
+            }
+            if (candidate != null) {
+                try { candidate.stop(); } catch (Exception ignored) {}
+                try { candidate.release(); } catch (Exception ignored) {}
+            }
+        }
+        throw new IllegalStateException("Không khởi tạo được AudioRecord với VOICE_RECOGNITION/MIC/UNPROCESSED. " + failures);
+    }
+
     private void startLowPowerNoiseGateLoop() {
         if (monitoringAudio || !isWakeWordListeningActive()) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -1296,7 +1327,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
             }
 
             AudioCoordinator coordinator = AudioCoordinator.getInstance(this);
-            double ambientNoiseFloorDb = 36.0;
+            double ambientNoiseFloorDb = 28.0;
 
             while (monitoringAudio && !Thread.currentThread().isInterrupted()) {
                 boolean locked = isDeviceLocked();
@@ -1323,36 +1354,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
                 String kwsMatchedTranscript = "";
                 String kwsMatchedRemainder = "";
                 try {
-                    recorder = new AudioRecord(
-                        MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                        sampleRate,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        Math.max(minBuf * 2, 8192)
-                    );
-                    if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                        audioRecordHealthy = false;
-                        lastAudioRecordError = "Không khởi tạo được AudioRecord (state=" + recorder.getState() + ").";
-                        AdaptiveVoiceDiagnosticProbe.recordTransition(
-                            AdaptiveVoiceDiagnosticProbe.MODE_ERROR,
-                            lastAudioRecordError
-                        );
-                        ViLuongBridgePlugin.emitAssistantBackgroundStateChanged(this, "audiorecord_init_failed");
-                        Thread.sleep(900);
-                        continue;
-                    }
-                    recorder.startRecording();
-                    if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                        audioRecordHealthy = false;
-                        lastAudioRecordError = "AudioRecord không vào trạng thái RECORDING (micro có thể bị app khác chiếm).";
-                        AdaptiveVoiceDiagnosticProbe.recordTransition(
-                            AdaptiveVoiceDiagnosticProbe.MODE_ERROR,
-                            lastAudioRecordError
-                        );
-                        ViLuongBridgePlugin.emitAssistantBackgroundStateChanged(this, "audiorecord_not_recording");
-                        Thread.sleep(900);
-                        continue;
-                    }
+                    recorder = createStartedWakeRecorder(sampleRate, minBuf);
 
                     audioRecordHealthy = true;
                     lastAudioRecordError = "";
@@ -1385,8 +1387,8 @@ public class AiForegroundService extends Service implements SensorEventListener 
                             }
                             double rms = Math.sqrt(sumSq / read);
                             double db = rms > 1 ? 20.0 * Math.log10(rms) : 0;
-                            double effectiveThreshold = Math.max(34.0, minNoiseDb - (sensitivityBoostPercent * 0.25));
-                            double speechGateDb = Math.min(80.0, Math.max(effectiveThreshold, ambientNoiseFloorDb + 12.0));
+                            double effectiveThreshold = Math.max(26.0, minNoiseDb - (sensitivityBoostPercent * 0.45));
+                            double speechGateDb = Math.min(72.0, Math.max(effectiveThreshold, ambientNoiseFloorDb + 8.0));
                             long nowMs = System.currentTimeMillis();
 
                             if (db >= speechGateDb) {
@@ -1404,7 +1406,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
                             } else {
                                 hotFrames = 0;
                                 if (db > 10.0) {
-                                    ambientNoiseFloorDb = Math.max(22.0, Math.min(62.0, (ambientNoiseFloorDb * 0.94) + (db * 0.06)));
+                                    ambientNoiseFloorDb = Math.max(18.0, Math.min(54.0, (ambientNoiseFloorDb * 0.96) + (db * 0.04)));
                                 }
                             }
 
@@ -1526,59 +1528,55 @@ public class AiForegroundService extends Service implements SensorEventListener 
     @SuppressLint("InvalidWakeLockTag")
     @SuppressWarnings("deprecation")
     private void onNativeWakeWordConfirmed(String remainder) {
-        if (!assistantMasterEnabled || !wakeWordMasterEnabled || micManuallyPaused || inPocketPaused) {
-            return;
-        }
+        if (!assistantMasterEnabled || !wakeWordMasterEnabled || micManuallyPaused || inPocketPaused) return;
         boolean locked = isDeviceLocked();
-        if (locked && !lockScreenAssistantEnabled) {
-            return;
-        }
-        String cleanRem = remainder != null ? remainder.trim() : "";
+        if (locked && !lockScreenAssistantEnabled) return;
+        final String cleanRem = remainder != null ? remainder.trim() : "";
 
-        if (!locked && ViLuongBridgePlugin.isAppInForeground() && ViLuongBridgePlugin.isWebViewBridgeAlive()) {
-            if (!cleanRem.isEmpty()) {
-                syncWakePauseFromSavedState();
-                if (isEndConversationCommand(cleanRem)) {
+        // Acknowledge every genuine wake phrase before reopening the microphone.
+        // The native queue callback prevents the assistant from listening over its own acknowledgement.
+        wakeListenerPaused = true;
+        AudioCoordinator.getInstance(this).enqueueAssistantSpeech("Có tôi đây", true, () -> {
+            if (!locked && ViLuongBridgePlugin.isAppInForeground() && ViLuongBridgePlugin.isWebViewBridgeAlive()) {
+                if (!cleanRem.isEmpty()) {
+                    syncWakePauseFromSavedState();
+                    if (isEndConversationCommand(cleanRem)) return;
+                    ViLuongBridgePlugin.emitNativeVoiceCommand(0L, cleanRem, false, "wake_word");
                     return;
                 }
-                ViLuongBridgePlugin.emitNativeVoiceCommand(0L, cleanRem, false, "wake_word");
+                setWakeListenerPaused(true);
+                ViLuongBridgePlugin.emitLockScreenWakeEvent(false, true, "", "wake_word");
+                if (mainHandler != null) {
+                    mainHandler.postDelayed(() -> {
+                        AudioCoordinator coord = AudioCoordinator.getInstance(AiForegroundService.this);
+                        if (wakeListenerPaused && !coord.isCommandMicBusy() && !FloatingBubbleService.isSessionActive()) {
+                            syncWakePauseFromSavedState();
+                        }
+                    }, 2500L);
+                }
                 return;
             }
-            setWakeListenerPaused(true);
-            ViLuongBridgePlugin.emitLockScreenWakeEvent(false, true, "", "wake_word");
-            if (mainHandler != null) {
-                mainHandler.postDelayed(() -> {
-                    AudioCoordinator coord = AudioCoordinator.getInstance(AiForegroundService.this);
-                    if (wakeListenerPaused && !coord.isCommandMicBusy() && !FloatingBubbleService.isSessionActive()) {
-                        syncWakePauseFromSavedState();
+
+            wakeListenerPaused = true;
+            if (locked) {
+                try {
+                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                    if (pm != null && !pm.isInteractive()) {
+                        PowerManager.WakeLock screenWake = pm.newWakeLock(
+                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
+                            "ViLuongAI::LockScreenWake"
+                        );
+                        screenWake.acquire(4500L);
                     }
-                }, 2500L);
+                } catch (Exception ignored) { }
             }
-            return;
-        }
 
-        wakeListenerPaused = true;
-
-        if (locked) {
-            try {
-                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-                if (pm != null && !pm.isInteractive()) {
-                    PowerManager.WakeLock screenWake = pm.newWakeLock(
-                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP,
-                        "ViLuongAI::LockScreenWake"
-                    );
-                    screenWake.acquire(4500L);
-                }
-            } catch (Exception ignored) {
+            boolean hasOverlay = FloatingBubbleService.canDrawOverlaySafely(AiForegroundService.this);
+            long sessionId = FloatingBubbleService.startWakeSession(AiForegroundService.this, cleanRem, locked, "wake_word");
+            if (locked || !hasOverlay) {
+                launchAssistantActivityForWake(locked, cleanRem, sessionId, hasOverlay);
             }
-        }
-
-        boolean hasOverlay = FloatingBubbleService.canDrawOverlaySafely(this);
-        long sessionId = FloatingBubbleService.startWakeSession(this, cleanRem, locked, "wake_word");
-
-        if (locked || !hasOverlay) {
-            launchAssistantActivityForWake(locked, cleanRem, sessionId, hasOverlay);
-        }
+        });
     }
 
     private void launchAssistantActivityForWake(

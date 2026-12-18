@@ -194,8 +194,11 @@ function formatGoogleSignInError(err: unknown): Error {
       'Thiếu tệp android/app/google-services.json hoặc thiếu Web Client ID (default_web_client_id) cho package com.viluong.ai.business.'
     );
   }
-  if (lower.includes('cancel') || lower.includes('12501') || lower.includes('16:') || lower.includes('popup-closed-by-user')) {
-    return new Error('Anh đã hủy chọn tài khoản Google. Bấm lại nút Google để đăng nhập.');
+  if (lower.includes('cancel') || lower.includes('12501') || lower.includes('popup-closed-by-user')) {
+    return new Error('Anh đã đóng hoặc hủy màn hình chọn tài khoản Google. Bấm lại nút Google để đăng nhập.');
+  }
+  if (/(^|\b)(16|api_not_connected|api not connected)(\b|:)/i.test(lower)) {
+    return new Error('Google Sign-In trả mã 16 (API_NOT_CONNECTED): dịch vụ Google Play hoặc kết nối Google API trên điện thoại chưa sẵn sàng. Hãy cập nhật Google Play services, kiểm tra tài khoản Google trên máy và thử lại; lỗi này không đồng nghĩa API Key Firebase sai.');
   }
   if (lower.includes('10:') || lower.includes('code: 10') || lower.includes('developer_error')) {
     return new Error(

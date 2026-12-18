@@ -1408,6 +1408,8 @@ export interface DetailedStormForecast {
   isHeavyRainOrStorm: boolean;
   severity: 'high' | 'medium' | 'low';
   timeLabel: string;
+  rainStartAt?: string;
+  alertLeadMinutes?: number;
   badgeText: string;
   speechMessage: string;
 }
@@ -1433,40 +1435,52 @@ export async function fetchDetailedRainForecast(
 ): Promise<DetailedStormForecast | null> {
   const { lat, lon, resolvedLocation } = await resolveStormLocationCoords(locationLabel, coords);
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation&timezone=Asia%2FHo_Chi_Minh`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation&hourly=precipitation_probability,precipitation,weather_code,wind_gusts_10m&forecast_days=2&timezone=Asia%2FHo_Chi_Minh`;
     const res = await fetchWithTimeout(url);
     if (!res.ok) return null;
     const data = (await res.json()) as {
-      current?: {
-        temperature_2m?: number;
-        relative_humidity_2m?: number;
-        weather_code?: number;
-        wind_speed_10m?: number;
-        wind_gusts_10m?: number;
-        precipitation?: number;
-      };
+      current?: { temperature_2m?: number; relative_humidity_2m?: number; weather_code?: number; wind_speed_10m?: number; wind_gusts_10m?: number; precipitation?: number };
+      hourly?: { time?: string[]; precipitation_probability?: number[]; precipitation?: number[]; weather_code?: number[]; wind_gusts_10m?: number[] };
     };
     const tempC = Math.round(data.current?.temperature_2m ?? 0);
     const humidity = Math.round(data.current?.relative_humidity_2m ?? 0);
     const windKmh = Math.round(data.current?.wind_speed_10m ?? 0);
     const gustKmh = Math.round(data.current?.wind_gusts_10m ?? windKmh);
-    const precip = Number(data.current?.precipitation ?? 0);
-    const code = Number(data.current?.weather_code ?? 0);
-    const isHeavyRainOrStorm = code >= 80 || precip >= 5 || gustKmh >= 45;
-    const { label } = wmoCodeToVietnamese(code);
+    const currentPrecip = Number(data.current?.precipitation ?? 0);
+    const currentCode = Number(data.current?.weather_code ?? 0);
+    const now = Date.now();
+    let rainStartAt: string | undefined;
+    let minutesToRain: number | undefined;
+    const times = data.hourly?.time || [];
+    for (let i = 0; i < times.length; i++) {
+      const eventAt = new Date(times[i]).getTime();
+      if (!Number.isFinite(eventAt) || eventAt <= now) continue;
+      const probability = Number(data.hourly?.precipitation_probability?.[i] ?? 0);
+      const mm = Number(data.hourly?.precipitation?.[i] ?? 0);
+      const code = Number(data.hourly?.weather_code?.[i] ?? 0);
+      const gust = Number(data.hourly?.wind_gusts_10m?.[i] ?? 0);
+      const rainExpected = (probability >= 65 && mm >= 0.5) || mm >= 2 || code >= 61 || gust >= 45;
+      if (rainExpected) {
+        minutesToRain = Math.max(0, Math.round((eventAt - now) / 60000));
+        rainStartAt = new Date(eventAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+        break;
+      }
+    }
+    const currentSevere = currentCode >= 80 || currentPrecip >= 5 || gustKmh >= 45;
+    const withinOneHour = typeof minutesToRain === 'number' && minutesToRain <= 60;
+    const isHeavyRainOrStorm = currentSevere || withinOneHour;
+    const { label } = wmoCodeToVietnamese(currentCode);
     const deliveryHint = pendingDeliveriesToday > 0 ? ` Có ${pendingDeliveriesToday} đơn cần giao hôm nay.` : '';
+    const leadHint = withinOneHour && rainStartAt ? ` Dự báo mưa hoặc thời tiết xấu bắt đầu khoảng ${rainStartAt}, cảnh báo trước khoảng một tiếng.` : '';
     return {
-      city: resolvedLocation,
-      tempC,
-      condition: label,
-      humidity,
-      windKmh,
-      gustKmh,
-      isHeavyRainOrStorm,
-      severity: isHeavyRainOrStorm ? 'high' : 'low',
-      timeLabel: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
-      badgeText: isHeavyRainOrStorm ? 'Cảnh báo mưa/giông' : 'Thời tiết ổn định',
-      speechMessage: `Thời tiết tại ${resolvedLocation}: ${label}, ${tempC}°C, gió ${windKmh} km/h.${deliveryHint}`,
+      city: resolvedLocation, tempC, condition: label, humidity, windKmh, gustKmh,
+      isHeavyRainOrStorm, severity: isHeavyRainOrStorm ? 'high' : 'low',
+      timeLabel: rainStartAt || new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      rainStartAt, alertLeadMinutes: minutesToRain,
+      badgeText: isHeavyRainOrStorm ? 'Cảnh báo mưa/giông sắp tới' : 'Thời tiết ổn định',
+      speechMessage: currentSevere
+        ? `Cảnh báo thời tiết tại ${resolvedLocation}: hiện có ${label}, gió ${windKmh} km/h.${deliveryHint}`
+        : `Anh Lương ơi, dự báo tại ${resolvedLocation} có mưa hoặc thời tiết xấu vào khoảng ${rainStartAt || 'trong thời gian tới'}.${leadHint}${deliveryHint}`,
     };
   } catch {
     return null;

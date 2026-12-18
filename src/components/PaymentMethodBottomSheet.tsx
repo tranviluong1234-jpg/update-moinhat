@@ -6,7 +6,7 @@ import { Icon3D } from './Icon3D';
 
 interface PaymentMethodBottomSheetProps {
   isOpen: boolean;
-  fieldType: 'deposit' | 'remaining';
+  fieldType: 'deposit' | 'remaining' | 'shipping';
   initialValue?: PaymentDetail;
   suggestedAmount: number;
   savedBank: BankAccountSaved;
@@ -166,13 +166,12 @@ export const PaymentMethodBottomSheet: React.FC<PaymentMethodBottomSheetProps> =
 
   const parsedAmount = parseMoneyInput(amountStr);
   const cleanAccountDigits = accountNumberStr.replace(/[^\d]/g, '');
-  const isStep3Valid =
-    parsedAmount > 0 && cleanAccountDigits.length > 0 && accountName.trim().length > 0;
+  const isStep3Valid = parsedAmount > 0 && Boolean(selectedBank);
 
   const title =
-    fieldType === 'deposit' ? 'Hình thức nhận cọc' : 'Hình thức thanh toán còn lại';
+    fieldType === 'deposit' ? 'Hình thức nhận cọc' : fieldType === 'shipping' ? 'Hình thức thanh toán phí vận chuyển' : 'Hình thức thanh toán còn lại';
   const amountLabel =
-    fieldType === 'deposit' ? 'Số tiền cọc (VNĐ)' : 'Số tiền còn lại (VNĐ)';
+    fieldType === 'deposit' ? 'Số tiền cọc (VNĐ)' : fieldType === 'shipping' ? 'Phí vận chuyển (VNĐ)' : 'Số tiền còn lại (VNĐ)';
 
   const handleChooseRadio = (method: PaymentMethod) => {
     setSelectedMethod(method);
@@ -208,7 +207,7 @@ export const PaymentMethodBottomSheet: React.FC<PaymentMethodBottomSheetProps> =
 
   const handleSaveTransfer = () => {
     if (!isStep3Valid || !selectedBank) {
-      setErrorMsg('Vui lòng nhập đầy đủ Số tiền, Số tài khoản và Tên chủ tài khoản.');
+      setErrorMsg('Vui lòng nhập số tiền và chọn ngân hàng. Tên chủ tài khoản, số tài khoản có thể để trống.');
       return;
     }
     onSave({
@@ -217,8 +216,8 @@ export const PaymentMethodBottomSheet: React.FC<PaymentMethodBottomSheetProps> =
       bankName: selectedBank.shortName,
       bankCode: selectedBank.code,
       bankLogo: selectedBank.logo,
-      accountNumber: cleanAccountDigits,
-      accountName: accountName.trim().toUpperCase(),
+      accountNumber: cleanAccountDigits || undefined,
+      accountName: accountName.trim() ? accountName.trim().toLocaleUpperCase('vi-VN') : undefined,
     });
     onClose();
   };

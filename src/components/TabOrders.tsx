@@ -23,6 +23,8 @@ import {
   formatVND,
   isValidVNPhone,
   normalizeVNPhoneInput,
+  normalizeVietnameseAddress,
+  normalizeVietnamesePersonName,
   parseMoneyInput,
 } from '../utils/format';
 import { formatVNMoneySpeech } from '../utils/tts';
@@ -61,6 +63,8 @@ interface OrderDraftState {
   depositStr: string;
   depositMethod: PaymentMethod;
   shippingStr: string;
+  shippingPaidBy?: 'customer' | 'owner';
+  shippingPayment?: PaymentDetail;
   remainingMethod: RemainingMethod;
   deliveryDate: string;
   notes: string;
@@ -244,12 +248,13 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   const [productName, setProductName] = useState(initialDraft?.productName ?? '');
   const [productImage, setProductImage] = useState(initialDraft?.productImage ?? '');
 
-  const [totalPriceStr, setTotalPriceStr] = useState(initialDraft?.totalPriceStr ?? '');
-  const [depositStr, setDepositStr] = useState(initialDraft?.depositStr ?? '');
+  const [totalPriceStr, setTotalPriceStr] = useState(initialDraft?.totalPriceStr ?? '0');
+  const [depositStr, setDepositStr] = useState(initialDraft?.depositStr ?? '0');
   const [depositMethod, setDepositMethod] = useState<PaymentMethod>(
     initialDraft?.depositMethod ?? 'cash'
   );
-  const [shippingStr, setShippingStr] = useState(initialDraft?.shippingStr ?? '');
+  const [shippingStr, setShippingStr] = useState(initialDraft?.shippingStr ?? '0');
+  const [shippingPaidBy, setShippingPaidBy] = useState<'customer' | 'owner'>(initialDraft?.shippingPaidBy || 'customer');
   const [remainingMethod, setRemainingMethod] = useState<RemainingMethod>(
     initialDraft?.remainingMethod ?? 'cash'
   );
@@ -274,10 +279,13 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   const [paymentRemaining, setPaymentRemaining] = useState<PaymentDetail | undefined>(
     initialDraft?.paymentRemaining
   );
-  const [activePaymentSheet, setActivePaymentSheet] = useState<'deposit' | 'remaining' | null>(null);
+  const [shippingPayment, setShippingPayment] = useState<PaymentDetail | undefined>(initialDraft?.shippingPayment);
+  const [activePaymentSheet, setActivePaymentSheet] = useState<'deposit' | 'remaining' | 'shipping' | null>(null);
 
   const [aiPasteText, setAiPasteText] = useState(initialDraft?.aiPasteText ?? '');
   const [aiParsing, setAiParsing] = useState(false);
+  const aiParseLockRef = useRef(false);
+  const aiParseFeedbackSpokenRef = useRef(false);
   const [aiError, setAiError] = useState('');
   const [isListeningVoice, setIsListeningVoice] = useState(false);
 
@@ -440,6 +448,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       notes.trim() ||
       paymentDeposit ||
       paymentRemaining ||
+      shippingPayment ||
       aiPasteText.trim()
   );
 
@@ -464,6 +473,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       depositStr,
       depositMethod,
       shippingStr,
+      shippingPaidBy,
+      shippingPayment,
       remainingMethod,
       deliveryDate,
       notes,
@@ -489,6 +500,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     depositStr,
     depositMethod,
     shippingStr,
+    shippingPaidBy,
+    shippingPayment,
     remainingMethod,
     deliveryDate,
     notes,
@@ -514,9 +527,11 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     setAddress('');
     setProductName('');
     setProductImage('');
-    setTotalPriceStr('');
-    setDepositStr('');
-    setShippingStr('');
+    setTotalPriceStr('0');
+    setDepositStr('0');
+    setShippingStr('0');
+    setShippingPaidBy('customer');
+    setShippingPayment(undefined);
     setDepositMethod('cash');
     setRemainingMethod('cash');
     setDeliveryDate(new Date().toISOString().slice(0, 10));
@@ -525,6 +540,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     setAiPasteText('');
     setPaymentDeposit(undefined);
     setPaymentRemaining(undefined);
+    setShippingPayment(undefined);
     clearOrderDraftStorage();
   };
 
@@ -537,18 +553,18 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       setBypassedValidation(false);
       setFieldIssues({});
       if (isEditingTarget) {
-        setCustomerName(prefill.customerName || '');
+        setCustomerName(normalizeVietnamesePersonName(prefill.customerName || ''));
         setPhone(prefill.phone || '');
-        setAddress(prefill.address || '');
+        setAddress(normalizeVietnameseAddress(prefill.address || ''));
         setProductName(prefill.productName || '');
         setProductImage(prefill.productImage || '');
         setTotalPriceStr(
-          prefill.totalPrice && prefill.totalPrice > 0 ? formatMoneyInput(prefill.totalPrice) : ''
+          prefill.totalPrice && prefill.totalPrice > 0 ? formatMoneyInput(prefill.totalPrice) : '0'
         );
         setDepositStr(
           prefill.depositAmount && prefill.depositAmount > 0
             ? formatMoneyInput(prefill.depositAmount)
-            : ''
+            : '0'
         );
         setShippingStr(
           prefill.shippingFee && prefill.shippingFee > 0
@@ -564,13 +580,13 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
         if (prefill.productName !== undefined) setProductName(prefill.productName);
         if (prefill.productImage !== undefined) setProductImage(prefill.productImage);
         if (prefill.totalPrice !== undefined) {
-          setTotalPriceStr(prefill.totalPrice > 0 ? formatMoneyInput(prefill.totalPrice) : '');
+          setTotalPriceStr(prefill.totalPrice > 0 ? formatMoneyInput(prefill.totalPrice) : '0');
         }
         if (prefill.depositAmount !== undefined) {
-          setDepositStr(prefill.depositAmount > 0 ? formatMoneyInput(prefill.depositAmount) : '');
+          setDepositStr(prefill.depositAmount > 0 ? formatMoneyInput(prefill.depositAmount) : '0');
         }
         if (prefill.shippingFee !== undefined) {
-          setShippingStr(prefill.shippingFee > 0 ? formatMoneyInput(prefill.shippingFee) : '');
+          setShippingStr(prefill.shippingFee > 0 ? formatMoneyInput(prefill.shippingFee) : '0');
         }
         if (prefill.warranty !== undefined) setWarranty(prefill.warranty);
         if (prefill.notes !== undefined) setNotes(prefill.notes);
@@ -630,14 +646,14 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     setBypassedValidation(false);
     setFieldIssues({});
 
-    setCustomerName(order.customerName || '');
+    setCustomerName(normalizeVietnamesePersonName(order.customerName || ''));
     setPhone(order.phone || '');
-    setAddress(order.address || '');
+    setAddress(normalizeVietnameseAddress(order.address || ''));
     setProductName(order.productName || '');
     setProductImage(order.productImage || '');
-    setTotalPriceStr(order.totalPrice > 0 ? formatMoneyInput(order.totalPrice) : '');
-    setDepositStr(order.depositAmount > 0 ? formatMoneyInput(order.depositAmount) : '');
-    setShippingStr(order.shippingFee > 0 ? formatMoneyInput(order.shippingFee) : '');
+    setTotalPriceStr(order.totalPrice > 0 ? formatMoneyInput(order.totalPrice) : '0');
+    setDepositStr(order.depositAmount > 0 ? formatMoneyInput(order.depositAmount) : '0');
+    setShippingStr(order.shippingFee > 0 ? formatMoneyInput(order.shippingFee) : '0');
     setDepositMethod(order.depositMethod || 'cash');
     setRemainingMethod(order.remainingMethod || 'cash');
     setDeliveryDate(order.deliveryDate || new Date().toISOString().slice(0, 10));
@@ -678,6 +694,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     }
 
     setPaymentRemaining(order.paymentRemaining);
+    setShippingPayment(order.shippingPayment);
+    setShippingPaidBy(order.shippingPaidBy || 'customer');
     onSpeakAction(`Mở sửa đơn ${order.orderCode} của ${order.customerName}`);
     window.setTimeout(() => {
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -687,7 +705,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   const totalPrice = parseMoneyInput(totalPriceStr);
   const depositAmount = parseMoneyInput(depositStr);
   const shippingFee = parseMoneyInput(shippingStr);
-  const remainingAmount = Math.max(0, totalPrice + shippingFee - depositAmount);
+  const shippingAdjustment = shippingPaidBy === 'customer' ? shippingFee : 0;
+  const remainingAmount = Math.max(0, totalPrice + shippingAdjustment - depositAmount);
 
   useEffect(() => {
     setPaymentRemaining((prev) => {
@@ -696,12 +715,16 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     });
   }, [remainingAmount]);
 
+  useEffect(() => {
+    setShippingPayment((prev) => shippingFee <= 0 ? undefined : prev && prev.amount !== shippingFee ? { ...prev, amount: shippingFee } : prev);
+  }, [shippingFee]);
+
   const selectedBank = VIETNAMESE_BANKS.find((b) => b.id === selectedBankId) || VIETNAMESE_BANKS[0];
-  const usesTransfer = depositMethod === 'transfer' || remainingMethod === 'transfer';
+  const usesTransfer = depositMethod === 'transfer' || remainingMethod === 'transfer' || shippingPayment?.method === 'transfer';
 
   const validateLiveRules = (): Partial<Record<ValidationField, FieldValidationIssue>> => {
     const issues: Partial<Record<ValidationField, FieldValidationIssue>> = {};
-    const expectedTotal = totalPrice + shippingFee;
+    const expectedTotal = totalPrice + (shippingPaidBy === 'customer' ? shippingFee : 0);
     const effectiveDep = paymentDeposit ? paymentDeposit.amount : depositAmount;
     const effectiveRem = paymentRemaining ? paymentRemaining.amount : remainingAmount;
 
@@ -780,7 +803,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       } else {
         lastSpokenIssueSigRef.current = '';
       }
-    }, 550);
+    }, 1800);
 
     return () => {
       if (liveDebounceRef.current) window.clearTimeout(liveDebounceRef.current);
@@ -868,7 +891,10 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     }
     if (typeof parsed.warranty === 'string' && parsed.warranty) setWarranty(parsed.warranty);
     if (typeof parsed.notes === 'string' && parsed.notes) setNotes(parsed.notes);
-    onSpeakAction('Đã phân tích và điền thông tin đơn hàng');
+    if (!aiParseFeedbackSpokenRef.current) {
+      aiParseFeedbackSpokenRef.current = true;
+      onSpeakAction('Đã phân tích và điền thông tin đơn hàng');
+    }
   };
 
   const tryParseOrderLocally = (content: string): boolean => {
@@ -904,20 +930,23 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
 
   const handleAiParseText = async (overrideText?: string) => {
     const content = (overrideText ?? aiPasteText).trim();
-    if (!content) return;
+    if (!content || aiParseLockRef.current) return;
+    aiParseLockRef.current = true;
+    aiParseFeedbackSpokenRef.current = false;
     setAiError('');
 
     const connected = await isNetworkConnected();
     if (!connected) {
       tryParseOrderLocally(content);
       onReportAppError?.('wifi_offline');
+      aiParseLockRef.current = false;
       return;
     }
 
     // Only run local-first short-circuit when user explicitly chose [Tự động] mode
     if (settings.onlinePriorityMode === 'auto' && settings.apiSaverMode) {
       const localSuccess = tryParseOrderLocally(content);
-      if (localSuccess) return;
+      if (localSuccess) { aiParseLockRef.current = false; return; }
     }
 
     setAiParsing(true);
@@ -969,15 +998,19 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       tryParseOrderLocally(content);
     } finally {
       setAiParsing(false);
+      aiParseLockRef.current = false;
     }
   };
 
   const handleAiScanImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || aiParseLockRef.current) return;
+    aiParseLockRef.current = true;
+    aiParseFeedbackSpokenRef.current = false;
     const connected = await isNetworkConnected();
     if (!connected) {
       onReportAppError?.('wifi_offline');
+      aiParseLockRef.current = false;
       return;
     }
     setAiParsing(true);
@@ -1028,8 +1061,10 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
         onReportAppError?.(stillConnected ? 'api_key_expired' : 'wifi_offline');
       } finally {
         setAiParsing(false);
+        aiParseLockRef.current = false;
       }
     };
+    reader.onerror = () => { setAiParsing(false); aiParseLockRef.current = false; setAiError('Không đọc được ảnh đơn hàng. Anh thử chọn lại ảnh nhé.'); };
     reader.readAsDataURL(file);
   };
 
@@ -1141,14 +1176,18 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     const finalDepositMethod = paymentDeposit?.method || depositMethod;
     const finalDepositAmount = paymentDeposit ? paymentDeposit.amount : depositAmount;
     const finalRemainingMethod = paymentRemaining?.method || remainingMethod;
-    const finalRemainingAmount = paymentRemaining ? paymentRemaining.amount : remainingAmount;
+    const finalRemainingAmount = remainingAmount;
+    const finalPaymentRemaining = paymentRemaining ? { ...paymentRemaining, amount: remainingAmount } : undefined;
+    const finalShippingPayment = shippingPayment ? { ...shippingPayment, amount: shippingFee } : undefined;
 
     const transferDetail =
       paymentDeposit?.method === 'transfer'
         ? paymentDeposit
         : paymentRemaining?.method === 'transfer'
           ? paymentRemaining
-          : undefined;
+          : shippingPayment?.method === 'transfer'
+            ? shippingPayment
+            : undefined;
 
     if (transferDetail?.accountNumber) {
       onSaveBankAccount({
@@ -1176,6 +1215,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       depositAmount: finalDepositAmount,
       depositMethod: finalDepositMethod,
       shippingFee,
+      shippingPaidBy,
+      shippingPayment: finalShippingPayment,
       remainingAmount: finalRemainingAmount,
       remainingMethod: finalRemainingMethod,
       deliveryDate,
@@ -1192,7 +1233,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
         ? transferDetail.accountName
         : bankAccountOwner.trim() || OWNER_IDENTITY.accountOwner,
       paymentDeposit,
-      paymentRemaining,
+      paymentRemaining: finalPaymentRemaining,
       warranty: warranty.trim() || undefined,
       notes: notes.trim() || undefined,
     };
@@ -1442,7 +1483,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                 type="text"
                 value={customerName}
                 onFocus={() => setShowNameSug(true)}
-                onBlur={() => setTimeout(() => setShowNameSug(false), 180)}
+                onBlur={() => { setCustomerName((v) => normalizeVietnamesePersonName(v)); setTimeout(() => setShowNameSug(false), 180); }}
                 onChange={(e) => {
                   setCustomerName(e.target.value);
                   setShowNameSug(true);
@@ -1521,7 +1562,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                 type="text"
                 value={address}
                 onFocus={() => setShowAddressSug(true)}
-                onBlur={() => setTimeout(() => setShowAddressSug(false), 180)}
+                onBlur={() => { setAddress((v) => normalizeVietnameseAddress(v)); setTimeout(() => setShowAddressSug(false), 180); }}
                 onChange={(e) => {
                   setAddress(e.target.value);
                   setShowAddressSug(true);
@@ -1635,7 +1676,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-bold">Giá bán máy (₫)</label>
+              <label className="text-xs font-bold flex items-center gap-1.5">Giá bán máy (₫) {fieldIssues.totalPrice && <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-black">!</span>}</label>
               <input
                 ref={(el) => {
                   fieldRefs.current.totalPrice = el;
@@ -1647,9 +1688,10 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                   setTotalPriceStr(formatMoneyInput(e.target.value));
                   setBypassedValidation(false);
                 }}
-                placeholder="5.000.000"
+                onBlur={() => setTotalPriceStr((v) => v.trim() ? formatMoneyInput(v) : '0')}
+                placeholder="0"
                 className={`w-full min-h-[44px] px-3.5 text-sm font-mono font-bold tabular-nums app-input ${
-                  fieldIssues.totalPrice ? 'input-error-shake' : ''
+                  fieldIssues.totalPrice ? 'input-error-shake border-red-500 bg-red-50/50' : ''
                 }`}
               />
               {totalPrice > 0 && (
@@ -1661,7 +1703,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-xs font-bold">Tiền khách cọc (₫)</label>
+              <label className="text-xs font-bold flex items-center gap-1.5">Tiền khách cọc (₫) {fieldIssues.depositAmount && <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white text-[10px] font-black">!</span>}</label>
               <input
                 ref={(el) => {
                   fieldRefs.current.depositAmount = el;
@@ -1680,9 +1722,10 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                     });
                   }
                 }}
-                placeholder="500.000"
+                onBlur={() => setDepositStr((v) => v.trim() ? formatMoneyInput(v) : '0')}
+                placeholder="0"
                 className={`w-full min-h-[44px] px-3.5 text-sm font-mono font-bold tabular-nums app-input ${
-                  fieldIssues.depositAmount ? 'input-error-shake' : ''
+                  fieldIssues.depositAmount ? 'input-error-shake border-red-500 bg-red-50/50' : ''
                 }`}
               />
               {depositAmount > 0 && (
@@ -1698,11 +1741,23 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                 inputMode="numeric"
                 value={shippingStr}
                 onChange={(e) => setShippingStr(formatMoneyInput(e.target.value))}
-                placeholder="30.000"
+                onBlur={() => setShippingStr((v) => v.trim() ? formatMoneyInput(v) : '0')}
+                placeholder="0"
                 className="w-full min-h-[44px] px-3.5 text-sm font-mono font-bold tabular-nums app-input"
               />
               {shippingFee > 0 && (
                 <p className="text-xs font-mono app-text-muted">= {formatVND(shippingFee)}</p>
+              )}
+              <div className="flex items-center gap-2 pt-1">
+                <span className="text-[11px] font-bold app-text-muted">Bên trả phí:</span>
+                <button type="button" onClick={() => setShippingPaidBy('customer')} className={`min-h-[34px] px-3 rounded-xl text-xs font-extrabold ${shippingPaidBy === 'customer' ? 'btn-glass-3d' : 'btn-glass-secondary'}`}>Khách trả</button>
+                <button type="button" onClick={() => setShippingPaidBy('owner')} className={`min-h-[34px] px-3 rounded-xl text-xs font-extrabold ${shippingPaidBy === 'owner' ? 'btn-glass-3d' : 'btn-glass-secondary'}`}>Chủ trả</button>
+              </div>
+              {shippingFee > 0 && (
+                <button type="button" onClick={() => setActivePaymentSheet('shipping')} className="w-full app-card-muted min-h-[44px] px-3 py-2 text-left flex items-center justify-between gap-2 rounded-xl">
+                  <span className="text-xs font-bold truncate">{shippingPayment ? (shippingPayment.method === 'cash' ? 'Tiền mặt' : ['Chuyển khoản', shippingPayment.bankName, shippingPayment.accountNumber, shippingPayment.accountName].filter(Boolean).join(' · ')) : 'Chọn tiền mặt / chuyển khoản phí vận chuyển'}</span>
+                  <span className="text-xs font-extrabold text-purple-700">{shippingPayment ? 'Sửa' : 'Chọn'}</span>
+                </button>
               )}
             </div>
           </div>
@@ -1727,7 +1782,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Icon3D name="cash" size={28} />
                     <span className="text-sm font-bold app-text-muted truncate">
-                      Bấm để chọn Tiền mặt / Chuyển khoản & số tiền cọc
+                      Chọn tiền mặt / chuyển khoản
                     </span>
                   </div>
                 ) : paymentDeposit.method === 'cash' ? (
@@ -1747,8 +1802,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                     />
                     <span className="text-xs sm:text-sm font-extrabold truncate">
                       Chuyển khoản - {formatVND(paymentDeposit.amount).replace('₫', 'đ')} -{' '}
-                      {paymentDeposit.bankName} - {paymentDeposit.accountNumber} -{' '}
-                      {paymentDeposit.accountName}
+                      {[paymentDeposit.bankName, paymentDeposit.accountNumber, paymentDeposit.accountName].filter(Boolean).join(' - ')}
                     </span>
                   </div>
                 )}
@@ -1769,7 +1823,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                   <div className="flex items-center gap-2.5 min-w-0">
                     <Icon3D name="transfer" size={28} />
                     <span className="text-sm font-bold app-text-muted truncate">
-                      Bấm để chọn Tiền mặt / Chuyển khoản & số tiền còn lại
+                      Chọn tiền mặt / chuyển khoản
                     </span>
                   </div>
                 ) : paymentRemaining.method === 'cash' ? (
@@ -1789,8 +1843,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                     />
                     <span className="text-xs sm:text-sm font-extrabold truncate">
                       Chuyển khoản - {formatVND(paymentRemaining.amount).replace('₫', 'đ')} -{' '}
-                      {paymentRemaining.bankName} - {paymentRemaining.accountNumber} -{' '}
-                      {paymentRemaining.accountName}
+                      {[paymentRemaining.bankName, paymentRemaining.accountNumber, paymentRemaining.accountName].filter(Boolean).join(' - ')}
                     </span>
                   </div>
                 )}
@@ -1951,8 +2004,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       <PaymentMethodBottomSheet
         isOpen={activePaymentSheet !== null}
         fieldType={activePaymentSheet || 'deposit'}
-        initialValue={activePaymentSheet === 'deposit' ? paymentDeposit : paymentRemaining}
-        suggestedAmount={activePaymentSheet === 'deposit' ? depositAmount : remainingAmount}
+        initialValue={activePaymentSheet === 'deposit' ? paymentDeposit : activePaymentSheet === 'shipping' ? shippingPayment : paymentRemaining}
+        suggestedAmount={activePaymentSheet === 'deposit' ? depositAmount : activePaymentSheet === 'shipping' ? shippingFee : remainingAmount}
         savedBank={savedBank}
         onClose={() => setActivePaymentSheet(null)}
         onSave={(detail) => {
@@ -1961,6 +2014,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
             setPaymentDeposit(detail);
             setDepositMethod(detail.method);
             setDepositStr(formatMoneyInput(detail.amount));
+          } else if (activePaymentSheet === 'shipping') {
+            setShippingPayment(detail);
           } else {
             setPaymentRemaining(detail);
             setRemainingMethod(detail.method);

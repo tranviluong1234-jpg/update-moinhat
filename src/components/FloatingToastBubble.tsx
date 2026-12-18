@@ -252,14 +252,17 @@ export const FloatingToastBubble: React.FC = () => {
               setSwipeOffset({ x: 0, y: 0 });
             }
           }}
-          style={
-            swipeOffset.x !== 0 || swipeOffset.y !== 0
-              ? {
-                  transform: `translate(calc(-50% + ${swipeOffset.x}px), ${swipeOffset.y}px)`,
-                }
-              : undefined
-          }
-          className={`fixed top-[72px] left-1/2 z-[75] w-[min(94vw,430px)] -translate-x-1/2 overflow-hidden rounded-2xl border backdrop-blur-xl shadow-2xl transition-all duration-200 touch-pan-y ${
+          style={{
+            left: 'max(12px, env(safe-area-inset-left))',
+            right: 'max(12px, env(safe-area-inset-right))',
+            width: 'auto',
+            maxWidth: '430px',
+            marginInline: 'auto',
+            transform: swipeOffset.x !== 0 || swipeOffset.y !== 0
+              ? `translate(${swipeOffset.x}px, ${swipeOffset.y}px)`
+              : undefined,
+          }}
+          className={`fixed top-[max(72px,calc(env(safe-area-inset-top)+12px))] z-[75] max-w-[430px] overflow-hidden rounded-2xl border backdrop-blur-xl shadow-2xl transition-all duration-200 touch-pan-y ${
             styles.shell
           } ${exiting ? 'opacity-0 -translate-y-2 scale-[0.98]' : 'toast-slide-in opacity-100'}`}
         >

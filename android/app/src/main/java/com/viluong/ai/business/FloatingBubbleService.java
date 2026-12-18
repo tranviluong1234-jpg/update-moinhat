@@ -15,6 +15,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -1136,6 +1138,7 @@ public class FloatingBubbleService extends Service {
                             DisplayMetrics curDm = getResources().getDisplayMetrics();
                             params.x = clampX(initX + dx, curDm.widthPixels, orbContainerSize);
                             params.y = clampY(initY + dy, curDm.heightPixels, orbContainerSize);
+                            showTrashDropTargetOnMain(params.y > curDm.heightPixels - dp(170) || event.getRawY() > curDm.heightPixels - dp(140));
                             try {
                                 windowManager.updateViewLayout(rootLayout, params);
                             } catch (Exception ignored) {
@@ -1143,6 +1146,12 @@ public class FloatingBubbleService extends Service {
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
+                        if (dragged && params.y > getResources().getDisplayMetrics().heightPixels - dp(170)) {
+                            showTrashDropTargetOnMain(false);
+                            finishAndHideSessionOnMain(0L, true);
+                            return true;
+                        }
+                        showTrashDropTargetOnMain(false);
                         if (dragged) {
                             prefs.edit()
                                 .putInt(KEY_POS_X, params.x)
@@ -1153,6 +1162,9 @@ public class FloatingBubbleService extends Service {
                             long nextSid = sessionCounter.incrementAndGet();
                             beginWakeSessionOnMain(nextSid, "", isDeviceLocked(), "bubble_tap", true);
                         }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        showTrashDropTargetOnMain(false);
                         return true;
                     default:
                         return false;
@@ -1186,6 +1198,36 @@ public class FloatingBubbleService extends Service {
             captionView = null;
             layoutParams = null;
             overlayAttached = false;
+        }
+    }
+
+    private void showTrashDropTargetOnMain(boolean show) {
+        if (windowManager == null) return;
+        if (show && !trashDropTargetAttached) {
+            TextView target = new TextView(this);
+            target.setText("🗑  Thả để ẩn bong bóng");
+            target.setTextColor(Color.WHITE);
+            target.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            target.setTypeface(Typeface.DEFAULT_BOLD);
+            target.setGravity(Gravity.CENTER);
+            target.setPadding(dp(20), dp(12), dp(20), dp(12));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(dp(28));
+            bg.setColor(Color.argb(235, 190, 24, 93));
+            bg.setStroke(dp(1), Color.argb(230, 253, 164, 175));
+            target.setBackground(bg);
+            target.setElevation(dp(16));
+            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY : WindowManager.LayoutParams.TYPE_PHONE;
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, dp(54), type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT);
+            lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+            lp.y = dp(30);
+            try { windowManager.addView(target, lp); trashDropTarget = target; trashDropTargetAttached = true; } catch (Exception ignored) { }
+        } else if (!show && trashDropTargetAttached && trashDropTarget != null) {
+            try { windowManager.removeView(trashDropTarget); } catch (Exception ignored) { }
+            trashDropTarget = null; trashDropTargetAttached = false;
         }
     }
 
@@ -1300,6 +1342,8 @@ public class FloatingBubbleService extends Service {
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint spinnerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Bitmap orbBitmap;
         private final Matrix shaderMatrix = new Matrix();
         private final RectF arcRect = new RectF();
         private final RectF specRect = new RectF();
@@ -1312,6 +1356,12 @@ public class FloatingBubbleService extends Service {
 
         LiquidGlassBubbleView(Context context) {
             super(context);
+            Bitmap loaded = null;
+            try (java.io.InputStream in = context.getAssets().open("viluong_business_icon.png")) {
+                loaded = BitmapFactory.decodeStream(in);
+            } catch (Exception ignored) { }
+            orbBitmap = loaded;
+            imagePaint.setFilterBitmap(true);
             rimPaint.setStyle(Paint.Style.STROKE);
             ringPaint.setStyle(Paint.Style.STROKE);
             spinnerPaint.setStyle(Paint.Style.STROKE);
@@ -1360,6 +1410,28 @@ public class FloatingBubbleService extends Service {
             float h = getHeight();
             if (w <= 0 || h <= 0) return;
 
+            if (orbBitmap != null) {
+                float pulse = state == BubbleState.LISTENING ? 1.0f + 0.018f * smoothLevel : 1.0f + 0.008f * (float) Math.sin(phase * 2f);
+                float dw = w * pulse;
+                float dh = h * pulse;
+                RectF imageRect = new RectF((w - dw) * 0.5f, (h - dh) * 0.5f, (w + dw) * 0.5f, (h + dh) * 0.5f);
+                canvas.drawBitmap(orbBitmap, null, imageRect, imagePaint);
+                float centerX = w * 0.5f;
+                float baseline = h * 0.73f;
+                int count = 9;
+                float barWidth = Math.max(1.8f, w * 0.025f);
+                float gap = w * 0.025f;
+                float total = count * barWidth + (count - 1) * gap;
+                float start = centerX - total * 0.5f;
+                for (int i = 0; i < count; i++) {
+                    float wave = 0.5f + 0.5f * (float) Math.sin(phase * (state == BubbleState.SPEAKING ? 5.2f : 3.8f) + i * 0.72f);
+                    float height = state == BubbleState.LISTENING ? h * (0.035f + 0.12f * wave + 0.08f * smoothLevel) : state == BubbleState.SPEAKING ? h * (0.04f + 0.16f * wave) : h * (0.035f + 0.06f * wave);
+                    int[] colors = new int[]{Color.rgb(66,133,244), Color.rgb(234,67,53), Color.rgb(251,188,5), Color.rgb(52,168,83)};
+                    barPaint.setColor(colors[i % colors.length]);
+                    canvas.drawRoundRect(start + i * (barWidth + gap), baseline - height, start + i * (barWidth + gap) + barWidth, baseline, barWidth, barWidth, barPaint);
+                }
+                return;
+            }
             float cx = w * 0.5f;
             float floatOffset = (float) Math.sin(phase) * (state == BubbleState.IDLE ? 2.2f : 1.1f);
             float cy = h * 0.5f + floatOffset;

@@ -222,3 +222,25 @@ export function compressImageFileToDataUrl(
   });
 }
 
+
+
+/** Normalize Vietnamese personal names to uppercase while preserving accents. */
+export function normalizeVietnamesePersonName(value: string): string {
+  return (value || '').replace(/\s+/g, ' ').trim().toLocaleUpperCase('vi-VN');
+}
+
+/** Title-case address components and preserve common Vietnamese location abbreviations. */
+export function normalizeVietnameseAddress(value: string): string {
+  const raw = (value || '').replace(/\s+/g, ' ').trim();
+  if (!raw) return '';
+  return raw
+    .split(/(\s*-\s*|,\s*)/g)
+    .map((part) => {
+      if (/^\s*-\s*$/.test(part) || /^,\s*$/.test(part)) return part.replace(/\s*-\s*/, ' - ').replace(/,\s*/, ', ');
+      const words = part.toLocaleLowerCase('vi-VN').replace(/(^|\s)([\p{L}])/gu, (_m, sep, ch) => sep + ch.toLocaleUpperCase('vi-VN'));
+      return words.replace(/\b(tp\.?\s*hcm|tp\.?hcm|hcm|tphcm|q\.?|p\.?|tx\.?|tt\.?|ubnd|usa|uk)\b/gi, (abbr) => abbr.toLocaleUpperCase('vi-VN'));
+    })
+    .join('')
+    .replace(/\s+-\s+/g, ' - ')
+    .replace(/\s+,\s*/g, ', ');
+}

@@ -155,6 +155,7 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   onSpeakUrgent,
 }) => {
   const sheetRef = useRef<HTMLDivElement>(null);
+  const captureCanvasCacheRef = useRef<{ key: string; canvas: HTMLCanvasElement } | null>(null);
 
   const [printModalOpen, setPrintModalOpen] = useState(initialOpenBluetooth);
   const [filePrintOpen, setFilePrintOpen] = useState(false);
@@ -280,7 +281,9 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
   const captureSheetCanvas = async (): Promise<HTMLCanvasElement> => {
     const el = sheetRef.current;
     if (!el) throw new Error('Không tìm thấy khung phiếu.');
-    const renderScale = Math.max(window.devicePixelRatio || 2, 2);
+    const cacheKey = `${order.id}:${JSON.stringify(order)}:${activeTemplateId}:${JSON.stringify(activeFields)}`;
+    if (captureCanvasCacheRef.current?.key === cacheKey) return captureCanvasCacheRef.current.canvas;
+    const renderScale = Math.min(2, Math.max(window.devicePixelRatio || 1.5, 1.5));
     try {
       const c = await html2canvas(el, {
         scale: renderScale,
@@ -291,9 +294,10 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
       });
       // Probe canvas export for CORS taint safety
       c.toDataURL('image/jpeg', 0.92);
+      captureCanvasCacheRef.current = { key: cacheKey, canvas: c };
       return c;
     } catch {
-      return html2canvas(el, {
+      const fallbackCanvas = await html2canvas(el, {
         scale: renderScale,
         useCORS: true,
         allowTaint: false,
@@ -301,6 +305,8 @@ export const InvoiceModal: React.FC<InvoiceModalProps> = ({
         logging: false,
         ignoreElements: (node) => node.hasAttribute('data-external-logo'),
       });
+      captureCanvasCacheRef.current = { key: cacheKey, canvas: fallbackCanvas };
+      return fallbackCanvas;
     }
   };
 

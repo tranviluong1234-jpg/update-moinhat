@@ -865,7 +865,7 @@ class AudioTaskManager {
     this.isNotificationSpeaking = true;
     setGlobalSelfAudioState({ isSpeakingOutput: true });
     if (isNativeAndroid() && !fromNativeTts) nativeSetJsTtsSpeaking(true);
-    this.applyInterruptToMedia('duck');
+    this.applyInterruptToMedia('pause');
     this.emit();
   }
 

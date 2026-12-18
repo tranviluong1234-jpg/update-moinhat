@@ -94,6 +94,17 @@ export interface BackgroundAssistantStatusSnapshot {
   ok?: boolean;
 }
 
+export interface OfflineKwsTestResult {
+  ok: boolean;
+  detected?: boolean;
+  audioReceived?: boolean;
+  peakDb?: number;
+  transcript?: string;
+  code?: string;
+  message: string;
+  detail?: string;
+}
+
 export interface AdaptiveVoiceTransitionEntry {
   ts: number;
   mode: string;
@@ -285,6 +296,9 @@ export interface ViLuongBridgePlugin {
     reason?: string;
   }) => Promise<BackgroundAssistantStatusSnapshot>;
   getAdaptiveVoiceDiagnostics: () => Promise<AdaptiveVoiceDiagnosticsSnapshot>;
+  testOfflineKws: () => Promise<OfflineKwsTestResult>;
+  stopOfflineKwsTest: () => Promise<{ ok: boolean; stopping: boolean }>;
+  setProactiveNotificationConfig: (options: { enabled: boolean; voiceEnabled: boolean; quietHoursEnabled: boolean; quietStartHour: number; quietEndHour: number }) => Promise<{ ok: boolean; enabled: boolean; voiceEnabled: boolean; quietHoursEnabled: boolean }>;
   getBluetoothStatus: () => Promise<{
     supported: boolean;
     enabled: boolean;
@@ -2033,6 +2047,22 @@ export async function nativeGetAdaptiveVoiceDiagnostics(): Promise<AdaptiveVoice
   } catch {
     return null;
   }
+}
+
+export async function nativeTestOfflineKws(): Promise<OfflineKwsTestResult> {
+  if (!isNativeAndroid() || !ViLuongBridge?.testOfflineKws) {
+    return { ok: false, code: 'NOT_NATIVE', message: 'Bài nghe thử Vosk chỉ chạy trong APK Android.' };
+  }
+  try {
+    return await ViLuongBridge.testOfflineKws();
+  } catch (error) {
+    return { ok: false, code: 'BRIDGE_ERROR', message: error instanceof Error ? error.message : 'Không gọi được bài nghe thử Vosk.' };
+  }
+}
+
+export async function nativeStopOfflineKwsTest(): Promise<void> {
+  if (!isNativeAndroid() || !ViLuongBridge?.stopOfflineKwsTest) return;
+  try { await ViLuongBridge.stopOfflineKwsTest(); } catch { /* ignore */ }
 }
 
 export function addAssistantBackgroundStateListener(

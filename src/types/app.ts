@@ -53,6 +53,8 @@ export interface Order {
   depositAmount: number;
   depositMethod: PaymentMethod;
   shippingFee: number;
+  shippingPaidBy?: 'customer' | 'owner';
+  shippingPayment?: PaymentDetail;
   remainingAmount: number;
   remainingMethod: RemainingMethod;
   deliveryDate: string;
@@ -460,6 +462,7 @@ export interface AppSettings {
   readOrderBackAfterSave?: boolean;
   autoOrderFromBankEnabled?: boolean;
   proactiveNotifAssistantEnabled?: boolean;
+  proactiveNotifVoiceEnabled?: boolean;
   proactiveNotifGroups?: {
     bank_transfer: boolean;
     deposit_debt: boolean;
@@ -470,7 +473,7 @@ export interface AppSettings {
   proactiveQuietStartHour?: number;
   proactiveQuietEndHour?: number;
   stormAlertEnabled?: boolean;
-  historyRetentionMonths?: 1 | 2 | 3;
+  historyRetentionMonths?: 1 | 2 | 3 | 6 | 12;
   apiSaverMode?: boolean;
   onlinePriorityMode?: 'prefer_online' | 'auto';
   preferredAiProvider?: string;

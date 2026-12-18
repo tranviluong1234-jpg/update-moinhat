@@ -22,7 +22,7 @@ interface LearnedMachineTemplate {
   imageUrl?: string;
 }
 
-const DEFAULT_MACHINE_CONDITION = 'Máy mới 100%, bảo hành 12 tháng';
+const DEFAULT_MACHINE_CONDITION = 'Máy mới 100%, mô tơ liền trục';
 
 export const TabInventory: React.FC<TabInventoryProps> = ({
   inventory,
@@ -33,7 +33,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   onSpeakAction,
 }) => {
   const [name, setName] = useState('');
-  const [priceDisplay, setPriceDisplay] = useState('');
+  const [priceDisplay, setPriceDisplay] = useState('0');
   const [stock, setStock] = useState('1');
   const [condition, setCondition] = useState(DEFAULT_MACHINE_CONDITION);
   const [imageUrl, setImageUrl] = useState('');
@@ -125,7 +125,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
       condition: condition.trim() || undefined,
     });
     setName('');
-    setPriceDisplay('');
+    setPriceDisplay('0');
     setStock('1');
     setCondition(DEFAULT_MACHINE_CONDITION);
     setImageUrl('');

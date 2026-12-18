@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
-import { X } from 'lucide-react';
+import { Trash2, X } from 'lucide-react';
 import { TabId } from '../types/app';
 import {
   attachDoubleShakeListener,
@@ -53,6 +53,7 @@ interface FloatingAssistantBubbleProps {
   onMicDenied?: () => void;
   triggerWakeTestSignal?: number;
   triggerWakeRemainder?: string;
+  hideBubbleVisual?: boolean;
 }
 
 interface BrowserSpeechRec {
@@ -166,6 +167,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   onMicDenied,
   triggerWakeTestSignal,
   triggerWakeRemainder,
+  hideBubbleVisual = false,
 }) => {
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 390;
@@ -189,6 +191,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   });
 
   const [dragging, setDragging] = useState(false);
+  const [trashTargetVisible, setTrashTargetVisible] = useState(false);
   const [sessionActive, setSessionActive] = useState(false);
   const [bubbleHiddenByUser, setBubbleHiddenByUser] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
@@ -946,7 +949,9 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
         setHoldProgress(false);
       }
     }
-    persistBubblePos({ x: dragRef.current.origX + dx, y: dragRef.current.origY + dy });
+    const nextY = dragRef.current.origY + dy;
+    setTrashTargetVisible(nextY > window.innerHeight - 150 || e.clientY > window.innerHeight - 130);
+    persistBubblePos({ x: dragRef.current.origX + dx, y: nextY });
   };
 
   const handlePointerUp = () => {
@@ -956,15 +961,21 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
       setHoldProgress(false);
     }
     const wasMoved = dragRef.current.moved;
+    const dropInTrash = trashTargetVisible || pos.y > window.innerHeight - 150;
     dragRef.current.active = false;
     setDragging(false);
+    setTrashTargetVisible(false);
+    if (wasMoved && dropInTrash) {
+      hideBubbleOnly();
+      return;
+    }
     if (!wasMoved) {
       startQuickListen({ wakeWordDetected: true });
     }
   };
 
   // Bong bóng 3D nổi kéo thả được + nút X ẩn gọn; không mở màn hình khóa nội bộ đè giao diện
-  const showBubble = assistantEnabled && !bubbleHiddenByUser && !isScreenLocked;
+  const showBubble = assistantEnabled && !bubbleHiddenByUser && !isScreenLocked && !hideBubbleVisual;
 
   return (
     <>
@@ -986,6 +997,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
               setHoldProgress(false);
               dragRef.current.active = false;
               setDragging(false);
+              setTrashTargetVisible(false);
             }}
             style={{ touchAction: 'none' }}
             title='Kéo thả tự do • Chạm, giữ 2s, lắc 2 cái hoặc nói "OK Trợ lý"'
@@ -996,18 +1008,21 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
             }`}
           >
             {backgroundEnabled && (
-              <span className="absolute -inset-1.5 rounded-full border border-cyan-300/60 animate-ping pointer-events-none" />
+              <span className="absolute -inset-1.5 rounded-full border-2 border-cyan-300/70 animate-ping pointer-events-none" />
             )}
-
-            <div className="flex items-end justify-center gap-[3px] h-5">
-              <span className={`w-1 rounded-full bg-white/95 ${backgroundEnabled || listening ? 'h-3.5 animate-pulse' : 'h-2'}`} />
-              <span className={`w-1 rounded-full bg-cyan-200 ${backgroundEnabled || listening ? 'h-5 animate-bounce' : 'h-3.5'}`} />
-              <span className={`w-1 rounded-full bg-pink-200 ${backgroundEnabled || listening ? 'h-4 animate-pulse' : 'h-2.5'}`} />
-              <span className={`w-1 rounded-full bg-white/95 ${backgroundEnabled || listening ? 'h-2.5 animate-bounce' : 'h-1.5'}`} />
-            </div>
-            <span className="text-[9px] font-extrabold tracking-tight mt-0.5 leading-none">
-              {backgroundEnabled ? 'OK AI' : 'Trợ lý'}
-            </span>
+            <img
+              src="/viluong_business_icon.png"
+              alt="Vĩ Lương Business AI"
+              draggable={false}
+              className={`absolute inset-0 w-full h-full rounded-full object-contain drop-shadow-[0_0_12px_rgba(139,92,246,0.8)] ${listening ? 'scale-105' : 'animate-[pulse_3s_ease-in-out_infinite]'}`}
+            />
+            {(backgroundEnabled || listening) && (
+              <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 flex items-end gap-[2px] h-3 pointer-events-none">
+                {[5, 9, 6, 11, 5].map((height, index) => (
+                  <span key={index} className="w-[2px] rounded-full bg-white shadow-[0_0_5px_rgba(34,211,238,0.9)] animate-pulse" style={{ height: `${height}px`, animationDelay: `${index * 90}ms` }} />
+                ))}
+              </span>
+            )}
           </button>
 
           <button
@@ -1024,6 +1039,13 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
           >
             <X className="w-3.5 h-3.5" />
           </button>
+        </div>
+      )}
+
+      {showBubble && dragging && trashTargetVisible && (
+        <div className="fixed bottom-[max(28px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-[80] rounded-full border border-rose-300/80 bg-rose-600/90 text-white px-5 py-3 shadow-2xl flex items-center gap-2 pointer-events-none animate-pulse">
+          <Trash2 className="w-5 h-5" />
+          <span className="text-xs font-extrabold">Thả vào đây để ẩn bong bóng</span>
         </div>
       )}
 

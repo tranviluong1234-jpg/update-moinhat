@@ -25,6 +25,10 @@ import android.graphics.drawable.Drawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
+import android.os.SystemClock;
+import android.media.MediaRecorder;
+import android.media.AudioRecord;
+import android.media.AudioFormat;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
@@ -89,6 +93,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
@@ -137,6 +142,7 @@ import org.json.JSONObject;
 public class ViLuongBridgePlugin extends Plugin {
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final ExecutorService BT_PRINT_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean offlineKwsTestStopRequested = new AtomicBoolean(false);
     private static final ExecutorService BG_IO_EXECUTOR = Executors.newFixedThreadPool(2);
     private static volatile ViLuongBridgePlugin activeInstance;
     private static volatile boolean appInForeground = false;
@@ -1715,6 +1721,78 @@ public class ViLuongBridgePlugin extends Plugin {
             ret.put("enabled", AiForegroundService.isBackgroundAssistantToggleActive());
             call.resolve(ret);
         }
+    }
+
+    @PluginMethod
+    public void setProactiveNotificationConfig(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", true);
+        boolean voiceEnabled = call.getBoolean("voiceEnabled", true);
+        boolean quietEnabled = call.getBoolean("quietHoursEnabled", false);
+        int quietStart = call.getInt("quietStartHour", 22);
+        int quietEnd = call.getInt("quietEndHour", 7);
+        NotificationReaderService.setProactiveAssistantEnabled(getContext(), enabled, voiceEnabled, quietEnabled, quietStart, quietEnd);
+        JSObject result = new JSObject(); result.put("ok", true); result.put("enabled", enabled); result.put("voiceEnabled", voiceEnabled); result.put("quietHoursEnabled", quietEnabled); call.resolve(result);
+    }
+
+    @PluginMethod
+    public void stopOfflineKwsTest(PluginCall call) {
+        offlineKwsTestStopRequested.set(true);
+        JSObject result = new JSObject(); result.put("ok", true); result.put("stopping", true); call.resolve(result);
+    }
+
+    @PluginMethod
+    public void testOfflineKws(PluginCall call) {
+        offlineKwsTestStopRequested.set(false);
+        final Context appContext = getContext().getApplicationContext();
+        if (appContext.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            JSObject denied = new JSObject(); denied.put("ok", false); denied.put("code", "MIC_PERMISSION"); denied.put("message", "Chưa cấp quyền micro cho bài nghe thử."); call.resolve(denied); return;
+        }
+        if (AiForegroundService.isMonitoringAudioActive() || AudioCoordinator.getInstance(appContext).isCommandMicBusy()) {
+            JSObject busy = new JSObject(); busy.put("ok", false); busy.put("code", "MIC_BUSY"); busy.put("message", "Micro đang được trợ lý sử dụng. Hãy tạm dừng phiên nghe nền hoặc kết thúc phiên lệnh rồi thử lại để tránh tranh chấp micro."); call.resolve(busy); return;
+        }
+        BG_IO_EXECUTOR.execute(() -> {
+            JSObject result = new JSObject(); AudioRecord recorder = null; OfflineKwsEngine engine = OfflineKwsEngine.getInstance();
+            try {
+                if (!engine.ensureInitialized(appContext, "OK trợ lý")) {
+                    result.put("ok", false); result.put("code", "MODEL_NOT_READY"); result.put("message", engine.getStatusReason()); result.put("detail", engine.getEngineDetail());
+                } else {
+                    engine.reset(); int rate = 16000;
+                    int minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT);
+                    if (minBuffer <= 0) throw new IllegalStateException("AudioRecord.getMinBufferSize trả mã " + minBuffer);
+                    int[] sources = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ? new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.UNPROCESSED} : new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC};
+                    StringBuilder failures = new StringBuilder();
+                    for (int source : sources) {
+                        AudioRecord candidate = null;
+                        try {
+                            candidate = new AudioRecord(source, rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, Math.max(minBuffer * 2, 8192));
+                            if (candidate.getState() == AudioRecord.STATE_INITIALIZED) { candidate.startRecording(); if (candidate.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) { recorder = candidate; break; } }
+                            failures.append("source ").append(source).append(" không khởi động; ");
+                        } catch (Throwable sourceError) { failures.append("source ").append(source).append(": ").append(sourceError.getMessage()).append("; "); }
+                        if (candidate != null) { try { candidate.release(); } catch (Exception ignored) {} }
+                    }
+                    if (recorder == null) throw new IllegalStateException("Không mở được AudioRecord. " + failures);
+                    short[] buffer = new short[1600]; long endAt = SystemClock.elapsedRealtime() + 6000L; double peakDb = 0.0; boolean audioReceived = false; boolean detected = false; String transcript = "";
+                    while (SystemClock.elapsedRealtime() < endAt && !detected && !offlineKwsTestStopRequested.get()) {
+                        int read = recorder.read(buffer, 0, buffer.length);
+                        if (read > 0) {
+                            double sum = 0.0; for (int i = 0; i < read; i++) sum += buffer[i] * (double) buffer[i];
+                            double rms = Math.sqrt(sum / read); double db = rms > 1 ? 20.0 * Math.log10(rms) : 0.0;
+                            if (db > peakDb) peakDb = db; if (rms > 8) audioReceived = true;
+                            OfflineKwsEngine.KwsMatchResult match = engine.feedAudio(buffer, read, "OK trợ lý");
+                            if (match.matched) { detected = true; transcript = match.transcript; }
+                        } else if (read < 0) throw new IllegalStateException("AudioRecord.read trả mã lỗi " + read + ".");
+                    }
+                    engine.reset(); result.put("ok", true); result.put("detected", detected); result.put("audioReceived", audioReceived); result.put("peakDb", Math.round(peakDb * 10.0) / 10.0); result.put("transcript", transcript);
+                    result.put("code", offlineKwsTestStopRequested.get() ? "STOPPED" : detected ? "WAKE_WORD_RECOGNIZED" : audioReceived ? "NO_MATCH" : "NO_AUDIO");
+                    result.put("message", offlineKwsTestStopRequested.get() ? "Đã dừng bài nghe thử." : detected ? "Vosk offline đã nhận diện: " + transcript : audioReceived ? "Micro đã thu được âm thanh nhưng chưa nhận diện ra câu gọi. Hãy nói 'OK trợ lý' với âm lượng bình thường và thử lại." : "Micro chưa thu được âm thanh đủ rõ trong 6 giây."); result.put("detail", engine.getEngineDetail());
+                }
+            } catch (Throwable t) {
+                result.put("ok", false); result.put("detected", false); result.put("code", "AUDIO_RECORD_ERROR"); result.put("message", "Lỗi micro/AudioRecord khi nghe thử: " + (t.getMessage() != null ? t.getMessage() : t.getClass().getSimpleName()));
+            } finally {
+                engine.reset(); if (recorder != null) { try { recorder.stop(); } catch (Exception ignored) {} try { recorder.release(); } catch (Exception ignored) {} }
+            }
+            getActivity().runOnUiThread(() -> call.resolve(result));
+        });
     }
 
     @PluginMethod

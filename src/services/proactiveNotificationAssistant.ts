@@ -40,6 +40,7 @@ export interface ProactiveNotifSuggestion {
   deferReason?: string;
   spokenAt?: string;
   extracted: ProactiveNotifExtracted;
+  possibleDuplicate?: { previousSuggestionId: string; previousSummary: string; previousTimestampMs: number };
 }
 
 export const PROACTIVE_NOTIF_STORAGE_KEY = 'vl_proactive_notifs_v1';
@@ -305,6 +306,19 @@ export function analyzeNotificationForProactivePrompt(
   const amount = extractMoneyAmount(item.message);
   const productHint = extractProductHint(normAll);
   const customerMatch = extractCustomerNameCandidate(item, customers, normAll);
+  const possibleDuplicate = typeof amount === 'number'
+    ? existingSuggestions.find((previous) => {
+        if (previous.group !== 'bank_transfer' || previous.status === 'dismissed') return false;
+        if (Date.now() - previous.timestampMs > 24 * 60 * 60 * 1000) return false;
+        if (typeof previous.extracted.amount !== 'number') return false;
+        const sameAmount = Math.abs(previous.extracted.amount - amount) <= Math.max(1000, amount * 0.01);
+        const sameBank = Boolean(bankLabel && previous.extracted.bankName && normalizeAsciiLower(previous.extracted.bankName) === normalizeAsciiLower(bankLabel));
+        const sameCustomer = Boolean(customerMatch.name && previous.extracted.customerName && normalizeAsciiLower(previous.extracted.customerName) === normalizeAsciiLower(customerMatch.name));
+        const sameSender = Boolean(item.sender && previous.sender && normalizeAsciiLower(previous.sender) === normalizeAsciiLower(item.sender));
+        const sameBankAndNearTime = sameBank && Date.now() - previous.timestampMs <= 60 * 60 * 1000;
+        return sameAmount && (sameCustomer || sameSender || sameBankAndNearTime);
+      })
+    : undefined;
   const appDisplay = (item.appName || '').trim() || bankLabel || 'ứng dụng';
   const cleanNotes = `[${appDisplay}${item.sender ? ` - ${item.sender}` : ''} lúc ${new Date(
     item.timestamp || Date.now()
@@ -340,7 +354,9 @@ export function analyzeNotificationForProactivePrompt(
           ? `, có nhắc tới ${productHint}`
           : '';
 
-    const speechPrompt = `Anh Lương ơi, em nhận được thông báo chuyển khoản từ ứng dụng ${bankDisplay}. ${whoPart} ${amountSpeech}${contentHint}. Anh có muốn tạo đơn hàng ngay không ạ?`;
+    const speechPrompt = possibleDuplicate
+      ? `Anh Lương ơi, thông báo ${amountSpeech} từ ${bankDisplay} có thể trùng với giao dịch trước: ${possibleDuplicate.shortSummary}. Anh hãy nói “giao dịch mới” nếu cần tạo đơn, hoặc “trùng” để lưu lịch sử, chưa tạo đơn.`
+      : `Anh Lương ơi, em nhận được thông báo chuyển khoản từ ứng dụng ${bankDisplay}. ${whoPart} ${amountSpeech}${contentHint}. Anh có muốn tạo đơn hàng ngay không ạ?`;
 
     return {
       id: `pro-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -354,8 +370,9 @@ export function analyzeNotificationForProactivePrompt(
       receivedAt: item.timestamp || new Date().toISOString(),
       timestampMs: Date.now(),
       speechPrompt,
-      shortSummary: `${bankDisplay}: ${customerMatch.name || 'Khách'} chuyển ${amount.toLocaleString('vi-VN')}đ${productHint ? ` (${productHint})` : ''}`,
+      shortSummary: `${possibleDuplicate ? 'Có thể trùng · ' : ''}${bankDisplay}: ${customerMatch.name || 'Khách'} chuyển ${amount.toLocaleString('vi-VN')}đ${productHint ? ` (${productHint})` : ''}`,
       status: 'pending',
+      possibleDuplicate: possibleDuplicate ? { previousSuggestionId: possibleDuplicate.id, previousSummary: possibleDuplicate.shortSummary, previousTimestampMs: possibleDuplicate.timestampMs } : undefined,
       extracted: {
         customerName: customerMatch.name,
         phone: customerMatch.phone,
