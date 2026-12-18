@@ -345,11 +345,7 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
             gpsPermanentlyDenied: !grantedResult && gpsPermanentlyDenied,
           },
         });
-        onSpeakText(
-          grantedResult
-            ? `Đã bật quyền ${label}`
-            : `Đã tắt hoặc chưa cấp quyền ${label}`
-        );
+        onSpeakText(grantedResult ? `Đã bật quyền ${label}` : `Đã tắt hoặc chưa cấp quyền ${label}`);
         return;
       } finally {
         window.setTimeout(() => {
@@ -471,8 +467,17 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
     onUpdateSettings({ hourlyAnnouncementHours: next });
   };
 
+  type PermissionKey =
+    | 'notifications'
+    | 'microphone'
+    | 'background247'
+    | 'lockScreen'
+    | 'gps'
+    | 'installedApps'
+    | 'contactsAndSms';
+
   const permissionItems: Array<{
-    key: keyof AppSettings['permissions'];
+    key: PermissionKey;
     label: string;
     desc: string;
     icon: Icon3DName;
