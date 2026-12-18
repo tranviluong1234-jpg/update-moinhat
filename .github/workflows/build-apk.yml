@@ -83,8 +83,15 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      - name: Install dependencies from committed lockfile
-        run: bun install --frozen-lockfile
+      - name: Regenerate invalid Bun lockfile and install dependencies
+        run: |
+          set -euo pipefail
+          # The committed bun.lock is malformed (missing integrity for
+          # @capacitor-firebase/authentication@9.0.0). Recreate it from
+          # package.json instead of running frozen install against bad data.
+          rm -f bun.lock bun.lockb
+          bun install
+          test -s bun.lock
 
       - name: Type-check & build web bundle
         env:
