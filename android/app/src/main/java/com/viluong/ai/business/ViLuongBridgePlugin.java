@@ -810,22 +810,22 @@ public class ViLuongBridgePlugin extends Plugin {
     @PluginMethod
     public void setLockScreenAssistantConfig(PluginCall call) {
         AiForegroundService.loadConfig(getContext());
-        boolean assistantEnabled = call.hasOption("assistantEnabled")
+        boolean assistantEnabled = call.getData().has("assistantEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("assistantEnabled", true))
             : AiForegroundService.assistantMasterEnabled;
-        boolean lockEnabled = call.hasOption("lockScreenEnabled")
+        boolean lockEnabled = call.getData().has("lockScreenEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("lockScreenEnabled", true))
             : call.getBoolean("enabled", AiForegroundService.lockScreenAssistantEnabled);
-        boolean wakeMicEnabled = call.hasOption("wakeMicEnabled")
+        boolean wakeMicEnabled = call.getData().has("wakeMicEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("wakeMicEnabled", true))
             : AiForegroundService.wakeWordMasterEnabled;
-        boolean micPaused = call.hasOption("micPaused")
+        boolean micPaused = call.getData().has("micPaused")
             ? Boolean.TRUE.equals(call.getBoolean("micPaused", false))
             : AiForegroundService.micManuallyPaused;
-        boolean tingSoundEnabled = call.hasOption("tingSoundEnabled")
+        boolean tingSoundEnabled = call.getData().has("tingSoundEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("tingSoundEnabled", true))
             : AiForegroundService.tingSoundEnabled;
-        boolean pocketDetectionEnabled = call.hasOption("pocketDetectionEnabled")
+        boolean pocketDetectionEnabled = call.getData().has("pocketDetectionEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("pocketDetectionEnabled", false))
             : AiForegroundService.pocketDetectionEnabled;
 
@@ -940,7 +940,7 @@ public class ViLuongBridgePlugin extends Plugin {
         String title = call.getString("title", "");
         String artist = call.getString("artist", "");
         boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
-        boolean active = call.hasOption("active")
+        boolean active = call.getData().has("active")
             ? Boolean.TRUE.equals(call.getBoolean("active", false))
             : (!title.trim().isEmpty() || playing);
         long positionMs = call.getLong("positionMs", 0L);
@@ -4100,4 +4100,5 @@ public class ViLuongBridgePlugin extends Plugin {
         ret.put("ok", true);
         call.resolve(ret);
     }
-}
+    }
+                            
