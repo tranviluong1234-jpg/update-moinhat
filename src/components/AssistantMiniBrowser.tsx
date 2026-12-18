@@ -227,6 +227,9 @@ export const AssistantMiniBrowser = forwardRef<
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const voiceRecRef = useRef<BrowserSpeechRecLike | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const lastOpenedUrlKeyRef = useRef<string>('');
+  const lastSyncedBoundsRef = useRef<string>('');
+  const swipeStartYRef = useRef<number | null>(null);
   const useNativeWv = supportsNativeEmbeddedBrowser();
 
   const activeTab = useMemo(
@@ -256,6 +259,7 @@ export const AssistantMiniBrowser = forwardRef<
     const handleOffline = () => {
       setIsOnline(false);
       if (useNativeWv) {
+        lastSyncedBoundsRef.current = '';
         nativeSetEmbeddedBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
       }
     };
@@ -572,6 +576,7 @@ export const AssistantMiniBrowser = forwardRef<
           reloadNonce: prev.reloadNonce + 1,
           ...nav,
         }));
+        if (!ytId) setCompactChrome(true);
         setIframeLoading(!ytId && !useNativeWv && !isKnownIframeBlockedUrl(directUrl));
         setHistory((prev) =>
           appendBrowserHistory(prev, {
@@ -638,6 +643,7 @@ export const AssistantMiniBrowser = forwardRef<
         reloadNonce: prev.reloadNonce + 1,
         ...nav,
       }));
+      if (targetUrl) setCompactChrome(true);
 
       if (effectiveQuery) {
         setHistory((prev) =>
@@ -695,6 +701,7 @@ export const AssistantMiniBrowser = forwardRef<
         reloadNonce: prev.reloadNonce + 1,
         ...nav,
       }));
+      if (!ytId) setCompactChrome(true);
       setIframeLoading(!ytId && !useNativeWv && !isKnownIframeBlockedUrl(safe));
     },
     [pushSnapshot, updateTab, useNativeWv]
@@ -708,6 +715,7 @@ export const AssistantMiniBrowser = forwardRef<
       setNativeAlert(null);
 
       if (source === 'more') {
+        setCompactChrome(false);
         const snap: NavSnapshot = {
           source: 'more',
           query: tab.query,
@@ -723,6 +731,7 @@ export const AssistantMiniBrowser = forwardRef<
 
       const q = tab.query.trim();
       if (!q) {
+        setCompactChrome(false);
         const snap: NavSnapshot = {
           source,
           query: '',
@@ -761,6 +770,7 @@ export const AssistantMiniBrowser = forwardRef<
           reloadNonce: prev.reloadNonce + 1,
           ...nav,
         }));
+        setCompactChrome(true);
         return;
       }
 
@@ -835,6 +845,7 @@ export const AssistantMiniBrowser = forwardRef<
       navIndex: nextIdx,
       reloadNonce: prev.reloadNonce + 1,
     }));
+    if (!snap.pageUrl) setCompactChrome(false);
   }, [nativeCanGoBack, updateTab, useNativeWv]);
 
   const handleGoForward = useCallback(() => {
@@ -855,6 +866,7 @@ export const AssistantMiniBrowser = forwardRef<
       navIndex: nextIdx,
       reloadNonce: prev.reloadNonce + 1,
     }));
+    if (snap.pageUrl) setCompactChrome(true);
   }, [nativeCanGoForward, updateTab, useNativeWv]);
 
   const handleReload = useCallback(() => {
@@ -864,6 +876,7 @@ export const AssistantMiniBrowser = forwardRef<
     setNativeAlert(null);
     if (tab.pageUrl) {
       if (useNativeWv) {
+        lastSyncedBoundsRef.current = '';
         nativeReloadEmbeddedBrowser();
       } else {
         setIframeLoading(!isKnownIframeBlockedUrl(tab.pageUrl));
@@ -881,6 +894,7 @@ export const AssistantMiniBrowser = forwardRef<
     if (!tab) return;
     setShowHistory(false);
     setNativeAlert(null);
+    setCompactChrome(false);
     const snap: NavSnapshot = {
       source: 'all',
       query: '',
@@ -913,6 +927,7 @@ export const AssistantMiniBrowser = forwardRef<
     setActiveTabId(created.id);
     setShowHistory(false);
     setNativeAlert(null);
+    setCompactChrome(false);
   }, []);
 
   const handleCloseTab = useCallback((idToClose: string) => {
@@ -1021,12 +1036,17 @@ export const AssistantMiniBrowser = forwardRef<
   useEffect(() => {
     if (!useNativeWv) return;
     if (!shouldDisplayNativeWebView || !activeTab?.pageUrl) {
+      lastSyncedBoundsRef.current = '';
       nativeSetEmbeddedBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
       return;
     }
-    const syncRect = (shouldOpen: boolean) => {
+    const pageUrl = activeTab.pageUrl;
+    const reloadKey = `${activeTab.id}|${pageUrl}|${activeTab.reloadNonce}`;
+    let raf2 = 0;
+
+    const syncRect = (forceOpen: boolean) => {
       const el = viewportRef.current;
-      if (!el || !activeTab.pageUrl) return;
+      if (!el) return;
       const rect = el.getBoundingClientRect();
       const dpr = Math.max(1, window.devicePixelRatio || 1);
       const x = Math.round(rect.left * dpr);
@@ -1034,17 +1054,25 @@ export const AssistantMiniBrowser = forwardRef<
       const width = Math.round(rect.width * dpr);
       const height = Math.round(rect.height * dpr);
       if (width < 40 || height < 40) {
+        lastSyncedBoundsRef.current = '';
         nativeSetEmbeddedBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
         return;
       }
-      if (shouldOpen) {
-        void nativeOpenEmbeddedBrowser({ url: activeTab.pageUrl, x, y, width, height });
-      } else {
+      const needOpen = forceOpen || lastOpenedUrlKeyRef.current !== reloadKey;
+      const boundsKey = `${x},${y},${width},${height},1`;
+      if (needOpen) {
+        lastOpenedUrlKeyRef.current = reloadKey;
+        lastSyncedBoundsRef.current = boundsKey;
+        void nativeOpenEmbeddedBrowser({ url: pageUrl, x, y, width, height });
+      } else if (lastSyncedBoundsRef.current !== boundsKey) {
+        lastSyncedBoundsRef.current = boundsKey;
         nativeSetEmbeddedBrowserBounds({ x, y, width, height, visible: true });
       }
     };
 
-    const rafId = window.requestAnimationFrame(() => syncRect(true));
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => syncRect(false));
+    });
     const el = viewportRef.current;
     const ro = el && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => syncRect(false)) : null;
     if (el && ro) ro.observe(el);
@@ -1052,17 +1080,20 @@ export const AssistantMiniBrowser = forwardRef<
     window.addEventListener('scroll', onScrollOrResize, true);
     window.addEventListener('resize', onScrollOrResize);
     return () => {
-      window.cancelAnimationFrame(rafId);
+      window.cancelAnimationFrame(raf1);
+      if (raf2) window.cancelAnimationFrame(raf2);
       ro?.disconnect();
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
-  }, [shouldDisplayNativeWebView, activeTab?.pageUrl, activeTab?.reloadNonce, expanded, useNativeWv]);
+  }, [shouldDisplayNativeWebView, activeTab?.id, activeTab?.pageUrl, activeTab?.reloadNonce, compactChrome, expanded, useNativeWv]);
 
   useEffect(() => {
     return () => {
       searchAbortRef.current?.abort();
       if (useNativeWv) {
+        lastOpenedUrlKeyRef.current = '';
+        lastSyncedBoundsRef.current = '';
         nativeCloseEmbeddedBrowser();
       }
     };
@@ -1070,6 +1101,7 @@ export const AssistantMiniBrowser = forwardRef<
 
   useEffect(() => {
     if ((!open || !isTabActive) && useNativeWv) {
+      lastSyncedBoundsRef.current = '';
       nativePauseEmbeddedBrowserMedia();
       nativeSetEmbeddedBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
     }
@@ -1199,7 +1231,10 @@ export const AssistantMiniBrowser = forwardRef<
             handleGoHome();
             return { ok: true };
           case 'close_browser':
-            if (useNativeWv) nativeSetEmbeddedBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
+            if (useNativeWv) {
+              lastSyncedBoundsRef.current = '';
+              nativeSetEmbeddedBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
+            }
             onClose();
             return { ok: true };
           default:
@@ -1333,16 +1368,27 @@ export const AssistantMiniBrowser = forwardRef<
     <section
       aria-label="Trình duyệt web và tìm kiếm đa sàn"
       data-no-tab-swipe="true"
-      className={`app-card overflow-hidden flex flex-col border border-white/60 shadow-[0_18px_48px_rgba(37,99,235,0.18)] transition-all duration-300 ${
+      onTouchStart={(e) => {
+        swipeStartYRef.current = e.touches[0]?.clientY ?? null;
+      }}
+      onTouchEnd={(e) => {
+        const startY = swipeStartYRef.current;
+        swipeStartYRef.current = null;
+        const endY = e.changedTouches[0]?.clientY ?? null;
+        if (startY === null || endY === null) return;
+        const deltaY = endY - startY;
+        if (deltaY < -36 && activeTab.pageUrl && !compactChrome) {
+          setCompactChrome(true);
+        } else if (deltaY > 48 && compactChrome) {
+          setCompactChrome(false);
+        }
+      }}
+      className={`app-card overflow-hidden flex flex-col border border-white/60 shadow-[0_18px_48px_rgba(37,99,235,0.18)] transition-all duration-200 ${
         fullScreenMode
-          ? compactChrome
-            ? 'min-h-[calc(100dvh-118px)]'
-            : expanded
-              ? 'min-h-[calc(100dvh-132px)]'
-              : 'min-h-[calc(100dvh-168px)]'
+          ? 'h-[calc(100dvh-112px)] min-h-[420px]'
           : expanded
-            ? 'min-h-[68vh] max-h-[82vh]'
-            : 'min-h-[420px] max-h-[58vh]'
+            ? 'h-[76dvh] min-h-[420px]'
+            : 'h-[56dvh] min-h-[380px]'
       }`}
     >
       {/* 1. Multi-tab strip + Window actions */}
@@ -1424,6 +1470,7 @@ export const AssistantMiniBrowser = forwardRef<
               type="button"
               onClick={() => {
                 if (useNativeWv) {
+                  lastSyncedBoundsRef.current = '';
                   nativeSetEmbeddedBrowserBounds({ x: 0, y: 0, width: 0, height: 0, visible: false });
                 }
                 onClose();
@@ -1551,6 +1598,7 @@ export const AssistantMiniBrowser = forwardRef<
                 };
                 const nav = pushSnapshot(activeTab, snap);
                 setNativeAlert(null);
+                setCompactChrome(false);
                 updateTab(activeTab.id, (prev) => ({ ...prev, ...snap, inputValue: prev.query, ...nav }));
               }}
               className="ml-auto text-[10px] font-bold text-sky-700 dark:text-sky-300 underline shrink-0 cursor-pointer"
@@ -2094,11 +2142,11 @@ export const AssistantMiniBrowser = forwardRef<
           </div>
         ) : activeTab.pageUrl ? (
           /* Embedded Webpage View (Native Android WebView slot OR Web preview iframe / honest fallback) */
-          <div className="flex flex-col h-full min-h-[380px]">
+          <div className="flex flex-col h-full">
             {useNativeWv ? (
               <div
                 ref={viewportRef}
-                className="flex-1 min-h-[380px] h-full w-full bg-white flex items-center justify-center"
+                className="flex-1 h-full w-full bg-white flex items-center justify-center"
               >
                 <p className="text-xs text-slate-500 font-semibold">
                   Đang tải {extractDomainFromUrl(activeTab.pageUrl)}...
@@ -2148,7 +2196,7 @@ export const AssistantMiniBrowser = forwardRef<
                   <button
                     type="button"
                     onClick={handleReload}
-                    className="btn-glass-secondary px-3 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    className="btn-glass-secondary px-3.5 py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                   >
                     <RotateCw className="w-3.5 h-3.5" />
                     Tải lại
@@ -2584,3 +2632,4 @@ export const AssistantMiniBrowser = forwardRef<
 });
 
 AssistantMiniBrowser.displayName = 'AssistantMiniBrowser';
+                                

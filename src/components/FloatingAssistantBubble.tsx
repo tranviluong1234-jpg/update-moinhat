@@ -24,6 +24,8 @@ import {
 import { audioTaskManager } from '../services/audioTaskManager';
 import { Icon3D } from './Icon3D';
 
+const BUBBLE_POS_STORAGE_KEY = 'vl_assistant_bubble_pos_v1';
+
 interface FloatingAssistantBubbleProps {
   appReady?: boolean;
   microphoneGranted?: boolean;
@@ -127,6 +129,16 @@ export function getSafeLockScreenAnswer(text: string): string | null {
   return null;
 }
 
+const clampBubblePos = (x: number, y: number) => {
+  if (typeof window === 'undefined') return { x, y };
+  const maxX = Math.max(12, window.innerWidth - 78);
+  const maxY = Math.max(12, window.innerHeight - 78);
+  return {
+    x: Math.min(Math.max(10, x), maxX),
+    y: Math.min(Math.max(12, y), maxY),
+  };
+};
+
 export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = ({
   appReady = true,
   microphoneGranted = false,
@@ -158,13 +170,27 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 390;
     const h = typeof window !== 'undefined' ? window.innerHeight : 844;
-    return {
+    const fallback = {
       x: Math.max(12, w - 76),
       y: Math.max(84, h - (w >= 1024 ? 92 : 164)),
     };
+    if (typeof window === 'undefined') return fallback;
+    try {
+      const raw = window.localStorage.getItem(BUBBLE_POS_STORAGE_KEY);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw) as { x?: number; y?: number };
+      if (typeof parsed.x === 'number' && typeof parsed.y === 'number') {
+        return clampBubblePos(parsed.x, parsed.y);
+      }
+    } catch {
+      // Ignore storage read error
+    }
+    return fallback;
   });
+
   const [dragging, setDragging] = useState(false);
   const [sessionActive, setSessionActive] = useState(false);
+  const [bubbleHiddenByUser, setBubbleHiddenByUser] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState('');
@@ -190,7 +216,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   const silenceTimerRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
 
-  // Strict single-ting, 40dB ambient filter, false trigger / miss counters & 2-step media verify
   const sessionActiveRef = useRef(false);
   const hasPlayedStartTingRef = useRef(false);
   const isActivelyListeningRef = useRef(false);
@@ -211,12 +236,19 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     typeof document === 'undefined' ? true : !document.hidden
   );
 
+  const persistBubblePos = (next: { x: number; y: number }) => {
+    const clamped = clampBubblePos(next.x, next.y);
+    setPos(clamped);
+    try {
+      window.localStorage.setItem(BUBBLE_POS_STORAGE_KEY, JSON.stringify(clamped));
+    } catch {
+      // Ignore storage write error
+    }
+  };
+
   useEffect(() => {
     const onResize = () => {
-      setPos((prev) => ({
-        x: Math.min(Math.max(10, prev.x), Math.max(10, window.innerWidth - 74)),
-        y: Math.min(Math.max(12, prev.y), Math.max(12, window.innerHeight - 74)),
-      }));
+      setPos((prev) => clampBubblePos(prev.x, prev.y));
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
@@ -285,9 +317,11 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
       if (!isActive) {
         forceStopAllAudioAndTimers();
       }
-    }).then((h) => {
-      appStateHandle = h;
-    }).catch(() => {});
+    })
+      .then((h) => {
+        appStateHandle = h;
+      })
+      .catch(() => {});
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibility);
@@ -299,11 +333,19 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     };
   }, []);
 
+  // Reset manual hide if user explicitly turns assistant back on
+  useEffect(() => {
+    if (assistantEnabled) {
+      setBubbleHiddenByUser(false);
+    }
+  }, [assistantEnabled]);
+
   // Double-shake hardware backup wake
   useEffect(() => {
     if (!assistantEnabled || !shakeAndPowerFallbackEnabled || micPaused || pocketPaused) return;
     return attachDoubleShakeListener(() => {
       if (!isActivelyListeningRef.current && !micPaused && !pocketPaused) {
+        setBubbleHiddenByUser(false);
         startQuickListen({ wakeWordDetected: true });
       }
     });
@@ -313,6 +355,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   useEffect(() => {
     if (!triggerWakeTestSignal || triggerWakeTestSignal <= 0) return;
     if (micPaused || pocketPaused) return;
+    setBubbleHiddenByUser(false);
     if (triggerWakeRemainder && triggerWakeRemainder.trim().length > 2) {
       startQuickListen({ prefilled: triggerWakeRemainder.trim(), wakeWordDetected: true });
     } else {
@@ -343,11 +386,28 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     audioTaskManager.endListening();
   };
 
-  const endAssistantSession = (options?: { dismissLock?: boolean }) => {
+  const hideBubbleOnly = () => {
     stopListening(false);
     sessionActiveRef.current = false;
     setSessionActive(false);
     setQuickOpen(false);
+    setBubbleHiddenByUser(true);
+    setTranscript('');
+    setManualText('');
+    setLockPrivacyNote(null);
+    setBackupHint(null);
+    setSpeechUnavailable(false);
+    getBridge()?.showLockScreenOverlay?.({ visible: false }).catch(() => {});
+  };
+
+  const endAssistantSession = (options?: { dismissLock?: boolean; hideBubble?: boolean }) => {
+    stopListening(false);
+    sessionActiveRef.current = false;
+    setSessionActive(false);
+    setQuickOpen(false);
+    if (options?.hideBubble) {
+      setBubbleHiddenByUser(true);
+    }
     setTranscript('');
     setManualText('');
     setLockPrivacyNote(null);
@@ -360,7 +420,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     }
   };
 
-  // Auto-hide active session if assistant is disabled or lock screen is dismissed externally
   useEffect(() => {
     if (!assistantEnabled && sessionActiveRef.current) {
       endAssistantSession({ dismissLock: isScreenLocked });
@@ -438,11 +497,8 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     if (!assistantEnabled || micPaused || pocketPaused) return;
     if (!isForegroundRef.current || document.hidden) return;
     if (isActivelyListeningRef.current) return;
-    // Bubble & overlay MUST only activate on an explicit wake trigger ("ok trợ lý") or within an already active session
-    if (!opts?.wakeWordDetected && !sessionActiveRef.current) {
-      return;
-    }
 
+    setBubbleHiddenByUser(false);
     sessionActiveRef.current = true;
     setSessionActive(true);
     if (!(isScreenLocked && lockScreenEnabled)) {
@@ -458,7 +514,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
       return;
     }
 
-    // ONLY play 1 ting + 1 vibration when starting listen while app is in foreground & AudioTaskManager allows
     const canPlayStartTing = isForegroundRef.current && !document.hidden;
     if (
       !hasPlayedStartTingRef.current &&
@@ -691,12 +746,10 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
             }
             const exactWake = isExactWakeWord(phrase);
 
-            // 40dB ambient filter rejects soft TV / background chatter
             if (ambientDbRef.current < effectiveMinDb && !exactWake) {
               continue;
             }
 
-            // 2-step confirmation when music/TV audio is playing
             if (antiSelfAudioEnabled && currentAudio.isMusicPlaying) {
               if (isStopMusicCommand(phrase) && event.results[i].isFinal) {
                 falseTriggerCountRef.current = 0;
@@ -868,7 +921,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
       moved: false,
     };
     setDragging(true);
-    // 2s hold fallback gesture
     if (shakeAndPowerFallbackEnabled) {
       if (holdTimerRef.current) window.clearTimeout(holdTimerRef.current);
       setHoldProgress(true);
@@ -894,12 +946,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
         setHoldProgress(false);
       }
     }
-    const maxX = Math.max(12, window.innerWidth - 74);
-    const maxY = Math.max(12, window.innerHeight - 74);
-    setPos({
-      x: Math.min(Math.max(10, dragRef.current.origX + dx), maxX),
-      y: Math.min(Math.max(12, dragRef.current.origY + dy), maxY),
-    });
+    persistBubblePos({ x: dragRef.current.origX + dx, y: dragRef.current.origY + dy });
   };
 
   const handlePointerUp = () => {
@@ -916,103 +963,11 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     }
   };
 
-  // Rule 1 & 2: Bubble is COMPLETELY HIDDEN in IDLE; visible ONLY during an active "ok trợ lý" session
-  const showBubble = assistantEnabled && sessionActive && !isScreenLocked;
+  // Bong bóng 3D nổi kéo thả được + nút X ẩn gọn; không mở màn hình khóa nội bộ đè giao diện
+  const showBubble = assistantEnabled && !bubbleHiddenByUser && !isScreenLocked;
 
   return (
     <>
-      {/* Lock-Screen Privacy Bubble Mode: hidden in IDLE, shown ONLY when sessionActive is true */}
-      {isScreenLocked && lockScreenEnabled && sessionActive && (
-        <div className="fixed inset-0 z-[70] bg-slate-950/90 backdrop-blur-2xl flex flex-col items-center justify-between px-6 pb-6 pt-safe-screen text-white">
-          <div className="w-full max-w-md flex items-center justify-between text-xs font-bold opacity-85 pt-2">
-            <span>🔒 Màn hình khóa · Bảo mật đơn hàng &amp; tiền</span>
-            {!isNativeAndroid() && (
-              <span>
-                {new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}
-              </span>
-            )}
-          </div>
-
-          <div className="w-full max-w-sm app-card p-6 text-center space-y-5 bg-white/15 border border-white/40 text-white shadow-2xl">
-            <div className="relative mx-auto w-28 h-28 flex items-center justify-center">
-              {listening && (
-                <>
-                  <span className="absolute -inset-3 rounded-full border-2 border-cyan-300/60 animate-ping pointer-events-none" />
-                  <span className="absolute -inset-1 rounded-full border-2 border-purple-400/70 animate-pulse pointer-events-none" />
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (listening) {
-                    stopListening(true);
-                    resetSilenceTimer();
-                  } else {
-                    startQuickListen({ wakeWordDetected: true });
-                  }
-                }}
-                className="relative z-10 w-24 h-24 rounded-full bubble-3d-purple text-white flex flex-col items-center justify-center shadow-2xl cursor-pointer"
-              >
-                <Icon3D name="mic" size={36} />
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              <p className="text-xl font-extrabold tracking-tight">Nghe đây anh Lương</p>
-              {lockPrivacyNote && (
-                <p className="text-xs font-bold text-amber-200 leading-relaxed">{lockPrivacyNote}</p>
-              )}
-              {backupHint && (
-                <p className="text-xs font-bold text-cyan-200 leading-relaxed">{backupHint}</p>
-              )}
-            </div>
-
-            <div className="flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => startQuickListen({ wakeWordDetected: true })}
-                className="btn-glass-3d min-h-[44px] flex-1 px-4 text-sm font-extrabold cursor-pointer"
-              >
-                Nói
-              </button>
-              <button
-                type="button"
-                onClick={() => endAssistantSession({ dismissLock: true })}
-                className="btn-glass-secondary min-h-[44px] flex-1 px-4 text-sm font-extrabold text-white border-white/50 flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-                <span>Đóng</span>
-              </button>
-            </div>
-
-            {shakeAndPowerFallbackEnabled && (
-              <p className="text-[11px] text-white/75 font-semibold">
-                Gọi &ldquo;OK Trợ lý&rdquo;, lắc máy 2 lần hoặc giữ nút nguồn 2 giây để mở trợ lý.
-              </p>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={async () => {
-              stopListening(true);
-              const unlocked = await onRequestUnlockFromLockScreen();
-              if (unlocked) {
-                endAssistantSession({ dismissLock: true });
-              } else {
-                resetSilenceTimer();
-              }
-            }}
-            className="btn-glass-secondary min-h-[44px] px-5 text-xs font-extrabold text-white border-white/50 cursor-pointer"
-          >
-            Mở khóa vân tay / mật khẩu để xem đơn hàng
-          </button>
-        </div>
-      )}
-
-      {/* Rain alerts are rendered by DynamicWeatherIsland at top-center */}
-
-      {/* Draggable 3D Liquid Glass Floating Bubble */}
       {showBubble && (
         <div
           style={{
@@ -1054,16 +1009,17 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
               {backgroundEnabled ? 'OK AI' : 'Trợ lý'}
             </span>
           </button>
+
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onPointerUp={(e) => e.stopPropagation()}
             onClick={(e) => {
               e.stopPropagation();
-              endAssistantSession();
+              hideBubbleOnly();
             }}
-            aria-label="Đóng bong bóng trợ lý"
-            title="Đóng bong bóng trợ lý"
+            aria-label="Ẩn bong bóng 3D"
+            title="Ẩn bong bóng 3D"
             className="absolute -top-1.5 -right-1.5 w-6 h-6 rounded-full bg-slate-900/90 border border-white/75 text-white flex items-center justify-center shadow-lg hover:bg-rose-600 cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
@@ -1178,7 +1134,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
 
             {!isNativeAndroid() && (
               <div className="text-[11px] app-text-muted text-left bg-white/30 dark:bg-white/5 rounded-2xl p-2.5 border border-white/50">
-                <strong>Lọc ồn 40dB &amp; Màn hình khóa:</strong> Chỉ nghe đúng &ldquo;OK Trợ lý&rdquo;, tự kiểm tra 2 bước khi đang có nhạc/TV và bảo mật ẩn đơn hàng trên màn hình khóa.
+                <strong>Lọc ồn 40dB:</strong> Chỉ nghe đúng &ldquo;OK Trợ lý&rdquo;, tự kiểm tra 2 bước khi đang có nhạc/TV và bảo mật ẩn đơn hàng.
               </div>
             )}
 
@@ -1208,4 +1164,3 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     </>
   );
 };
-

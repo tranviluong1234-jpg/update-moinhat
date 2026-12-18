@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
   Clipboard,
   Code2,
   Crosshair,
@@ -203,7 +202,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   onRunSmartBackupNow,
   onOpenRestoreModal,
   onOpenLockPermissionsWizard,
-  onTestLockScreenMode,
+  onTestLockScreenMode: _onTestLockScreenMode,
   onOpenAssistantTab,
   bgAssistantActive,
   nativeBgStatus = null,
@@ -223,7 +222,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     files: Record<string, string>;
   } | null>(null);
   const [loadingStructure, setLoadingStructure] = useState(false);
-  const [aiProviders, setAiProviders] = useState<AiProviderStatusItem[]>([
+  const [, setAiProviders] = useState<AiProviderStatusItem[]>([
     { id: 'gemini', index: 1, name: 'Google Gemini', tier: 'Free Tier', envVar: 'GEMINI_API_KEY', keyPortalUrl: 'https://aistudio.google.com/apikey', configured: false, model: 'gemini-2.5-flash' },
     { id: 'groq', index: 2, name: 'Groq Free', tier: 'Free Tier', envVar: 'GROQ_API_KEY', keyPortalUrl: 'https://console.groq.com/keys', configured: false, model: 'llama-3.3-70b-versatile' },
     { id: 'openrouter', index: 3, name: 'OpenRouter Free', tier: 'Free Tier', envVar: 'OPENROUTER_API_KEY', keyPortalUrl: 'https://openrouter.ai/keys', configured: false, model: 'meta-llama/llama-3.3-70b-instruct:free' },
@@ -232,9 +231,6 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     { id: 'mistral', index: 6, name: 'Mistral Free', tier: 'Free Tier', envVar: 'MISTRAL_API_KEY', keyPortalUrl: 'https://console.mistral.ai/api-keys', configured: false, model: 'mistral-small-latest' },
     { id: 'together', index: 7, name: 'Together Free', tier: 'Free Credit', envVar: 'TOGETHER_API_KEY', keyPortalUrl: 'https://api.together.xyz/settings/api-keys', configured: false, model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free' },
   ]);
-  const [providerTestState, setProviderTestState] = useState<
-    Record<string, { testing: boolean; ok?: boolean; message?: string }>
-  >({});
   const [keyManagerConfig, setKeyManagerConfig] = useState<ApiKeyManagerConfig>(() =>
     loadApiKeyManagerConfig()
   );
@@ -243,7 +239,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     Record<string, { testing?: boolean; ok?: boolean; message?: string }>
   >({});
   const [syncMessage, setSyncMessage] = useState('');
-  const [showKeyGuide, setShowKeyGuide] = useState(false);
+  const [, setShowKeyGuide] = useState(false);
   const [showHabitsModal, setShowHabitsModal] = useState(false);
   const [serviceKeys, setServiceKeys] = useState<ServiceApiKeys>(() => loadServiceApiKeys());
   const [downloadingVoiceId, setDownloadingVoiceId] = useState<string | null>(null);
@@ -303,6 +299,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   useEffect(() => {
     void refreshTtsVoiceCatalog();
   }, []);
+
   const [shopFormName, setShopFormName] = useState(settings.businessName || '');
   const [shopFormAddress, setShopFormAddress] = useState(settings.shopAddress || '');
   const [wakeWordDraft, setWakeWordDraft] = useState(settings.customWakeWord || 'OK trợ lý');
@@ -311,6 +308,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   useEffect(() => {
     setWakeWordDraft(settings.customWakeWord || 'OK trợ lý');
   }, [settings.customWakeWord]);
+
   const [shopFormPhone, setShopFormPhone] = useState(settings.ownerPhone || '');
   const [shopDetectingGps, setShopDetectingGps] = useState(false);
   const [shopSaving, setShopSaving] = useState(false);
@@ -690,36 +688,6 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     }
   };
 
-  const handleTestProvider = async (provider: AiProviderStatusItem) => {
-    setProviderTestState((prev) => ({
-      ...prev,
-      [provider.id]: { testing: true, message: 'Đang kiểm tra kết nối...' },
-    }));
-    try {
-      const res = await fetch(`/api/ai/providers/${provider.id}/test`, { method: 'POST' });
-      const data = (await res.json()) as { ok?: boolean; message?: string };
-      setProviderTestState((prev) => ({
-        ...prev,
-        [provider.id]: {
-          testing: false,
-          ok: Boolean(data.ok),
-          message: data.message || (data.ok ? 'Kết nối thành công' : 'Chưa kết nối được'),
-        },
-      }));
-      onSpeakText(data.message || (data.ok ? `${provider.name} sẵn sàng` : `${provider.name} chưa cấu hình`));
-      loadProvidersStatus();
-    } catch {
-      setProviderTestState((prev) => ({
-        ...prev,
-        [provider.id]: {
-          testing: false,
-          ok: false,
-          message: 'Không kết nối được máy chủ.',
-        },
-      }));
-    }
-  };
-
   const handleOpenKeyPortal = (e: React.MouseEvent<HTMLAnchorElement>, url: string) => {
     if (getBridge()?.openExternalUrl) {
       e.preventDefault();
@@ -897,7 +865,6 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     }
   };
 
-  // Interactive Signature Pad handlers
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = sigCanvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
@@ -1040,7 +1007,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Cài đặt > Địa chỉ cửa hàng (Tên + Địa chỉ + SĐT + GPS thật + Preferences & Firebase) */}
+      {/* Cài đặt > Địa chỉ cửa hàng */}
       <form
         id="shop-address-section"
         onSubmit={handleSaveShopLocation}
@@ -1155,7 +1122,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
         </div>
       </form>
 
-      {/* Trợ Lý Liquid 3D — Quản lý 7 khe API Key & Tự động xoay vòng */}
+      {/* Trợ Lý Liquid 3D — Quản lý 7 khe API Key */}
       <div className="app-card p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1188,7 +1155,6 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           </button>
         </div>
 
-        {/* Routing Mode, Cooldown, Reset Status & Add Slot Bar */}
         {(() => {
           const stats = getApiKeySummaryStats();
           return (
@@ -1270,7 +1236,6 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           );
         })()}
 
-        {/* 7 Independent API Key Slots */}
         <div className="space-y-3 max-h-[620px] overflow-y-auto pr-1">
           {keyManagerConfig.slots.length === 0 ? (
             <div className="app-card-muted p-4 text-center space-y-2 border border-white/55">
@@ -1515,7 +1480,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           )}
         </div>
 
-        {/* 4 Clean Reusable Service API Key Cards (Google Gemini, OpenWeatherMap, YouTube Data v3, Google Maps) */}
+        {/* 4 Clean Reusable Service API Key Cards */}
         <div className="space-y-3 pt-2 border-t border-white/40">
           <div>
             <h3 className="text-sm font-extrabold">API Key Dịch Vụ Chuyên Biệt (Lưu bảo mật trong máy)</h3>
@@ -1573,7 +1538,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
         </div>
       </div>
 
-      {/* Real Google Drive Sync Service Panel & Part 4 Auto-Backup Controls */}
+      {/* Real Google Drive Sync Service Panel */}
       <GoogleDriveSyncPanel
         settings={settings}
         onUpdateSettings={onUpdateSettings}
@@ -1585,7 +1550,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
         onOpenRestoreModal={onOpenRestoreModal}
       />
 
-      {/* Row 1: Google Account + Cloud Sync + Server AI Health */}
+      {/* Row 1: Google Account + Cloud Sync */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="app-card p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1796,7 +1761,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             </p>
           )}
 
-          {/* Cấu hình khóa Firebase Web (6 biến VITE_FIREBASE_*) & Chẩn đoán đồng bộ Android */}
+          {/* Cấu hình khóa Firebase Web */}
           <div className="app-card-muted p-4 space-y-3 border border-indigo-300/60">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -2040,7 +2005,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                   </span>
                 </div>
                 <p className="text-[11px] app-text-muted leading-relaxed">
-                  Giúp dịch vụ "OK Trợ lý" và Đọc thông báo hạn chế bị Android / HONOR MagicOS / Xiaomi / OPPO / Vivo tạm dừng. Lưu ý: miễn tối ưu pin không đảm bảo chạy nền vĩnh viễn trong chế độ tiết kiệm pin cực đoan.
+                  Giúp dịch vụ &ldquo;OK Trợ lý&rdquo; và Đọc thông báo hạn chế bị Android / HONOR MagicOS / Xiaomi / OPPO / Vivo tạm dừng. Lưu ý: miễn tối ưu pin không đảm bảo chạy nền vĩnh viễn trong chế độ tiết kiệm pin cực đoan.
                 </p>
                 {batteryStatusNote && (
                   <p className="text-[11px] font-bold text-sky-700 dark:text-sky-300 pt-0.5 leading-snug">
@@ -2112,12 +2077,16 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                     setBatteryStatusNote('Thử bong bóng nổi hệ thống chỉ khả dụng trên APK Android.');
                     return;
                   }
-                  const res = await bridge.showFloatingBubble({ visible: true, trigger: 'settings_test' });
+                  const res = await bridge.showFloatingBubble({
+                    visible: true,
+                    trigger: 'settings_test',
+                    bubbleMode: 'floating_only',
+                  } as Parameters<NonNullable<typeof bridge.showFloatingBubble>>[0]);
                   if (res?.permissionRequired) {
                     setBatteryStatusNote('Chưa cấp quyền "Hiển thị trên ứng dụng khác". Đang mở cài đặt...');
                     await bridge.requestOverlayPermission?.().catch(() => {});
                   } else if (res?.shown) {
-                    setBatteryStatusNote('Đã bật bong bóng Liquid Glass 3D thật (tự ẩn sau 7 giây nếu không nói).');
+                    setBatteryStatusNote('Đã bật bong bóng Liquid Glass 3D (kéo thả được, có nút X ẩn gọn).');
                   }
                 }}
                 className="btn-glass-secondary min-h-[38px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap"
@@ -2268,7 +2237,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           </div>
         </div>
 
-        {/* Part 2: Learned Habits & Fixed Owner Memory Section */}
+        {/* Learned Habits & Fixed Owner Memory */}
         <div className="app-card-muted p-4 space-y-3 border border-white/70">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -2422,7 +2391,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           )}
         </div>
 
-        {/* Synchronized Background Assistant ON/OFF Switch + Honest Status + Custom Wake Word */}
+        {/* Synchronized Background Assistant ON/OFF Switch */}
         <div className="app-card-muted p-4 space-y-3 border border-white/70">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -2508,7 +2477,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             )}
           </div>
 
-          {/* Custom Wake Word Editor (synced to Web + Android native AiForegroundService) */}
+          {/* Custom Wake Word Editor */}
           <div className="p-3 rounded-2xl bg-white/50 dark:bg-white/5 border border-white/65 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-extrabold">Từ đánh thức trợ lý (tùy chỉnh)</p>
@@ -2583,7 +2552,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           </div>
         </div>
 
-        {/* Lock-Screen Assistant + Anti-False-Trigger + 3-Step Permissions */}
+        {/* Lock-Screen Assistant + Anti-False-Trigger + Bubble 3D Permissions */}
         <div className="app-card-muted p-4 space-y-3 border border-white/70">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -2591,7 +2560,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
               <div>
                 <p className="text-sm font-extrabold">Cho phép trợ lý trên màn hình khóa</p>
                 <p className="text-xs app-text-muted">
-                  Hiện bong bóng riêng tư &ldquo;Nghe đây anh Lương&rdquo; trên màn hình khóa; ẩn hoàn toàn đơn hàng &amp; tiền cho tới khi mở khóa vân tay/mật khẩu.
+                  Hiện bong bóng 3D kéo thả &ldquo;Nghe đây anh Lương&rdquo; trên màn hình khóa; ẩn đơn hàng &amp; tiền cho tới khi mở khóa vân tay/mật khẩu.
                 </p>
               </div>
             </div>
@@ -2733,18 +2702,9 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                 Ghim phím Quick Settings Android
               </button>
             )}
-            {onTestLockScreenMode && (
-              <button
-                type="button"
-                onClick={onTestLockScreenMode}
-                className="btn-glass-secondary min-h-[38px] px-3.5 text-xs font-extrabold cursor-pointer"
-              >
-                Thử màn hình khóa ngay
-              </button>
-            )}
           </div>
 
-          {/* Default Digital Assistant Registration (Android & HONOR MagicOS) */}
+          {/* Default Digital Assistant Registration */}
           <div className="p-3.5 rounded-2xl bg-white/50 dark:bg-white/5 border border-white/70 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
@@ -2817,7 +2777,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             )}
           </div>
 
-          {/* Adaptive Hybrid Voice Engine Diagnostics (Honest SoundTrigger/DSP vs Local Vosk KWS) */}
+          {/* Adaptive Hybrid Voice Engine Diagnostics */}
           <div className="p-3.5 rounded-2xl bg-white/50 dark:bg-white/5 border border-white/70 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
@@ -3883,7 +3843,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => {
+                        onClick={async () => {
                           const content = projectStructure?.files?.[activeStructureFile] || '';
                           if (!content) return;
                           const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -4066,3 +4026,4 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     </div>
   );
 };
+  

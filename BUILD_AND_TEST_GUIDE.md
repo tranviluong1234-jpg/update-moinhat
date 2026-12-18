@@ -1,3 +1,34 @@
+## 0. Cập nhật sửa lỗi Native SpeechRecognizer (18/12/2026)
+
+Đã chỉnh trực tiếp trên mã nguồn dự án hiện tại, không thay package Android, phiên bản Capacitor/Gradle, cấu hình Firebase/API, model KWS, Native TTS hoặc các dịch vụ nền.
+
+### Các file đã chỉnh
+- `src/utils/capacitorBridge.ts`
+  - APK Android tiếp tục đi qua `createUnifiedSpeechRecCtor()` để dùng Native `ViLuongBridge`; Web Preview/trình duyệt vẫn dùng Web Speech API.
+  - Gắn `sessionId` cho thao tác dừng; một callback dừng đến trễ từ phiên cũ không được phép hủy phiên nghe mới.
+  - Kiểm tra `sessionId` của sự kiện kết thúc phiên; tránh callback `nativeSpeechEnd` cũ làm tắt trạng thái phiên mới.
+  - Không ghi nhận cùng một lỗi hai lần từ cả `nativeSpeechState` và `nativeSpeechError`.
+- `android/app/src/main/java/com/viluong/ai/business/ViLuongBridgePlugin.java`
+  - Gắn `sessionId` và timestamp vào `nativeSpeechEnd`.
+  - `stopNativeSpeechRecognition` nhận `sessionId` tùy chọn; nếu phiên yêu cầu dừng không còn là phiên hiện tại thì bỏ qua an toàn.
+  - Truyền cùng `sessionId` xuống AudioCoordinator để thống nhất dấu vết chẩn đoán.
+- `android/app/src/main/java/com/viluong/ai/business/AudioCoordinator.java`
+  - Các bước log chẩn đoán mic dùng cùng `sessionId` với Native Bridge thay vì `sid=0` ở các bước khởi đầu.
+  - Giữ nguyên một `SpeechRecognizer`, thao tác trên Main thread, `vi-VN`, partial results, watchdog và cơ chế điều phối TTS/audio hiện có.
+
+### Những phần đã kiểm tra tĩnh
+- Đã kiểm tra cú pháp TypeScript/TSX bằng TypeScript transpiler: không có lỗi cú pháp.
+- Đã phân tích cú pháp 15 file Java: không có lỗi cú pháp Java.
+- `AndroidManifest.xml` hợp lệ XML; đã có quyền `RECORD_AUDIO` và intent query cho `android.speech.RecognitionService`.
+- Không chỉnh hệ thống đánh thức nền/KWS, NotificationReader, FloatingBubbleService, AiForegroundService, Native TTS, dữ liệu kinh doanh hoặc API key.
+
+### Lưu ý trước khi cài APK
+Mã nguồn TypeScript đã được sửa nhưng thư mục WebView assets trong `android/app/src/main/assets/public/` là bản build đóng gói sẵn có trong ZIP đầu vào. Vì vậy cần chạy lại `npm install` (hoặc trình quản lý package tương thích với `bun.lock`), `npm run build` và `npx cap copy android` trước khi build APK để đưa thay đổi TypeScript mới vào APK.
+
+**Giới hạn xác minh trong môi trường hiện tại:** không có `node_modules`, Android SDK hoặc Gradle distribution đã cache. Việc cài dependency bị timeout; do đó chưa thể xác minh TypeScript type-check đầy đủ, Vite production build, Gradle compile hay chạy thử micro trên HONOR WIN. Không tuyên bố APK đã build thành công.
+
+---
+
 # Hướng dẫn Build APK & Kiểm thử Thực tế trên HONOR WIN — VĨ LƯƠNG Ai BUSINESS
 
 ## 1. Tóm tắt các phần đã triển khai & kiểm tra trên Source Code
@@ -17,7 +48,7 @@
   - Chỉ sử dụng `AudioRecord` + Local KWS (`Pre-VAD` hangover 2.8 giây), đóng/giải phóng `AudioRecord` trước khi chuyển sang `SpeechRecognizer` (tránh tranh chấp mic giữa 2 engine).
   - Thêm mục **Chẩn đoán Adaptive Hybrid Voice Engine** trong **Tab Cài đặt** và hộp thoại Chẩn đoán hệ thống.
 
-> **Lưu ý minh bạch về môi trường build**: Container hiện tại đã kiểm tra thành công TypeScript (`npx tsc --noEmit`), Vite production build (`npm run build`), đồng bộ `npx cap copy android` và xuất gói ZIP hoàn chỉnh. Container **không có JDK, Android SDK và máy HONOR WIN thật**, nên chưa biên dịch file `.apk` và chưa chạy kiểm thử phần cứng thực tế tại đây.
+> **Lưu ý minh bạch về môi trường build của gói đã sửa**: Môi trường có JDK 21 nhưng không có `node_modules`, Android SDK hoặc Gradle distribution đã cache; thao tác cài dependency bị timeout. Vì vậy các bước type-check đầy đủ, Vite production build, Capacitor sync và Gradle assembleDebug chưa được xác minh trong phiên sửa này. Không có máy HONOR WIN thật để kiểm thử mic phần cứng.
 
 ---
 

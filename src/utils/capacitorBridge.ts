@@ -369,7 +369,7 @@ export interface ViLuongBridgePlugin {
     sessionId?: number;
     errorMessage?: string;
   }>;
-  stopNativeSpeechRecognition: () => Promise<{ stopped: boolean }>;
+  stopNativeSpeechRecognition: (options?: { sessionId?: number }) => Promise<{ stopped: boolean; staleSession?: boolean }>;
   saveSecureApiKeys: (options: { payload: string }) => Promise<{ saved: boolean; encrypted: boolean }>;
   loadSecureApiKeys: () => Promise<{ payload: string; encrypted: boolean }>;
   clearSecureApiKeys: () => Promise<{ cleared: boolean }>;
@@ -690,6 +690,7 @@ export function createUnifiedSpeechRecCtor(): SpeechRecConstructor | null {
                 return;
               }
               this.cleanupHandles();
+              this.activeSessionId = null;
               const code = Number(data?.code ?? 0);
               const classified = classifySpeechError({
                 androidCode: code,
@@ -710,14 +711,25 @@ export function createUnifiedSpeechRecCtor(): SpeechRecConstructor | null {
             this.startInFlight = false;
             return;
           }
-          const h3 = await ViLuongBridge.addListener('nativeSpeechEnd', () => {
-            if (this.stopped) return;
-            this.cleanupHandles();
-            if (audioTaskManager.getVoiceMicStage() !== 'ERROR') {
-              audioTaskManager.setVoiceMicStage('IDLE');
+          const h3 = await ViLuongBridge.addListener(
+            'nativeSpeechEnd',
+            (data: { sessionId?: number }) => {
+              if (this.stopped) return;
+              if (
+                this.activeSessionId !== null &&
+                data?.sessionId != null &&
+                data.sessionId !== this.activeSessionId
+              ) {
+                return;
+              }
+              this.cleanupHandles();
+              this.activeSessionId = null;
+              if (audioTaskManager.getVoiceMicStage() !== 'ERROR') {
+                audioTaskManager.setVoiceMicStage('IDLE');
+              }
+              this.onend();
             }
-            this.onend();
-          });
+          );
           const h4 = await ViLuongBridge.addListener(
             'nativeSpeechState',
             (data: {
@@ -737,6 +749,9 @@ export function createUnifiedSpeechRecCtor(): SpeechRecConstructor | null {
                 return;
               }
               const st = String(data?.stage || '').toLowerCase();
+              if (st === 'mic_started' && this.activeSessionId === null && data?.sessionId != null) {
+                this.activeSessionId = data.sessionId;
+              }
               const stageMap: Record<string, VoiceMicStage> = {
                 mic_started: 'MIC_STARTED',
                 started: 'MIC_LISTENING',
@@ -746,12 +761,8 @@ export function createUnifiedSpeechRecCtor(): SpeechRecConstructor | null {
                 stopped: 'IDLE',
               };
               if (st === 'error') {
-                const classified = classifySpeechError({
-                  androidCode: Number(data?.code ?? 0) || undefined,
-                  unavailable: Boolean(data?.unavailable),
-                  message: data?.message,
-                });
-                audioTaskManager.recordSpeechError(classified);
+                // The dedicated nativeSpeechError event (or the start() result) owns
+                // error delivery. Do not record the same failure twice from diagnostics.
                 return;
               }
               if (stageMap[st]) {
@@ -778,7 +789,9 @@ export function createUnifiedSpeechRecCtor(): SpeechRecConstructor | null {
             this.cleanupHandles();
             audioTaskManager.setVoiceMicStage('IDLE');
             if (res?.started) {
-              void ViLuongBridge.stopNativeSpeechRecognition?.().catch(() => {});
+              void ViLuongBridge.stopNativeSpeechRecognition?.(
+                res.sessionId != null ? { sessionId: res.sessionId } : undefined
+              ).catch(() => {});
             }
             return;
           }
@@ -813,12 +826,16 @@ export function createUnifiedSpeechRecCtor(): SpeechRecConstructor | null {
       }
 
       stop() {
+        const sessionId = this.activeSessionId;
+        const shouldStopNative = this.startInFlight || sessionId !== null;
         this.stopped = true;
         this.activeSessionId = null;
         this.cleanupHandles();
         audioTaskManager.setVoiceMicStage('IDLE');
-        if (this.startInFlight || ViLuongBridge?.stopNativeSpeechRecognition) {
-          ViLuongBridge?.stopNativeSpeechRecognition?.().catch(() => {});
+        if (shouldStopNative) {
+          ViLuongBridge?.stopNativeSpeechRecognition?.(
+            sessionId !== null ? { sessionId } : undefined
+          ).catch(() => {});
         }
       }
 

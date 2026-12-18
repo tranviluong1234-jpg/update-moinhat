@@ -10,6 +10,7 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
 import android.content.ComponentName;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -24,7 +25,6 @@ import android.graphics.drawable.Drawable;
 import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
-import android.content.ContentValues;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
@@ -80,7 +80,6 @@ import java.security.KeyStore;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -89,10 +88,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -810,22 +807,22 @@ public class ViLuongBridgePlugin extends Plugin {
     @PluginMethod
     public void setLockScreenAssistantConfig(PluginCall call) {
         AiForegroundService.loadConfig(getContext());
-        boolean assistantEnabled = call.hasOption("assistantEnabled")
+        boolean assistantEnabled = call.getData().has("assistantEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("assistantEnabled", true))
             : AiForegroundService.assistantMasterEnabled;
-        boolean lockEnabled = call.hasOption("lockScreenEnabled")
+        boolean lockEnabled = call.getData().has("lockScreenEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("lockScreenEnabled", true))
             : call.getBoolean("enabled", AiForegroundService.lockScreenAssistantEnabled);
-        boolean wakeMicEnabled = call.hasOption("wakeMicEnabled")
+        boolean wakeMicEnabled = call.getData().has("wakeMicEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("wakeMicEnabled", true))
             : AiForegroundService.wakeWordMasterEnabled;
-        boolean micPaused = call.hasOption("micPaused")
+        boolean micPaused = call.getData().has("micPaused")
             ? Boolean.TRUE.equals(call.getBoolean("micPaused", false))
             : AiForegroundService.micManuallyPaused;
-        boolean tingSoundEnabled = call.hasOption("tingSoundEnabled")
+        boolean tingSoundEnabled = call.getData().has("tingSoundEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("tingSoundEnabled", true))
             : AiForegroundService.tingSoundEnabled;
-        boolean pocketDetectionEnabled = call.hasOption("pocketDetectionEnabled")
+        boolean pocketDetectionEnabled = call.getData().has("pocketDetectionEnabled")
             ? Boolean.TRUE.equals(call.getBoolean("pocketDetectionEnabled", false))
             : AiForegroundService.pocketDetectionEnabled;
 
@@ -940,7 +937,7 @@ public class ViLuongBridgePlugin extends Plugin {
         String title = call.getString("title", "");
         String artist = call.getString("artist", "");
         boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
-        boolean active = call.hasOption("active")
+        boolean active = call.getData().has("active")
             ? Boolean.TRUE.equals(call.getBoolean("active", false))
             : (!title.trim().isEmpty() || playing);
         long positionMs = call.getLong("positionMs", 0L);
@@ -1806,7 +1803,6 @@ public class ViLuongBridgePlugin extends Plugin {
                 call.resolve(ret);
                 return;
             }
-            // Official supported Android system dialog (never deprecated silent adapter.enable()).
             Intent enableIntent = new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE);
             startActivityForResult(call, enableIntent, "bluetoothEnableResult");
         } catch (Exception e) {
@@ -2656,8 +2652,11 @@ public class ViLuongBridgePlugin extends Plugin {
         emitSpeechStateEvent("mic_started", bridgeSid, 0, "", "Đang mở Micro nhận diện giọng nói");
         AiForegroundService.setWakeListenerPaused(true);
         AudioCoordinator.getInstance(getContext()).startCommandRecognition(new AudioCoordinator.CommandSpeechCallback() {
+            private String lastPartialText = "";
+            private boolean finalOrErrorEmitted = false;
+
             private boolean isStaleSession() {
-                return speechSessionSeq.get() != bridgeSid;
+                return finalOrErrorEmitted || speechSessionSeq.get() != bridgeSid;
             }
 
             @Override
@@ -2677,6 +2676,9 @@ public class ViLuongBridgePlugin extends Plugin {
             public void onPartial(String text) {
                 if (isStaleSession()) return;
                 String safeText = text != null ? text : "";
+                if (!safeText.trim().isEmpty()) {
+                    lastPartialText = safeText.trim();
+                }
                 JSObject data = new JSObject();
                 data.put("sessionId", bridgeSid);
                 data.put("text", safeText);
@@ -2689,9 +2691,10 @@ public class ViLuongBridgePlugin extends Plugin {
             @Override
             public void onResult(String text) {
                 if (isStaleSession()) return;
+                finalOrErrorEmitted = true;
                 isSpeechActive = false;
                 AiForegroundService.syncWakePauseFromSavedState();
-                String safeText = text != null ? text : "";
+                String safeText = (text != null && !text.trim().isEmpty()) ? text.trim() : lastPartialText;
                 JSObject data = new JSObject();
                 data.put("sessionId", bridgeSid);
                 data.put("text", safeText);
@@ -2699,12 +2702,21 @@ public class ViLuongBridgePlugin extends Plugin {
                 data.put("timestamp", System.currentTimeMillis());
                 notifyListeners("nativeSpeechResult", data);
                 emitSpeechStateEvent("final", bridgeSid, 0, safeText, "");
-                notifyListeners("nativeSpeechEnd", new JSObject());
+                JSObject endEvent = new JSObject();
+                endEvent.put("sessionId", bridgeSid);
+                endEvent.put("timestamp", System.currentTimeMillis());
+                notifyListeners("nativeSpeechEnd", endEvent);
             }
 
             @Override
             public void onError(int errorCode) {
                 if (isStaleSession()) return;
+                boolean hasPartial = !lastPartialText.isEmpty();
+                if (hasPartial && (errorCode == SpeechRecognizer.ERROR_NO_MATCH || errorCode == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)) {
+                    onResult(lastPartialText);
+                    return;
+                }
+                finalOrErrorEmitted = true;
                 isSpeechActive = false;
                 AiForegroundService.syncWakePauseFromSavedState();
                 JSObject err = new JSObject();
@@ -2717,9 +2729,16 @@ public class ViLuongBridgePlugin extends Plugin {
 
             @Override
             public void onEnded() {
-                // Emitted already in onResult
+                if (speechSessionSeq.get() == bridgeSid && !finalOrErrorEmitted) {
+                    isSpeechActive = false;
+                    AiForegroundService.syncWakePauseFromSavedState();
+                    JSObject endEvent = new JSObject();
+                    endEvent.put("sessionId", bridgeSid);
+                    endEvent.put("timestamp", System.currentTimeMillis());
+                    notifyListeners("nativeSpeechEnd", endEvent);
+                }
             }
-        });
+        }, bridgeSid);
 
         isSpeechActive = true;
         JSObject ret = new JSObject();
@@ -2730,8 +2749,21 @@ public class ViLuongBridgePlugin extends Plugin {
 
     @PluginMethod
     public void stopNativeSpeechRecognition(PluginCall call) {
-        long sid = speechSessionSeq.get();
-        speechSessionSeq.incrementAndGet();
+        long requestedSessionId = call.getLong("sessionId", -1L);
+        long currentSessionId = speechSessionSeq.get();
+
+        // A delayed stop callback from an older JS recognizer must not cancel a newer session.
+        if (requestedSessionId >= 0L && requestedSessionId != currentSessionId) {
+            JSObject staleRet = new JSObject();
+            staleRet.put("stopped", true);
+            staleRet.put("staleSession", true);
+            staleRet.put("sessionId", requestedSessionId);
+            staleRet.put("activeSessionId", currentSessionId);
+            call.resolve(staleRet);
+            return;
+        }
+
+        long sid = speechSessionSeq.getAndIncrement();
         boolean wasActive = isSpeechActive;
         isSpeechActive = false;
         AudioCoordinator.getInstance(getContext()).stopCommandRecognition();
@@ -2741,6 +2773,7 @@ public class ViLuongBridgePlugin extends Plugin {
         }
         JSObject ret = new JSObject();
         ret.put("stopped", true);
+        ret.put("sessionId", sid);
         call.resolve(ret);
     }
 
@@ -3437,7 +3470,6 @@ public class ViLuongBridgePlugin extends Plugin {
         if (html == null || html.isEmpty()) return out;
         Set<String> seenIds = new HashSet<>();
 
-        // Primary extraction: walk balanced ytInitialData JSON block
         try {
             String[] markers = new String[]{"var ytInitialData = ", "window[\"ytInitialData\"] = "};
             String jsonStr = null;
@@ -3461,7 +3493,6 @@ public class ViLuongBridgePlugin extends Plugin {
         } catch (Exception ignored) {
         }
 
-        // Secondary fallback regex if ytInitialData structure varied
         if (out.length() == 0) {
             try {
                 Pattern p = Pattern.compile("\"videoRenderer\":\\{\"videoId\":\"([a-zA-Z0-9_-]{11})\".*?\"title\":\\{\"runs\":\\[\\{\"text\":\"((?:\\\\.|[^\"\\\\])*)\"");
@@ -3702,7 +3733,6 @@ public class ViLuongBridgePlugin extends Plugin {
             cleanedQuery = "nhạc việt nhẹ nhàng";
         }
 
-        // If user explicitly asked for a specific installed music app (Spotify, Zing, NCT, YT Music)
         if (!targetAppHint.isEmpty()) {
             if (tryLaunchMediaPlayFromSearch(ctx, pm, targetAppHint, cleanedQuery)) {
                 return new MusicLaunchResult(true, cleanedQuery, "media_play_search:" + targetAppHint);
@@ -3730,7 +3760,6 @@ public class ViLuongBridgePlugin extends Plugin {
             }
         }
 
-        // Default fast path: resolve top YouTube music track and open it directly in YouTube app/web
         String resolvedVideoId = "";
         String resolvedTitle = cleanedQuery;
         try {
@@ -3753,7 +3782,6 @@ public class ViLuongBridgePlugin extends Plugin {
             }
         }
 
-        // Fallback: native installed streaming apps via MEDIA_PLAY_FROM_SEARCH
         String[] fallbackApps = new String[]{
             "com.google.android.apps.youtube.music",
             "com.spotify.music",
@@ -4100,4 +4128,5 @@ public class ViLuongBridgePlugin extends Plugin {
         ret.put("ok", true);
         call.resolve(ret);
     }
-}
+            }
+                

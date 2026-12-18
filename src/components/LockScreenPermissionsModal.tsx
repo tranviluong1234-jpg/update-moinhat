@@ -101,7 +101,7 @@ export const LockScreenPermissionsModal: React.FC<LockScreenPermissionsModalProp
   const handleEnableStep1Overlay = async () => {
     const bridge = getBridge();
     if (!isNativeAndroid() || !bridge?.requestOverlayPermission) {
-      setNote('Quyền bong bóng nổi (Hiển thị trên ứng dụng khác) chỉ khả dụng trên ứng dụng Android APK.');
+      setNote('Quyền bong bóng 3D nổi (Hiển thị trên ứng dụng khác) chỉ khả dụng trên ứng dụng Android APK.');
       return;
     }
     try {
@@ -113,8 +113,8 @@ export const LockScreenPermissionsModal: React.FC<LockScreenPermissionsModalProp
         permissions: { ...settings.permissions, overlay: granted, lockScreen: granted },
       });
       if (granted) {
-        setNote('Đã xác nhận quyền Hiển thị trên ứng dụng khác ✓');
-        onSpeakText('Đã bật quyền bong bóng nổi trên ứng dụng khác.');
+        setNote('Đã xác nhận quyền Bong bóng 3D nổi ✓');
+        onSpeakText('Đã bật quyền bong bóng 3D trên ứng dụng khác.');
       } else if (res?.opened) {
         setNote(
           res.usedFallback
@@ -247,10 +247,10 @@ export const LockScreenPermissionsModal: React.FC<LockScreenPermissionsModalProp
             <Icon3D name="shield" size={48} className="shrink-0" />
             <div className="min-w-0 flex-1">
               <h2 className="text-base font-extrabold">
-                Bật quyền Trợ lý &amp; Màn hình khóa
+                Bật quyền Trợ lý &amp; Bong bóng 3D
               </h2>
               <p className="text-xs app-text-muted">
-                Thiết lập 1 lần để gọi &ldquo;OK Trợ lý&rdquo;, &ldquo;Hey Vĩ Lương&rdquo; hoặc giữ nút nguồn là lên ngay
+                Thiết lập 1 lần để gọi &ldquo;OK Trợ lý&rdquo;, &ldquo;Hey Vĩ Lương&rdquo; hoặc giữ nút nguồn là hiện bong bóng 3D ngay
               </p>
             </div>
           </div>
@@ -268,10 +268,10 @@ export const LockScreenPermissionsModal: React.FC<LockScreenPermissionsModalProp
           <div className="app-card-muted p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border border-white/70">
             <div className="min-w-0 flex-1 space-y-0.5">
               <p className="text-xs font-extrabold">
-                Bước 1: Hiện trên màn hình khóa &amp; ứng dụng khác
+                Bước 1: Bong bóng 3D nổi (kéo thả + nút X ẩn)
               </p>
               <p className="text-[11px] app-text-muted leading-relaxed">
-                Cho phép bong bóng &ldquo;Nghe đây anh Lương&rdquo; nổi lên khi gọi, vẫn ẩn đơn hàng &amp; tiền.
+                Cho phép bong bóng 3D &ldquo;Nghe đây anh Lương&rdquo; di chuyển được và có nút X ẩn gọn, không bật màn hình khóa đè giao diện.
               </p>
             </div>
             <button

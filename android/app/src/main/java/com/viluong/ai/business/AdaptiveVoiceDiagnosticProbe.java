@@ -135,7 +135,7 @@ public final class AdaptiveVoiceDiagnosticProbe {
         }
 
         if (!res.sdkHasSoundTriggerApi) {
-            res.dspHardwareUsableByThisApp = false;
+            res.dspHotwordUsableByThisApp = false;
             res.detailReason = "Android SDK/ROM trên thiết bị không công khai SoundTrigger API.";
             lastDspProbe = res;
             return res;

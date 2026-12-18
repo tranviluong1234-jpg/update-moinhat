@@ -10,6 +10,8 @@ import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -30,6 +32,16 @@ public class MainActivity extends BridgeActivity {
     public static final String EXTRA_PENDING_VOICE_COMMAND = "vl_pending_voice_command";
     public static final String EXTRA_WAKE_SESSION_ID = "vl_wake_session_id";
 
+    private static final String PREFS_SYSTEM_BARS = "viluong_system_bars";
+    private static final String KEY_STATUS_BAR_COLOR = "status_bar_color";
+    private static final String KEY_NAV_BAR_COLOR = "nav_bar_color";
+    private static final String KEY_DARK_ICONS = "dark_icons";
+    private static final String DEFAULT_STATUS_BAR_HEX = "#EDE9FE";
+    private static final String DEFAULT_NAV_BAR_HEX = "#F0F9FF";
+
+    private final Handler uiHandler = new Handler(Looper.getMainLooper());
+    private final Runnable pendingStartServiceRunnable = this::startForegroundServiceOnlyIfMicGranted;
+
     public void setLockScreenOverlayActive(boolean active) {
         runOnUiThread(() -> {
             try {
@@ -37,29 +49,25 @@ public class MainActivity extends BridgeActivity {
                     setShowWhenLocked(active);
                     setTurnScreenOn(active);
                 } else {
-                    if (active) {
-                        getWindow().addFlags(
-                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                        );
-                    } else {
-                        getWindow().clearFlags(
-                            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-                                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                        );
+                    Window w = getWindow();
+                    if (w != null) {
+                        if (active) {
+                            w.addFlags(
+                                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                            );
+                        } else {
+                            w.clearFlags(
+                                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                    | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                            );
+                        }
                     }
                 }
             } catch (Exception ignored) {
             }
         });
     }
-
-    private static final String PREFS_SYSTEM_BARS = "viluong_system_bars";
-    private static final String KEY_STATUS_BAR_COLOR = "status_bar_color";
-    private static final String KEY_NAV_BAR_COLOR = "nav_bar_color";
-    private static final String KEY_DARK_ICONS = "dark_icons";
-    private static final String DEFAULT_STATUS_BAR_HEX = "#EDE9FE";
-    private static final String DEFAULT_NAV_BAR_HEX = "#F0F9FF";
 
     private int parseSafeColor(String hex, String fallbackHex) {
         try {
@@ -97,13 +105,12 @@ public class MainActivity extends BridgeActivity {
                 Window window = getWindow();
                 if (window == null) return;
                 WindowCompat.setDecorFitsSystemWindows(window, false);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
-                    window.setStatusBarColor(statusColor);
-                    window.setNavigationBarColor(navColor);
-                }
+                window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS);
+                window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+                window.setStatusBarColor(statusColor);
+                window.setNavigationBarColor(navColor);
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     window.setStatusBarContrastEnforced(false);
                     window.setNavigationBarContrastEnforced(false);
@@ -124,7 +131,6 @@ public class MainActivity extends BridgeActivity {
 
                 View contentView = findViewById(android.R.id.content);
                 if (contentView != null) {
-                    // Keep contentView transparent so decorView gradient paints cleanly behind system bar insets
                     contentView.setBackgroundColor(Color.TRANSPARENT);
                 }
             } catch (Exception ignored) {
@@ -207,7 +213,6 @@ public class MainActivity extends BridgeActivity {
                 boolean skipAutoListen = intent.getBooleanExtra(EXTRA_SKIP_AUTO_LISTEN, false)
                     || AudioCoordinator.getInstance(this).isBackgroundBubbleMicOwned();
 
-                // Allow Liquid 3D Assistant UI over lock screen ONLY when locked, without bypassing PIN/biometrics.
                 setLockScreenOverlayActive(isLocked);
 
                 if (pendingVoiceCmd != null && !pendingVoiceCmd.trim().isEmpty()) {
@@ -248,6 +253,7 @@ public class MainActivity extends BridgeActivity {
 
     private void startForegroundServiceOnlyIfMicGranted() {
         try {
+            if (isFinishing() || isDestroyed()) return;
             AiForegroundService.loadConfig(this);
             boolean needService = AiForegroundService.shouldRunForegroundServiceOnBoot(this);
             if (!needService) {
@@ -270,7 +276,6 @@ public class MainActivity extends BridgeActivity {
             QuickAssistantTileService.requestTileSync(this);
             ViLuongBridgePlugin.emitAssistantBackgroundStateChanged(this, "activity_resume");
         } catch (Exception ignored) {
-            // Avoid ForegroundServiceStartNotAllowedException / SecurityException crash on first install or strict OEM ROMs
         }
     }
 
@@ -295,8 +300,7 @@ public class MainActivity extends BridgeActivity {
             if (initialized != null) {
                 return true;
             }
-            // Fallback when google-services.json was not compiled for this package so FirebaseAuthenticationPlugin.load() never fails
-            android.content.SharedPreferences capPrefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
+            SharedPreferences capPrefs = getSharedPreferences("CapacitorStorage", MODE_PRIVATE);
             String rawWebCfg = capPrefs.getString("vl_firebase_web_config_v1", null);
             String apiKey = "";
             String appId = "";
@@ -356,7 +360,6 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {
         }
         try {
-            setLockScreenOverlayActive(false);
             handleWakeIntent(getIntent());
         } catch (Exception ignored) {
         }
@@ -382,12 +385,8 @@ public class MainActivity extends BridgeActivity {
         } catch (Exception ignored) {
         }
         try {
-            View root = getWindow() != null ? getWindow().getDecorView() : null;
-            if (root != null) {
-                root.postDelayed(this::startForegroundServiceOnlyIfMicGranted, 350L);
-            } else {
-                startForegroundServiceOnlyIfMicGranted();
-            }
+            uiHandler.removeCallbacks(pendingStartServiceRunnable);
+            uiHandler.postDelayed(pendingStartServiceRunnable, 350L);
         } catch (Exception ignored) {
         }
         try {
@@ -398,6 +397,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onPause() {
+        uiHandler.removeCallbacks(pendingStartServiceRunnable);
         try {
             EmbeddedBrowserManager.getInstance().onActivityPause();
         } catch (Exception ignored) {
@@ -412,6 +412,7 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        uiHandler.removeCallbacksAndMessages(null);
         try {
             AudioCoordinator.getInstance(this).onMainActivityDestroy();
         } catch (Exception ignored) {

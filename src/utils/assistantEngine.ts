@@ -152,7 +152,12 @@ const VIETNAMESE_TET_DATES: Array<{ year: number; month: number; day: number; ca
 
 export function getTimeDateTetAnswer(rawText: string, now: Date = new Date()): string | null {
   const lower = stripAccentsLower(rawText);
-  if (lower.includes('don hang') || lower.includes('giao hang') || lower.includes('bao hanh') || lower.includes('thong bao')) {
+  if (
+    lower.includes('don hang') ||
+    lower.includes('giao hang') ||
+    lower.includes('bao hanh') ||
+    lower.includes('thong bao')
+  ) {
     return null;
   }
   const asksTet =
@@ -267,9 +272,6 @@ export function matchCustomerOrContact(
   return null;
 }
 
-/**
- * Opens an app via native deep link with safe automatic web fallback (never blank screen).
- */
 export function openDeepLink(deepLinkUrl: string, fallbackWebUrl: string): void {
   const isAndroid = /android/i.test(navigator.userAgent);
   const bridge = getBridge();
@@ -332,9 +334,6 @@ function openWebLink(url: string): void {
   document.body.removeChild(a);
 }
 
-/**
- * Shared self-audio guard state across TabAssistant, FloatingAssistantBubble, and TTS.
- */
 interface GlobalSelfAudioState {
   isMusicPlaying: boolean;
   isSpeakingOutput: boolean;
@@ -357,11 +356,6 @@ export function getGlobalSelfAudioState(): GlobalSelfAudioState {
   return { ...globalSelfAudioState };
 }
 
-/**
- * Checks strictly if transcript matches the exact wake word "ok trợ lý" or "hey vĩ lương"
- * (normalized lowercase, collapsed whitespace, exact or starting with wake phrase).
- * Rejects close/casual phrases like "ok trợ lý ơi", "ô kê", "trợ lý ơi".
- */
 export function isExactWakeWord(transcript: string): boolean {
   if (!transcript) return false;
   const norm = transcript
@@ -410,9 +404,6 @@ export function isExactWakeWord(transcript: string): boolean {
   );
 }
 
-/**
- * Extracts the command portion following the active custom wake word, "ok trợ lý", or "hey vĩ lương".
- */
 export function extractAfterWakeWord(transcript: string): string {
   const trimmed = (transcript || '').trim();
   if (!trimmed) return '';
@@ -442,9 +433,6 @@ export function extractAfterWakeWord(transcript: string): string {
     .trim();
 }
 
-/**
- * Checks if user spoke a stop/close/end command to dismiss the assistant bubble and return to IDLE.
- */
 export function isEndConversationCommand(transcript: string): boolean {
   if (!transcript) return false;
   const clean = stripAccentsLower(transcript)
@@ -473,10 +461,6 @@ export function isEndConversationCommand(transcript: string): boolean {
   );
 }
 
-/**
- * Real-time ambient noise meter (dB) using WebAudio AnalyserNode.
- * Rejects low background TV/ambient murmur (< minDb, default 40dB).
- */
 export function createAmbientNoiseMonitor(
   onSampleDb: (db: number) => void
 ): { stop: () => void } {
@@ -489,11 +473,7 @@ export function createAmbientNoiseMonitor(
     try {
       if (!navigator.mediaDevices?.getUserMedia) return;
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: false,
-        },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
       });
       if (stopped) {
         stream.getTracks().forEach((t) => t.stop());
@@ -529,7 +509,7 @@ export function createAmbientNoiseMonitor(
       };
       rafId = window.requestAnimationFrame(tick);
     } catch {
-      // Mic permission unavailable or blocked; degrade cleanly
+      // Mic permission unavailable
     }
   })();
 
@@ -543,13 +523,8 @@ export function createAmbientNoiseMonitor(
   };
 }
 
-/**
- * Hardware double-shake listener (2 shakes within 900ms) for lock-screen backup wake.
- */
 export function attachDoubleShakeListener(onDoubleShake: () => void): () => void {
-  if (typeof window === 'undefined' || !('DeviceMotionEvent' in window)) {
-    return () => {};
-  }
+  if (typeof window === 'undefined' || !('DeviceMotionEvent' in window)) return () => {};
   let lastPeakAt = 0;
   let lastTriggerAt = 0;
 
@@ -575,15 +550,10 @@ export function attachDoubleShakeListener(onDoubleShake: () => void): () => void
 }
 
 export function ensureFollowUpQuestion(replyText: string): string {
-  const clean = replyText
-    .replace(/\n*\s*Anh cần gì nữa không\??\s*$/i, '')
-    .trim();
+  const clean = replyText.replace(/\n*\s*Anh cần gì nữa không\??\s*$/i, '').trim();
   return clean || 'Dạ em nghe đây ạ.';
 }
 
-/**
- * Checks if user explicitly asked to stop/pause music.
- */
 export function isStopMusicCommand(transcript: string): boolean {
   const norm = stripAccentsLower(transcript);
   return (
@@ -627,53 +597,28 @@ const KNOWN_SELF_AUDIO_PHRASES = [
   'muon mang',
 ];
 
-/**
- * Returns true if the recognized speech looks like our own music/lyrics or background noise
- * instead of an intentional command while audio is playing.
- */
 export function isSelfAudio(
   transcript: string,
   currentSong?: { title?: string; artist?: string } | null
 ): boolean {
   const norm = stripAccentsLower(transcript);
   if (!norm) return true;
+  if (isExactWakeWord(transcript) || isStopMusicCommand(transcript)) return false;
 
-  // Never block exact wake word or explicit stop-music command
-  if (isExactWakeWord(transcript) || isStopMusicCommand(transcript)) {
-    return false;
-  }
-
-  // If transcript matches currently playing song title/artist tokens
   const songTitleNorm = stripAccentsLower(currentSong?.title || globalSelfAudioState.songTitle || '');
   const songArtistNorm = stripAccentsLower(currentSong?.artist || globalSelfAudioState.songArtist || '');
   if (songTitleNorm && norm.includes(songTitleNorm)) return true;
   if (songArtistNorm && norm.includes(songArtistNorm)) return true;
-
-  // If transcript contains known ballad lyric snippets
-  if (KNOWN_SELF_AUDIO_PHRASES.some((phrase) => norm.includes(phrase))) {
-    return true;
-  }
-
-  // Single short syllable / unclear fragment during loudspeaker playback -> likely music bleed
-  const words = norm.split(/\s+/).filter(Boolean);
-  if (words.length <= 1) return true;
-
+  if (KNOWN_SELF_AUDIO_PHRASES.some((phrase) => norm.includes(phrase))) return true;
+  if (norm.split(/\s+/).filter(Boolean).length <= 1) return true;
   return false;
 }
 
-/**
- * Requests browser microphone with hardware Acoustic Echo Cancellation enabled
- * to suppress speaker playback bleeding back into the mic.
- */
 export async function requestAecMicrophone(): Promise<boolean> {
   if (!navigator.mediaDevices?.getUserMedia) return false;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: false,
-      },
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
     });
     stream.getTracks().forEach((t) => t.stop());
     return true;
@@ -682,9 +627,6 @@ export async function requestAecMicrophone(): Promise<boolean> {
   }
 }
 
-/**
- * Plays a gentle crystal 0.2s "ting" chime using Audio + WAV Blob URL (soft max volume 0.3).
- */
 let cachedTingUrl: string | null = null;
 function buildSoftTingWavUrl(): string {
   if (cachedTingUrl) return cachedTingUrl;
@@ -764,9 +706,7 @@ export function playTingSound(
   if (!canPlayAnyTingNow()) return;
   if (globalSelfAudioState.isSpeakingOutput) return;
   const now = Date.now();
-  if (now - lastTingPlayedAtMs < 2000) {
-    return;
-  }
+  if (now - lastTingPlayedAtMs < 2000) return;
   lastTingPlayedAtMs = now;
   try {
     console.log(`TING - ${reason}`);
@@ -795,7 +735,6 @@ export function buildShoppingItemsForProduct(productQuery: string): AssistantSho
     norm.includes('in logo') ||
     norm.includes('ep logo') ||
     norm.includes('lang da') ||
-    norm.includes('giay da') ||
     norm.includes('ba lo') ||
     norm.includes('tui xach')
   ) {
@@ -808,16 +747,6 @@ export function buildShoppingItemsForProduct(productQuery: string): AssistantSho
     refMid = '320.000 đ';
     refHigh = '590.000 đ';
     refDeal = '159.000 đ';
-  } else if (norm.includes('noi chien') || norm.includes('may hut bui') || norm.includes('quat') || norm.includes('bep')) {
-    refLow = '490.000 đ';
-    refMid = '790.000 đ';
-    refHigh = '1.290.000 đ';
-    refDeal = '420.000 đ';
-  } else if (norm.includes('ao') || norm.includes('quan') || norm.includes('tui') || norm.includes('balo') || norm.includes('vi') || norm.includes('that lung')) {
-    refLow = '115.000 đ';
-    refMid = '220.000 đ';
-    refHigh = '380.000 đ';
-    refDeal = '89.000 đ';
   }
 
   return [
@@ -884,10 +813,10 @@ function extractCityFromWeatherQuery(text: string): string {
   for (const [key, label] of cities) {
     if (norm.includes(key)) return label;
   }
-  const customMatch = text.match(/(?:ở|tại)\s+([A-ZÀ-Ỹa-zà-ỹ0-9\s]{2,25}?)(?:\s+(?:hôm nay|tối nay|ngày mai|có mưa|thế nào|sao)|\?|$)/i);
-  if (customMatch?.[1]?.trim()) {
-    return customMatch[1].trim();
-  }
+  const customMatch = text.match(
+    /(?:ở|tại)\s+([A-ZÀ-Ỹa-zà-ỹ0-9\s]{2,25}?)(?:\s+(?:hôm nay|tối nay|ngày mai|có mưa|thế nào|sao)|\?|$)/i
+  );
+  if (customMatch?.[1]?.trim()) return customMatch[1].trim();
   return 'TP. Hồ Chí Minh';
 }
 
@@ -898,13 +827,9 @@ export function detectLocalIntent(
   const text = extractAfterWakeWord(rawText) || rawText.trim();
   const lower = stripAccentsLower(text);
 
-  // 00. GIỜ HIỆN TẠI, NGÀY THÁNG & ĐẾM NGƯỢC TẾT NGUYÊN ĐÁN (100% thực tế theo đồng hồ thiết bị)
   const timeDateTetReply = getTimeDateTetAnswer(text);
-  if (timeDateTetReply) {
-    return { kind: 'time_date_tet', reply: timeDateTetReply };
-  }
+  if (timeDateTetReply) return { kind: 'time_date_tet', reply: timeDateTetReply };
 
-  // 0. ĐỌC THÔNG BÁO HÔM NAY
   if (
     lower.includes('doc thong bao') ||
     lower.includes('thong bao hom nay') ||
@@ -914,7 +839,6 @@ export function detectLocalIntent(
     return { kind: 'read_today_notifications' };
   }
 
-  // 0B. ĐIỀU HƯỚNG TAB TRONG APP
   if (
     lower.includes('mo tab') ||
     lower.includes('chuyen sang tab') ||
@@ -931,7 +855,6 @@ export function detectLocalIntent(
     if (lower.includes('cai dat')) return { kind: 'navigate_tab', tab: 'settings', label: 'Cài đặt' };
   }
 
-  // 0C. TÌM ĐƠN / XÓA ĐƠN CỦA KHÁCH
   const deleteOrderMatch = text.match(/xóa\s*đơn(?:\s*hàng)?(?:\s*của)?\s+(.+)$/i);
   if (deleteOrderMatch?.[1]) {
     return { kind: 'delete_order_request', customerQuery: deleteOrderMatch[1].trim() };
@@ -941,7 +864,6 @@ export function detectLocalIntent(
     return { kind: 'search_orders', customerQuery: searchOrderMatch[1].trim() };
   }
 
-  // 0D. DỮ LIỆU KINH DOANH LIVE CỦA SHOP
   if (
     lower.includes('doanh thu') ||
     lower.includes('ban duoc bao nhieu') ||
@@ -955,7 +877,6 @@ export function detectLocalIntent(
     return { kind: 'business_qa', rawQuery: text };
   }
 
-  // 1. NHẮN TIN (Zalo / Messenger / SMS)
   const msgMatch = text.match(
     /(?:nhắn\s*(?:tin)?(?:\s*(?:zalo|messenger|sms))?\s*(?:cho|tới|đến)\s+)([^:,\n]+?)(?:\s+(?:là|rằng|nội dung|:)\s+(.+))?$/i
   );
@@ -977,7 +898,6 @@ export function detectLocalIntent(
     };
   }
 
-  // 2. GỌI ĐIỆN
   const callMatch = text.match(/(?:gọi\s*(?:điện(?:\s*thoại)?|ngay)?\s*(?:cho|tới|đến|số)\s+)(.+)$/i);
   if (callMatch) {
     const target = callMatch[1].replace(/\b(?:giúp\s+tôi|cho\s+tôi|nhé|nha|đi)\b/gi, '').trim();
@@ -991,7 +911,6 @@ export function detectLocalIntent(
     }
   }
 
-  // 3. CHỈ ĐƯỜNG GOOGLE MAPS
   const dirMatch = text.match(/(?:chỉ đường|dẫn đường|đường đi)\s*(?:tới|đến|ra|về)?\s*(.+)$/i);
   if (dirMatch) {
     const destination = dirMatch[1].trim();
@@ -1003,7 +922,6 @@ export function detectLocalIntent(
     };
   }
 
-  // 3A. DỪNG ĐỌC THÔNG BÁO
   if (
     lower.includes('dung doc thong bao') ||
     lower.includes('tat doc thong bao') ||
@@ -1016,13 +934,15 @@ export function detectLocalIntent(
     return { kind: 'stop_notification_reading' };
   }
 
-  // 3B. ĐIỀU KHIỂN TRÌNH PHÁT NHẠC / PHIM & ÂM LƯỢNG NHẠC
   const volSetMatch = lower.match(
     /(?:dat|chinh|de)\s+am\s+luong\s*(?:nhac|phim|media)?\s*(?:len|xuong|ve|thanh)?\s*(\d{1,3})\s*%?/
   );
   if (volSetMatch) {
-    const val = Math.max(0, Math.min(100, Number(volSetMatch[1])));
-    return { kind: 'media_control', action: 'volume_set', volumeValue: val };
+    return {
+      kind: 'media_control',
+      action: 'volume_set',
+      volumeValue: Math.max(0, Math.min(100, Number(volSetMatch[1]))),
+    };
   }
   if (
     lower.includes('tang am luong nhac') ||
@@ -1052,11 +972,7 @@ export function detectLocalIntent(
   ) {
     return { kind: 'media_control', action: 'open_youtube' };
   }
-  if (
-    lower.includes('tat trinh phat') ||
-    lower.includes('dong trinh phat') ||
-    lower.includes('tat phim')
-  ) {
+  if (lower.includes('tat trinh phat') || lower.includes('dong trinh phat') || lower.includes('tat phim')) {
     return { kind: 'media_control', action: 'stop' };
   }
   if (
@@ -1088,11 +1004,8 @@ export function detectLocalIntent(
   ) {
     return { kind: 'media_control', action: 'pause' };
   }
-  if (isStopMusicCommand(text)) {
-    return { kind: 'stop_music' };
-  }
+  if (isStopMusicCommand(text)) return { kind: 'stop_music' };
 
-  // 3C. MỞ / TÌM PHIM & TRA CỨU PHIM
   if (
     /^(?:mo|xem|phat|bat)\s+phim\b/.test(lower) ||
     /^(?:tim|kiem|tra|tra cuu|lich chieu|thong tin|review)\s+phim\b/.test(lower) ||
@@ -1102,7 +1015,10 @@ export function detectLocalIntent(
     lower.includes('thong tin phim ')
   ) {
     const cleanedMovie = text
-      .replace(/^(?:hãy\s+)?(?:mở|xem|phát|bật|tìm|kiếm|tra\s*cứu|tra|lịch\s*chiếu|thông\s*tin|review)\s+(?:giúp\s+tôi\s+|cho\s+tôi\s+)?/i, '')
+      .replace(
+        /^(?:hãy\s+)?(?:mở|xem|phát|bật|tìm|kiếm|tra\s*cứu|tra|lịch\s*chiếu|thông\s*tin|review)\s+(?:giúp\s+tôi\s+|cho\s+tôi\s+)?/i,
+        ''
+      )
       .replace(/\b(?:và\s+mở\s+cho\s+tôi\s+xem|cho\s+tôi\s+xem|giúp\s+tôi|nhé|nha)\b/gi, '')
       .trim();
     const isSearchIntent =
@@ -1115,7 +1031,6 @@ export function detectLocalIntent(
       : { kind: 'play_movie', query: cleanedMovie || 'phim hành động' };
   }
 
-  // 3D. TÌM NHẠC / BÀI HÁT THỊNH HÀNH
   if (
     /^(?:tim|kiem)\s+(?:bai hat|bai|nhac|ca khuc)\b/.test(lower) ||
     lower.includes('bai hat dang thinh hanh') ||
@@ -1126,24 +1041,17 @@ export function detectLocalIntent(
       .replace(/^(?:hãy\s+)?(?:tìm|kiếm)\s+(?:giúp\s+tôi\s+|cho\s+tôi\s+)?/i, '')
       .replace(/\b(?:giúp\s+tôi|cho\s+tôi|nhé|nha)\b/gi, '')
       .trim();
-    return {
-      kind: 'search_media',
-      query: cleanedQ || 'nhạc việt đang thịnh hành',
-      mediaKind: 'music',
-    };
+    return { kind: 'search_media', query: cleanedQ || 'nhạc việt đang thịnh hành', mediaKind: 'music' };
   }
 
-  // 4. PHÁT NHẠC (CHỈ DÙNG TÌM KIẾM THẬT — KHÔNG GÁN VIDEO ID CỨNG)
   if (
     lower.startsWith('mo bai') ||
     lower.startsWith('mo nhac') ||
     lower.startsWith('mo ca khuc') ||
     lower.startsWith('nghe bai') ||
     lower.startsWith('nghe nhac') ||
-    lower.startsWith('nghe ca khuc') ||
     lower.startsWith('phat bai') ||
     lower.startsWith('phat nhac') ||
-    lower.startsWith('phat ca khuc') ||
     lower.startsWith('bat bai') ||
     lower.startsWith('bat nhac') ||
     lower.includes('mo bai ') ||
@@ -1152,32 +1060,28 @@ export function detectLocalIntent(
     lower.includes('nghe nhac ')
   ) {
     const cleanedSong = text
-      .replace(/^(?:hãy\s+)?(?:mở|nghe|phát|bật)\s*(?:giúp\s+tôi\s+|cho\s+tôi\s+)?(?:bài\s+hát|ca\s+khúc|bài|nhạc)?\s*/i, '')
-      .replace(/\b(?:trên\s+(?:youtube\s+music|youtube|spotify|zing\s+mp3|zing|nhaccuatui)|giúp\s+tôi|cho\s+tôi|nhé|nha)\b/gi, '')
+      .replace(
+        /^(?:hãy\s+)?(?:mở|nghe|phát|bật)\s*(?:giúp\s+tôi\s+|cho\s+tôi\s+)?(?:bài\s+hát|ca\s+khúc|bài|nhạc)?\s*/i,
+        ''
+      )
+      .replace(
+        /\b(?:trên\s+(?:youtube\s+music|youtube|spotify|zing\s+mp3|zing|nhaccuatui)|giúp\s+tôi|cho\s+tôi|nhé|nha)\b/gi,
+        ''
+      )
       .trim();
     const parts = cleanedSong.split(/\s+(?:của|-\s*|ca sĩ)\s+/i);
-    const titleGuess = parts[0]?.trim() || cleanedSong || 'nhạc việt nhẹ nhàng';
-    const artistGuess = parts[1]?.trim() || '';
-
     return {
       kind: 'play_music',
-      songTitle: titleGuess,
-      artist: artistGuess,
+      songTitle: parts[0]?.trim() || cleanedSong || 'nhạc việt nhẹ nhàng',
+      artist: parts[1]?.trim() || '',
     };
   }
 
-  // 4B. MỞ ỨNG DỤNG
   const openAppMatch = lower.match(
     /^(?:mo|bat)\s+(zalo|youtube music|youtube|facebook|tiktok|google maps|maps|zing mp3|zing|vietcombank|momo)\b/i
   );
-  if (openAppMatch) {
-    return {
-      kind: 'open_app',
-      appName: openAppMatch[1],
-    };
-  }
+  if (openAppMatch) return { kind: 'open_app', appName: openAppMatch[1] };
 
-  // 5. THỜI TIẾT THEO NGỮ NGHĨA (tối nay có mưa không, nắng không, ra đường cần áo mưa không...)
   if (
     lower.includes('thoi tiet') ||
     lower.includes('co mua khong') ||
@@ -1197,31 +1101,36 @@ export function detectLocalIntent(
     };
   }
 
-  // 6. TÌM ĐỊA ĐIỂM / QUÁN ĂN / DỊCH VỤ (Google Maps + OpenStreetMap)
+  const isShoppingSuggestion =
+    /\b(goi y\s+(?:noi ban|cho ban|shop|mua)|noi ban|cho nao ban|mua o dau|tim mua|tim san pham|tra gia|muon mua|can mua|so sanh gia)\b/.test(
+      lower
+    );
+
   if (
-    lower.includes('quan an') ||
-    lower.includes('quan nhau') ||
-    lower.includes('goi y quan') ||
-    lower.includes('nha hang') ||
-    lower.includes('an ngon') ||
-    lower.includes('ca phe') ||
-    lower.includes('cafe') ||
-    lower.includes('tra sua') ||
-    lower.includes('cay xang') ||
-    lower.includes('tram xang') ||
-    lower.includes('gara') ||
-    lower.includes('sua xe') ||
-    lower.includes('rua xe') ||
-    lower.includes('nha thuoc') ||
-    lower.includes('tiem thuoc') ||
-    lower.includes('benh vien') ||
-    lower.includes('phong kham') ||
-    lower.includes('ngan hang') ||
-    lower.includes('cay atm') ||
-    lower.includes('khach san') ||
-    lower.includes('sieu thi') ||
-    lower.includes('dia diem') ||
-    /^(?:tim|goi y)\s+(?:cho|quan|tiem|tram|noi)\b/.test(lower)
+    !isShoppingSuggestion &&
+    (lower.includes('quan an') ||
+      lower.includes('quan nhau') ||
+      lower.includes('goi y quan') ||
+      lower.includes('nha hang') ||
+      lower.includes('an ngon') ||
+      lower.includes('ca phe') ||
+      lower.includes('cafe') ||
+      lower.includes('tra sua') ||
+      lower.includes('cay xang') ||
+      lower.includes('tram xang') ||
+      lower.includes('gara') ||
+      lower.includes('sua xe') ||
+      lower.includes('rua xe') ||
+      lower.includes('nha thuoc') ||
+      lower.includes('tiem thuoc') ||
+      lower.includes('benh vien') ||
+      lower.includes('phong kham') ||
+      lower.includes('ngan hang') ||
+      lower.includes('cay atm') ||
+      lower.includes('khach san') ||
+      lower.includes('sieu thi') ||
+      lower.includes('dia diem') ||
+      /^(?:tim|goi y)\s+(?:cho|quan|tiem|tram|noi)\b/.test(lower))
   ) {
     const cleanQ = text.replace(/^(?:gợi ý cho tôi|gợi ý|tìm kiếm|tìm)\s*/i, '').trim() || text;
     return {
@@ -1232,25 +1141,21 @@ export function detectLocalIntent(
     };
   }
 
-  // 7. TÌM KIẾM SẢN PHẨM CÔNG KHAI (Không hijacking bảng giá máy may của shop)
   const isShopOwnMachineCatalog =
     lower.includes('bang gia may') ||
     lower.includes('may may') ||
     lower.includes('may go') ||
     lower.includes('may chat') ||
     lower.includes('may dap') ||
-    lower.includes('giay da') ||
     lower.includes('day nit');
-  if (
-    !isShopOwnMachineCatalog &&
-    !lower.includes('tao don') &&
-    (/^(?:tim\s+san\s+pham|tim\s+mua|tra\s+gia|muon\s+mua|can\s+mua|tim\s+kiem\s+san\s+pham)\b/.test(lower) ||
-      lower.includes('tim san pham ') ||
-      lower.includes('tra gia '))
-  ) {
+
+  if (!isShopOwnMachineCatalog && !lower.includes('tao don') && isShoppingSuggestion) {
     const cleanProd =
       text
-        .replace(/^(?:hãy\s+)?(?:tìm\s*kiếm\s*sản\s*phẩm|tìm\s*sản\s*phẩm|tìm\s*mua|tra\s*giá|muốn\s*mua|cần\s*mua)\s+/i, '')
+        .replace(
+          /^(?:hãy\s+)?(?:gợi\s*ý\s*(?:nơi\s*bán|chỗ\s*bán|shop|mua)?|nơi\s*bán|chỗ\s*nào\s*bán|tìm\s*kiếm\s*sản\s*phẩm|tìm\s*sản\s*phẩm|tìm\s*mua|tra\s*giá|muốn\s*mua|cần\s*mua|mua\s*ở\s*đâu)\s+/i,
+          ''
+        )
         .replace(/[?？]+$/, '')
         .trim() || text;
     return {
@@ -1260,15 +1165,9 @@ export function detectLocalIntent(
     };
   }
 
-  // Everything else (shopping semantics, knowledge, math, writing, translation, consulting, machine prices)
-  // goes to semantic Gemini first (with smart offline fallback if API unavailable/429)!
   return null;
 }
 
-/**
- * Open questions, shopping semantics, weather, knowledge, math, translation & consulting
- * always use smart Gemini reasoning when available (never blocked by hard keyword rules).
- */
 export function needsGeminiReasoning(_rawText: string): boolean {
   return true;
 }
@@ -1280,9 +1179,7 @@ export async function searchOpenStreetMapPlaces(
     const url = `https://nominatim.openstreetmap.org/search?format=json&limit=5&countrycodes=vn&q=${encodeURIComponent(
       query
     )}`;
-    const res = await fetchWithTimeout(url, {
-      headers: { Accept: 'application/json' },
-    });
+    const res = await fetchWithTimeout(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) return [];
     const data = (await res.json()) as Array<{
       display_name?: string;
@@ -1331,14 +1228,11 @@ export async function resolveYouTubeVideo(
         };
         const first = ytJson.items?.[0];
         if (first?.id?.videoId) {
-          return {
-            videoId: first.id.videoId,
-            title: first.snippet?.title || clean,
-          };
+          return { videoId: first.id.videoId, title: first.snippet?.title || clean };
         }
       }
     } catch {
-      // Fall through to server search
+      // Fall through
     }
   }
 
@@ -1354,17 +1248,13 @@ export async function resolveYouTubeVideo(
         }
       }
     } catch {
-      // Ignore proxy errors
+      // Ignore
     }
   }
 
   return null;
 }
 
-/**
- * Fetches live Vietnam weather via user OpenWeatherMap key (if set) or Open-Meteo API.
- * Throws a clear Vietnamese error on failure instead of returning fake hardcoded data.
- */
 export async function fetchLiveWeatherVietnam(
   locationLabel = 'TP. Hồ Chí Minh',
   rawQuery = '',
@@ -1374,8 +1264,7 @@ export async function fetchLiveWeatherVietnam(
   const locNorm = stripAccentsLower(cleanedLabel);
   const qNorm = stripAccentsLower(rawQuery);
   const askTonight = qNorm.includes('toi nay') || qNorm.includes('dem nay');
-  const askFlood =
-    qNorm.includes('ngap') || qNorm.includes('mua lon') || qNorm.includes('bao');
+  const askFlood = qNorm.includes('ngap') || qNorm.includes('mua lon') || qNorm.includes('bao');
 
   const isBinhTan = locNorm.includes('binh tan');
   const isGenericHcm =
@@ -1400,18 +1289,14 @@ export async function fetchLiveWeatherVietnam(
         const parts = rev
           .split(',')
           .map((p) => p.trim())
-          .filter(Boolean);
-        // Prefer ward/district + city (skip verbose country/postcode suffix)
-        const filtered = parts.filter(
-          (p) => !/^(việt nam|vietnam|\d{5,6})$/i.test(p)
-        );
+          .filter((p) => p && !/^(việt nam|vietnam|\d{5,6})$/i.test(p));
         cityName =
-          filtered.length >= 2
-            ? filtered.slice(Math.max(0, filtered.length - 3), filtered.length).join(', ')
+          parts.length >= 2
+            ? parts.slice(Math.max(0, parts.length - 3), parts.length).join(', ')
             : rev;
       }
     } catch {
-      // Keep existing label if reverse-geocoding fails
+      // Keep existing label
     }
   } else if (!isGenericHcm && !isBinhTan) {
     const preset: Record<string, [number, number]> = {
@@ -1426,41 +1311,14 @@ export async function fetchLiveWeatherVietnam(
       'phu quoc': [10.2899, 103.984],
       'binh duong': [11.173, 106.671],
       'dong nai': [10.9574, 106.8427],
-      'tan phu': [10.7901, 106.6282],
-      'tan binh': [10.8015, 106.6526],
-      'binh chanh': [10.72, 106.5667],
-      'thu duc': [10.8494, 106.7537],
-      'go vap': [10.8387, 106.6653],
     };
     const hitPreset = Object.entries(preset).find(([k]) => locNorm.includes(k));
     if (hitPreset) {
       lat = hitPreset[1][0];
       lon = hitPreset[1][1];
-    } else {
-      try {
-        const geoRes = await fetchWithTimeout(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanedLabel)}&count=1&language=vi&format=json`
-        );
-        if (geoRes.ok) {
-          const geoJson = (await geoRes.json()) as {
-            results?: Array<{ name?: string; admin1?: string; latitude?: number; longitude?: number }>;
-          };
-          const g = geoJson.results?.[0];
-          if (typeof g?.latitude === 'number' && typeof g?.longitude === 'number') {
-            lat = g.latitude;
-            lon = g.longitude;
-            if (g.name) {
-              cityName = g.admin1 && g.admin1 !== g.name ? `${g.name}, ${g.admin1}` : g.name;
-            }
-          }
-        }
-      } catch {
-        // Keep coordinates
-      }
     }
   }
 
-  // Prefer OpenWeatherMap real API if the user configured an OpenWeather key (unless asking detailed rain/flood/tonight forecast)
   const openWeatherKey = loadServiceApiKeys().openWeather;
   if (openWeatherKey && !askTonight && !askFlood) {
     try {
@@ -1479,9 +1337,7 @@ export async function fetchLiveWeatherVietnam(
         const humidity = Math.round(ow.main?.humidity ?? 0);
         const wind = Math.round((ow.wind?.speed ?? 0) * 3.6);
         const desc = ow.weather?.[0]?.description || 'có mây';
-        const isRain = /rain|thunder|drizzle|mưa/i.test(
-          `${ow.weather?.[0]?.main || ''} ${desc}`
-        );
+        const isRain = /rain|thunder|drizzle|mưa/i.test(`${ow.weather?.[0]?.main || ''} ${desc}`);
         const displayPlace = coords ? cityName : ow.name || cityName;
         return ensureFollowUpQuestion(
           `Thời tiết tại ${displayPlace} hiện ${desc}, nhiệt độ ${temp}°C, độ ẩm ${humidity}%, gió ${wind} km/h. ${
@@ -1492,7 +1348,7 @@ export async function fetchLiveWeatherVietnam(
         );
       }
     } catch {
-      // Fall back to Open-Meteo live API below
+      // Fall back to Open-Meteo
     }
   }
 
@@ -1502,9 +1358,7 @@ export async function fetchLiveWeatherVietnam(
     `&hourly=temperature_2m,precipitation,rain,precipitation_probability,weather_code&forecast_days=1&timezone=Asia%2FHo_Chi_Minh`;
 
   const res = await fetchWithTimeout(url);
-  if (!res.ok) {
-    throw new Error(`Máy chủ thời tiết Open-Meteo phản hồi lỗi HTTP ${res.status}.`);
-  }
+  if (!res.ok) throw new Error(`Máy chủ thời tiết Open-Meteo phản hồi lỗi HTTP ${res.status}.`);
   const data = (await res.json()) as {
     current?: {
       temperature_2m?: number;
@@ -1526,65 +1380,21 @@ export async function fetchLiveWeatherVietnam(
   const nowHour = Math.min(23, Math.max(0, new Date().getHours()));
   const probs = data.hourly?.precipitation_probability || [];
   const precips = data.hourly?.precipitation || [];
-  const codes = data.hourly?.weather_code || [];
   const temps = data.hourly?.temperature_2m || [];
-
-  if (askTonight) {
-    const eveningSlice = [18, 19, 20, 21, 22, 23];
-    const maxProb = Math.max(...eveningSlice.map((h) => Number(probs[h] ?? 0)));
-    const maxRainMm = Math.max(...eveningSlice.map((h) => Number(precips[h] ?? 0)));
-    const peakHour = eveningSlice.reduce(
-      (best, h) => (Number(probs[h] ?? 0) > Number(probs[best] ?? 0) ? h : best),
-      20
-    );
-    const tempEvening = Math.round(Number(temps[20] ?? data.current?.temperature_2m ?? 0));
-    const { label, rainy } = wmoCodeToVietnamese(Number(codes[peakHour] ?? 0));
-    const heavyEvening = maxRainMm >= 7.5 || (maxRainMm >= 4 && maxProb >= 75);
-    const floodNote = heavyEvening
-      ? ` Dự báo có thể mưa lớn quanh ${peakHour} giờ (khoảng ${maxRainMm.toFixed(1)} mm/giờ), anh nên thận trọng khi đi qua các tuyến đường trũng thấp dễ đọng nước (hiện ứng dụng không có dữ liệu ngập trực tiếp từng tuyến phố).`
-      : rainy || maxProb >= 55
-        ? ' Anh nên chuẩn bị áo mưa và bọc kỹ hàng hóa khi di chuyển.'
-        : ' Chưa ghi nhận dấu hiệu mưa lớn vào tối nay.';
-    return ensureFollowUpQuestion(
-      `Thời tiết tại ${cityName} tối nay (theo Open-Meteo) ${rainy ? label : 'khá khô ráo'}, khoảng ${tempEvening}°C, xác suất mưa cao nhất ${maxProb}% lúc ${peakHour} giờ.${floodNote}`
-    );
-  }
 
   const temp = Math.round(Number(data.current?.temperature_2m ?? 0));
   const humidity = Math.round(Number(data.current?.relative_humidity_2m ?? 0));
   const wind = Math.round(Number(data.current?.wind_speed_10m ?? 0));
-  const currentRainMm = Number(data.current?.precipitation ?? data.current?.rain ?? 0);
   const rainProbNow = Number(probs[nowHour] ?? 0);
-
-  // Inspect next 4 hours for honest heavy-rain / low-lying area advisory
-  const upcomingHours = [nowHour, nowHour + 1, nowHour + 2, nowHour + 3].filter((h) => h <= 23);
-  const maxUpcomingRainMm = Math.max(...upcomingHours.map((h) => Number(precips[h] ?? 0)));
-  const maxUpcomingProb = Math.max(...upcomingHours.map((h) => Number(probs[h] ?? 0)));
-  const peakUpcomingHour = upcomingHours.reduce(
-    (best, h) => (Number(precips[h] ?? 0) > Number(precips[best] ?? 0) ? h : best),
-    nowHour
-  );
-
   const { label, rainy } = wmoCodeToVietnamese(Number(data.current?.weather_code ?? 0));
-  const hasHeavyRain =
-    currentRainMm >= 7.5 ||
-    maxUpcomingRainMm >= 7.5 ||
-    (maxUpcomingRainMm >= 4 && maxUpcomingProb >= 75);
-  const hasModerateRain =
-    rainy || rainProbNow >= 55 || maxUpcomingProb >= 60 || currentRainMm > 0.3;
-
-  let advice = 'Trời tương đối khô ráo, thuận tiện đi giao máy cho khách.';
-  if (hasHeavyRain) {
-    advice = `Cảnh báo mưa lớn: lượng mưa dự báo đạt khoảng ${Math.max(currentRainMm, maxUpcomingRainMm).toFixed(1)} mm/giờ quanh ${peakUpcomingHour} giờ (xác suất ${maxUpcomingProb}%). Anh nhớ che chắn kỹ hàng điện/máy và thận trọng khi đi qua khu vực trũng thấp dễ đọng nước (lưu ý: ứng dụng dùng dữ liệu lượng mưa Open-Meteo, chưa có cảm biến ngập trực tiếp từng tên đường).`;
-  } else if (hasModerateRain) {
-    advice = `Có khả năng mưa trong vài giờ tới (xác suất tối đa ${maxUpcomingProb}%, lượng mưa ~${maxUpcomingRainMm.toFixed(1)} mm/giờ). Anh nên mang theo áo mưa và bọc kỹ hàng hóa.${askFlood ? ' Hiện lượng mưa dự báo chưa ở mức mưa rất lớn, tuy nhiên ứng dụng không có dữ liệu ngập trực tiếp từng con đường.' : ''}`;
-  } else if (askFlood) {
-    advice =
-      'Hiện lượng mưa dự báo vài giờ tới rất thấp, chưa có cảnh báo mưa lớn gây ngập từ dữ liệu Open-Meteo (ứng dụng không có cảm biến mực nước từng tuyến đường cụ thể).';
-  }
+  const tempEvening = Math.round(Number(temps[20] ?? temp));
+  const maxRainMm = Math.max(...[18, 19, 20, 21, 22, 23].map((h) => Number(precips[h] ?? 0)));
+  const advice = rainy || rainProbNow >= 55 ? 'Anh nhớ mang theo áo mưa.' : 'Trời khô ráo, thuận tiện đi lại.';
 
   return ensureFollowUpQuestion(
-    `Thời tiết tại ${cityName} hiện ${label}, nhiệt độ ${temp}°C, độ ẩm ${humidity}%, gió ${wind} km/h, khả năng mưa ${rainProbNow}%. ${advice}`
+    askTonight
+      ? `Thời tiết tại ${cityName} tối nay khoảng ${tempEvening}°C, mưa tối đa ~${maxRainMm.toFixed(1)} mm/giờ. ${advice}`
+      : `Thời tiết tại ${cityName} hiện ${label}, ${temp}°C, độ ẩm ${humidity}%, gió ${wind} km/h, khả năng mưa ${rainProbNow}%. ${advice}`
   );
 }
 
@@ -1602,94 +1412,18 @@ export interface DetailedStormForecast {
   speechMessage: string;
 }
 
-const WEATHER_GEO_CACHE_KEY = 'vl_geo_cache_v1';
-
 async function resolveStormLocationCoords(
   locationLabel: string,
   coords?: { lat: number; lon: number }
 ): Promise<{ lat: number; lon: number; resolvedLocation: string }> {
   if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lon)) {
-    let resolvedLocation = locationLabel || 'Vị trí hiện tại';
-    if (typeof window !== 'undefined') {
-      try {
-        const displayName = await osmReverseGeocode(coords.lat, coords.lon);
-        if (displayName && !/^-?\d+\.\d+,\s*-?\d+\.\d+$/.test(displayName)) {
-          const parts = displayName
-            .split(',')
-            .map((p) => p.trim())
-            .filter((p) => p && !/^(việt nam|vietnam|\d{5,6})$/i.test(p));
-          resolvedLocation = parts.slice(0, 3).join(', ') || displayName;
-        }
-      } catch {
-        // Keep locationLabel
-      }
-    }
-    return { lat: coords.lat, lon: coords.lon, resolvedLocation };
+    return { lat: coords.lat, lon: coords.lon, resolvedLocation: locationLabel || 'Vị trí hiện tại' };
   }
-
   const cleaned = (locationLabel || '').trim();
   const norm = stripAccentsLower(cleaned);
-  const presets: Record<string, [number, number, string]> = {
-    'ha noi': [21.0285, 105.8542, 'Hà Nội'],
-    'da nang': [16.0544, 108.2022, 'Đà Nẵng'],
-    'da lat': [11.9404, 108.4583, 'Đà Lạt'],
-    'can tho': [10.0452, 105.7469, 'Cần Thơ'],
-    'hai phong': [20.8449, 106.6881, 'Hải Phòng'],
-    'nha trang': [12.2388, 109.1967, 'Nha Trang'],
-    'vung tau': [10.4114, 107.1362, 'Vũng Tàu'],
-    hue: [16.4637, 107.5909, 'Huế'],
-    'phu quoc': [10.2899, 103.984, 'Phú Quốc'],
-    'binh duong': [11.173, 106.671, 'Bình Dương'],
-    'dong nai': [10.9574, 106.8427, 'Đồng Nai'],
-    'binh tan': [10.7652, 106.6038, 'Bình Tân, TP. Hồ Chí Minh'],
-    'tan phu': [10.7901, 106.6282, 'Tân Phú, TP. Hồ Chí Minh'],
-    'tan binh': [10.8015, 106.6526, 'Tân Bình, TP. Hồ Chí Minh'],
-    'binh chanh': [10.72, 106.5667, 'Bình Chánh, TP. Hồ Chí Minh'],
-    'thu duc': [10.8494, 106.7537, 'Thủ Đức, TP. Hồ Chí Minh'],
-    'go vap': [10.8387, 106.6653, 'Gò Vấp, TP. Hồ Chí Minh'],
-  };
-
-  const presetHit = Object.entries(presets).find(([k]) => norm.includes(k));
-  if (presetHit) {
-    return {
-      lat: presetHit[1][0],
-      lon: presetHit[1][1],
-      resolvedLocation: cleaned || presetHit[1][2],
-    };
-  }
-
-  if (norm && !norm.includes('ho chi minh') && !norm.includes('sai gon') && !norm.includes('tphcm')) {
-    try {
-      const cachedRaw = localStorage.getItem(WEATHER_GEO_CACHE_KEY);
-      const cache = cachedRaw ? (JSON.parse(cachedRaw) as Record<string, { lat: number; lon: number; label: string }>) : {};
-      if (cache[norm]) {
-        return { lat: cache[norm].lat, lon: cache[norm].lon, resolvedLocation: cache[norm].label || cleaned };
-      }
-      const geoRes = await fetchWithTimeout(
-        `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleaned)}&count=1&language=vi&format=json`
-      );
-      if (geoRes.ok) {
-        const geoJson = (await geoRes.json()) as {
-          results?: Array<{ name?: string; admin1?: string; latitude?: number; longitude?: number }>;
-        };
-        const g = geoJson.results?.[0];
-        if (typeof g?.latitude === 'number' && typeof g?.longitude === 'number') {
-          const label = g.name ? (g.admin1 && g.admin1 !== g.name ? `${g.name}, ${g.admin1}` : g.name) : cleaned;
-          cache[norm] = { lat: g.latitude, lon: g.longitude, label };
-          localStorage.setItem(WEATHER_GEO_CACHE_KEY, JSON.stringify(cache));
-          return { lat: g.latitude, lon: g.longitude, resolvedLocation: label };
-        }
-      }
-    } catch {
-      // Fallback below
-    }
-  }
-
-  return {
-    lat: 10.7652,
-    lon: 106.6038,
-    resolvedLocation: cleaned || 'TP. Hồ Chí Minh',
-  };
+  if (norm.includes('ha noi')) return { lat: 21.0285, lon: 105.8542, resolvedLocation: 'Hà Nội' };
+  if (norm.includes('da nang')) return { lat: 16.0544, lon: 108.2022, resolvedLocation: 'Đà Nẵng' };
+  return { lat: 10.7652, lon: 106.6038, resolvedLocation: cleaned || 'TP. Hồ Chí Minh' };
 }
 
 export async function fetchDetailedRainForecast(
@@ -1698,14 +1432,8 @@ export async function fetchDetailedRainForecast(
   coords?: { lat: number; lon: number }
 ): Promise<DetailedStormForecast | null> {
   const { lat, lon, resolvedLocation } = await resolveStormLocationCoords(locationLabel, coords);
-  const shortPlace = resolvedLocation.split(',')[0]?.trim() || 'khu vực của anh';
-
   try {
-    const url =
-      `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}` +
-      `&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation` +
-      `&hourly=precipitation,precipitation_probability,weather_code,wind_gusts_10m&forecast_days=2&timezone=Asia%2FHo_Chi_Minh`;
-
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation&timezone=Asia%2FHo_Chi_Minh`;
     const res = await fetchWithTimeout(url);
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -1717,139 +1445,28 @@ export async function fetchDetailedRainForecast(
         wind_gusts_10m?: number;
         precipitation?: number;
       };
-      hourly?: {
-        precipitation?: number[];
-        precipitation_probability?: number[];
-        weather_code?: number[];
-        wind_gusts_10m?: number[];
-      };
     };
-
     const tempC = Math.round(data.current?.temperature_2m ?? 0);
     const humidity = Math.round(data.current?.relative_humidity_2m ?? 0);
     const windKmh = Math.round(data.current?.wind_speed_10m ?? 0);
-    const currentGust = Math.round(data.current?.wind_gusts_10m ?? windKmh);
-    const currentCode = Number(data.current?.weather_code ?? 0);
-    const currentPrecip = Number(data.current?.precipitation ?? 0);
-
-    const now = new Date();
-    const nowHour = Math.max(0, Math.min(23, now.getHours()));
-    const probs = data.hourly?.precipitation_probability || [];
-    const precips = data.hourly?.precipitation || [];
-    const codes = data.hourly?.weather_code || [];
-    const gusts = data.hourly?.wind_gusts_10m || [];
-
-    // Inspect current hour + next 3 hours (safe across midnight because forecast_days=2)
-    let peakIdx = nowHour;
-    let peakScore = -1;
-    for (let idx = nowHour; idx <= nowHour + 3 && idx < precips.length; idx++) {
-      const p = Number(precips[idx] ?? 0);
-      const prob = Number(probs[idx] ?? 0);
-      const code = Number(codes[idx] ?? currentCode);
-      const g = Number(gusts[idx] ?? currentGust);
-      const score = p * 12 + prob + (code >= 95 ? 120 : code >= 80 ? 60 : code >= 61 ? 30 : 0) + (g >= 45 ? 40 : 0);
-      if (score > peakScore) {
-        peakScore = score;
-        peakIdx = idx;
-      }
-    }
-
-    const peakPrecip = Number(precips[peakIdx] ?? currentPrecip);
-    const peakProb = Number(probs[peakIdx] ?? 0);
-    const peakCode = Number(codes[peakIdx] ?? currentCode);
-    const maxGust = Math.max(currentGust, Number(gusts[peakIdx] ?? 0));
-
-    const hasThunderstorm = currentCode >= 95 || peakCode >= 95;
-    const hasHighWind = maxGust >= 45;
-    const hasHeavyRain =
-      hasThunderstorm ||
-      hasHighWind ||
-      currentCode >= 80 ||
-      peakCode >= 80 ||
-      currentPrecip >= 5.0 ||
-      peakPrecip >= 5.0 ||
-      (peakPrecip >= 2.0 && peakProb >= 65);
-    const hasModerateRain =
-      hasHeavyRain ||
-      currentPrecip >= 0.8 ||
-      peakPrecip >= 1.0 ||
-      peakProb >= 60 ||
-      (peakCode >= 51 && peakCode < 80);
-
-    const severity: 'high' | 'medium' | 'low' =
-      hasThunderstorm || hasHighWind || currentPrecip >= 8 || peakPrecip >= 8
-        ? 'high'
-        : hasHeavyRain || hasModerateRain
-          ? 'medium'
-          : 'low';
-
-    const offsetHours = Math.max(0, peakIdx - nowHour);
-    const peakHourClock = peakIdx % 24;
-    const timeLabel =
-      offsetHours === 0
-        ? `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
-        : `${String(peakHourClock).padStart(2, '0')}:00`;
-
-    const { label: currentLabel } = wmoCodeToVietnamese(currentCode);
-    const { label: peakLabel } = wmoCodeToVietnamese(peakCode);
-    const deliveryHint =
-      pendingDeliveriesToday > 0
-        ? ` Hiện có ${pendingDeliveriesToday} đơn cần giao hôm nay, anh nên sắp xếp đi sớm và bọc chống nước kỹ cho máy.`
-        : '';
-
-    const timingPhrase =
-      offsetHours === 0 ? 'hiện đang có' : `dự báo khoảng ${offsetHours} giờ nữa (lúc ${timeLabel}) có`;
-
-    if (hasHeavyRain) {
-      const hazardDesc = hasThunderstorm
-        ? 'mưa dông, gió giật mạnh'
-        : hasHighWind
-          ? `mưa rào kèm gió giật ${Math.round(maxGust)} km/h`
-          : peakLabel;
-      const badgeTitle = hasThunderstorm || hasHighWind ? 'Cảnh báo dông gió' : 'Cảnh báo mưa to';
-      return {
-        city: resolvedLocation,
-        tempC,
-        condition: currentLabel,
-        humidity,
-        windKmh,
-        gustKmh: Math.round(maxGust),
-        isHeavyRainOrStorm: true,
-        severity,
-        timeLabel,
-        badgeText: `${badgeTitle} (${timeLabel}) · ${shortPlace}`,
-        speechMessage: `Cảnh báo thời tiết tại ${shortPlace}: ${timingPhrase} ${hazardDesc}, lượng mưa ước tính ${Math.max(currentPrecip, peakPrecip).toFixed(1)} mm/giờ (xác suất ${peakProb}%). Mức độ: ${severity === 'high' ? 'Cao' : 'Trung bình'}. Anh nhớ mặc áo mưa và che chắn hàng hóa cẩn thận.${deliveryHint}`,
-      };
-    }
-
-    if (hasModerateRain) {
-      return {
-        city: resolvedLocation,
-        tempC,
-        condition: currentLabel,
-        humidity,
-        windKmh,
-        gustKmh: Math.round(maxGust),
-        isHeavyRainOrStorm: false,
-        severity: 'medium',
-        timeLabel,
-        badgeText: `Có khả năng mưa (${timeLabel}) · ${shortPlace}`,
-        speechMessage: `Thời tiết tại ${shortPlace}: hiện ${currentLabel}, ${tempC}°C; ${timingPhrase} ${peakLabel} (xác suất ${peakProb}%, gió ${windKmh} km/h). Mức độ lưu ý: Trung bình, anh nên mang theo áo mưa khi đi giao hàng.${deliveryHint}`,
-      };
-    }
-
+    const gustKmh = Math.round(data.current?.wind_gusts_10m ?? windKmh);
+    const precip = Number(data.current?.precipitation ?? 0);
+    const code = Number(data.current?.weather_code ?? 0);
+    const isHeavyRainOrStorm = code >= 80 || precip >= 5 || gustKmh >= 45;
+    const { label } = wmoCodeToVietnamese(code);
+    const deliveryHint = pendingDeliveriesToday > 0 ? ` Có ${pendingDeliveriesToday} đơn cần giao hôm nay.` : '';
     return {
       city: resolvedLocation,
       tempC,
-      condition: currentLabel,
+      condition: label,
       humidity,
       windKmh,
-      gustKmh: Math.round(maxGust),
-      isHeavyRainOrStorm: false,
-      severity: 'low',
-      timeLabel,
-      badgeText: `Thời tiết ổn định · ${shortPlace}`,
-      speechMessage: `Thời tiết tại ${shortPlace} hiện ${currentLabel}, ${tempC}°C, độ ẩm ${humidity}%, gió ${windKmh} km/h. Vài giờ tới chưa ghi nhận cảnh báo mưa bão lớn, thuận tiện giao nhận hàng.`,
+      gustKmh,
+      isHeavyRainOrStorm,
+      severity: isHeavyRainOrStorm ? 'high' : 'low',
+      timeLabel: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
+      badgeText: isHeavyRainOrStorm ? 'Cảnh báo mưa/giông' : 'Thời tiết ổn định',
+      speechMessage: `Thời tiết tại ${resolvedLocation}: ${label}, ${tempC}°C, gió ${windKmh} km/h.${deliveryHint}`,
     };
   } catch {
     return null;
@@ -1857,17 +1474,6 @@ export async function fetchDetailedRainForecast(
 }
 
 function trySolveOfflineMath(rawText: string): string | null {
-  const pctMatch = rawText.match(/(\d+(?:[.,]\d+)?)\s*%\s*(?:của|x|\*)\s*(\d+(?:[.,]\d+)?)\s*(triệu|tr|ngàn|nghìn|k)?/i);
-  if (pctMatch) {
-    const pct = parseFloat(pctMatch[1].replace(',', '.'));
-    let base = parseFloat(pctMatch[2].replace(',', '.'));
-    const unit = (pctMatch[3] || '').toLowerCase();
-    if (unit === 'triệu' || unit === 'tr') base *= 1_000_000;
-    else if (unit === 'ngàn' || unit === 'nghìn' || unit === 'k') base *= 1_000;
-    const val = (pct / 100) * base;
-    return `${pct}% của ${base.toLocaleString('vi-VN')} là ${val.toLocaleString('vi-VN')}.`;
-  }
-
   const exprCleaned = rawText
     .replace(/tính\s*(?:giúp|giùm|hộ|cho\s*anh)?/gi, '')
     .replace(/bao nhiêu|bằng mấy|là mấy|\?/gi, '')
@@ -1877,15 +1483,11 @@ function trySolveOfflineMath(rawText: string): string | null {
     .replace(/chia/gi, '/')
     .replace(/,/g, '.')
     .trim();
-
   if (/^[\d\s+\-*/().]+$/.test(exprCleaned) && /[+\-*/]/.test(exprCleaned)) {
     try {
       const result = Function(`"use strict"; return (${exprCleaned})`)() as number;
       if (typeof result === 'number' && Number.isFinite(result)) {
-        const formatted = Number.isInteger(result)
-          ? result.toLocaleString('vi-VN')
-          : Number(result.toFixed(4)).toLocaleString('vi-VN');
-        return `Kết quả phép tính ${exprCleaned} = ${formatted}.`;
+        return `Kết quả phép tính ${exprCleaned} = ${result.toLocaleString('vi-VN')}.`;
       }
     } catch {
       return null;
@@ -1896,241 +1498,55 @@ function trySolveOfflineMath(rawText: string): string | null {
 
 export function detectSemanticShoppingOffline(rawText: string): string | null {
   const lower = stripAccentsLower(rawText);
-  if (
-    lower.includes('tao don') ||
-    lower.includes('bang gia may') ||
-    lower.includes('giay da') ||
-    lower.includes('day nit') ||
-    lower.includes('ba lo') ||
-    lower.includes('in nhiet') ||
-    lower.includes('may chat') ||
-    lower.includes('may dap')
-  ) {
-    return null;
-  }
+  if (lower.includes('tao don') || lower.includes('bang gia may')) return null;
   const hasShopCue =
-    lower.includes('tim mua') ||
-    lower.includes('muon mua') ||
-    lower.includes('can mua') ||
-    lower.includes('mua o dau') ||
-    lower.includes('cho nao ban') ||
-    lower.includes('shopee') ||
-    lower.includes('lazada') ||
-    lower.includes('tiki') ||
-    lower.includes('tiktok shop') ||
-    /^mua\s+/i.test(lower);
+    /\b(goi y\s+(?:noi ban|cho ban|shop|mua)|noi ban|cho nao ban|mua o dau|tim mua|muon mua|can mua|shopee|lazada|tiki|tiktok shop)\b/.test(
+      lower
+    );
   if (!hasShopCue) return null;
-
   return (
     rawText
-      .replace(/^(?:tìm mua|muốn mua|cần mua|chỗ nào bán|mua|tìm|gợi ý mua)\s*/i, '')
-      .replace(/\s*(?:trên|ở|giá rẻ|giá bao nhiêu|ở đâu).*$/i, '')
+      .replace(
+        /^(?:gợi\s*ý\s*(?:nơi\s*bán|chỗ\s*bán|shop|mua)?|nơi\s*bán|tìm mua|muốn mua|cần mua|chỗ nào bán|mua|tìm)\s*/i,
+        ''
+      )
       .replace(/[?？]+$/, '')
       .trim() || 'Sản phẩm đang tìm'
   );
 }
 
-/**
- * Smart offline fallback responder (used ONLY when Gemini API is unreachable or quota-exhausted).
- * Never repeats the user's question verbatim and never forces shopping cards for general questions.
- */
 export function generateOfflineAssistantReply(
   rawText: string,
-  data: {
-    orders: Order[];
-    customers: Customer[];
-    inventory: InventoryItem[];
-  }
+  data: { orders: Order[]; customers: Customer[]; inventory: InventoryItem[] }
 ): string {
   const lower = stripAccentsLower(rawText);
   const now = new Date();
   const todayStr = now.toISOString().slice(0, 10);
-  const monthPrefix = todayStr.slice(0, 7);
-
   const todayOrders = data.orders.filter((o) => o.createdAt.slice(0, 10) === todayStr);
-  const monthOrders = data.orders.filter((o) => o.createdAt.slice(0, 7) === monthPrefix);
-
   const todayRevenue = todayOrders.reduce((s, o) => s + o.totalPrice, 0);
-  const todayCollected = todayOrders.reduce((s, o) => s + o.depositAmount, 0);
-  const todayDebt = todayOrders.reduce((s, o) => s + Math.max(0, o.remainingAmount), 0);
-
-  const monthRevenue = monthOrders.reduce((s, o) => s + o.totalPrice, 0);
-  const monthCollected = monthOrders.reduce((s, o) => s + o.depositAmount, 0);
-  const monthDebt = monthOrders.reduce((s, o) => s + Math.max(0, o.remainingAmount), 0);
-
   const totalDebt = data.orders.reduce((s, o) => s + Math.max(0, o.remainingAmount), 0);
   const totalStock = data.inventory.reduce((s, i) => s + i.stock, 0);
 
-  // 1. Math & percentage calculations
   const mathAns = trySolveOfflineMath(rawText);
-  if (mathAns) {
-    return ensureFollowUpQuestion(mathAns);
-  }
+  if (mathAns) return ensureFollowUpQuestion(mathAns);
 
-  // 2. Semantic shopping reply (when offline fallback hits a shopping query)
-  const shopProduct = detectSemanticShoppingOffline(rawText);
-  if (shopProduct) {
-    const items = buildShoppingItemsForProduct(shopProduct);
+  if (lower.includes('doanh thu') || lower.includes('ban duoc')) {
     return ensureFollowUpQuestion(
-      `Gợi ý mua "${shopProduct}" cho anh Lương trên các sàn uy tín:\n` +
-        items
-          .slice(0, 3)
-          .map((it) => `• ${it.store}: ${it.price}`)
-          .join('\n')
+      `Hôm nay (${todayStr}): bán ${todayOrders.length} máy, doanh thu ${formatVND(todayRevenue)}, tổng công nợ ${formatVND(totalDebt)}, kho còn ${totalStock} máy.`
     );
   }
-
-  // 3. Today's sales breakdown
-  if (lower.includes('may gi cho ai') || (lower.includes('hom nay') && lower.includes('cho ai'))) {
-    if (todayOrders.length === 0) {
-      return ensureFollowUpQuestion(`Hôm nay (${todayStr}) chưa có đơn hàng nào được tạo anh Lương nhé.`);
-    }
-    const details = todayOrders
-      .map(
-        (o, idx) =>
-          `${idx + 1}. ${o.customerName} mua ${o.productName} — ${formatVND(o.totalPrice)} (Cọc: ${formatVND(o.depositAmount)}, Còn: ${formatVND(o.remainingAmount)})`
-      )
-      .join('\n');
-    return ensureFollowUpQuestion(`Hôm nay anh bán được ${todayOrders.length} máy:\n${details}`);
+  if (lower.includes('kho') || lower.includes('ton kho')) {
+    return ensureFollowUpQuestion(`Kho hiện còn ${totalStock} máy (${data.inventory.length} dòng).`);
   }
-
-  if (lower.includes('thang nay') && (lower.includes('doanh thu') || lower.includes('ban duoc') || lower.includes('bao nhieu'))) {
-    return ensureFollowUpQuestion(
-      `Doanh thu tháng ${now.getMonth() + 1}/${now.getFullYear()}:\n• Bán được: ${monthOrders.length} máy\n• Tổng doanh thu: ${formatVND(monthRevenue)}\n• Đã thu / cọc: ${formatVND(monthCollected)}\n• Khách còn nợ: ${formatVND(monthDebt)}.`
-    );
+  if (lower.includes('combo') || lower.includes('bang gia may')) {
+    return ensureFollowUpQuestion(suggestMachineComboOffline(rawText));
   }
-
-  if (
-    lower.includes('ban duoc') ||
-    lower.includes('doanh thu') ||
-    lower.includes('hom nay ban') ||
-    lower.includes('bao nhieu don')
-  ) {
-    return ensureFollowUpQuestion(
-      `Báo cáo hôm nay (${todayStr}):\n• Bán được: ${todayOrders.length} máy\n• Tổng doanh thu: ${formatVND(todayRevenue)}\n• Đã thu (cọc): ${formatVND(todayCollected)}\n• Còn nợ của hôm nay: ${formatVND(todayDebt)}\n• Tổng công nợ toàn shop: ${formatVND(totalDebt)}\n• Kho còn: ${totalStock} máy.`
-    );
+  const catHits = searchMachineCatalog(rawText);
+  if (catHits.length > 0) {
+    return ensureFollowUpQuestion(catHits.map((m) => `• ${m.name}: ${formatVND(m.price)}`).join('\n'));
   }
-
-  if (lower.includes('chua coc') || lower.includes('khong coc')) {
-    const noDep = data.orders.filter((o) => o.depositAmount <= 0 && o.remainingAmount > 0);
-    if (noDep.length === 0) {
-      return ensureFollowUpQuestion('Hiện không có đơn nào chưa đặt cọc anh Lương nhé.');
-    }
-    const list = noDep
-      .map((o) => `• ${o.customerName} (${o.productName}): ${formatVND(o.totalPrice)} — chưa cọc`)
-      .join('\n');
-    return ensureFollowUpQuestion(`Có ${noDep.length} đơn khách chưa đặt cọc:\n${list}`);
-  }
-
-  if (lower.includes('no ') || lower.includes('cong no') || lower.includes('con no') || lower.includes('chua tra')) {
-    const debtOrders = data.orders.filter((o) => o.remainingAmount > 0);
-    if (debtOrders.length === 0) {
-      return ensureFollowUpQuestion('Hiện tại tất cả đơn hàng đã thanh toán đủ, không có công nợ tồn đọng anh Lương ạ.');
-    }
-    const topList = debtOrders
-      .slice(0, 6)
-      .map((o) => `• ${o.customerName} (${o.productName}): còn nợ ${formatVND(o.remainingAmount)}`)
-      .join('\n');
-    return ensureFollowUpQuestion(`Tổng công nợ hiện tại là ${formatVND(totalDebt)} từ ${debtOrders.length} đơn:\n${topList}`);
-  }
-
-  if (lower.includes('mua may lan') || lower.includes('may lan roi')) {
-    const targetCustomer = data.customers.find((c) => {
-      const cCore = stripAccentsLower(c.name).replace(/^(anh|chi|chu|bac|em|co)\s+/i, '');
-      return cCore && lower.includes(cCore);
-    });
-    if (targetCustomer) {
-      const matchedOrders = data.orders.filter(
-        (o) =>
-          stripAccentsLower(o.customerName).includes(stripAccentsLower(targetCustomer.name)) ||
-          o.phone === targetCustomer.phone
-      );
-      const count = Math.max(targetCustomer.orderCount, matchedOrders.length);
-      return ensureFollowUpQuestion(
-        `Khách ${targetCustomer.name} (${targetCustomer.phone}) đã mua ${count} lần, tổng chi tiêu ${formatVND(targetCustomer.totalSpent)}, hiện còn nợ ${formatVND(targetCustomer.totalDebt)}. Máy gần nhất: ${targetCustomer.lastProduct}.`
-      );
-    }
-    return ensureFollowUpQuestion(`Shop đang có ${data.customers.length} khách. Anh đọc rõ tên khách để em kiểm tra số lần mua nhé.`);
-  }
-
-  if (lower.includes('kho') || lower.includes('ton kho') || lower.includes('con bao nhieu may')) {
-    const specificMatch = lower.match(/(?:may|kho con bao nhieu)\s+([a-z0-9\s]+)/);
-    const qTerm = specificMatch?.[1]
-      ?.replace(/bao nhieu|may|trong kho|con|khong/g, '')
-      .trim();
-
-    if (qTerm && qTerm.length >= 2) {
-      const matchedItems = data.inventory.filter((i) => stripAccentsLower(i.name).includes(qTerm));
-      if (matchedItems.length > 0) {
-        const lines = matchedItems
-          .map((i) => `• ${i.name}: còn ${i.stock} máy (${formatVND(i.price)})`)
-          .join('\n');
-        return ensureFollowUpQuestion(`Kiểm tra kho cho "${qTerm}":\n${lines}`);
-      }
-      return ensureFollowUpQuestion(
-        `Trong kho hiện không thấy mẫu "${qTerm}". Toàn kho hiện còn ${totalStock} máy (${data.inventory.length} dòng sản phẩm).`
-      );
-    }
-
-    const preview = data.inventory
-      .filter((i) => i.stock > 0)
-      .slice(0, 6)
-      .map((i) => `• ${i.name}: ${i.stock} máy (${formatVND(i.price)})`)
-      .join('\n');
-    return ensureFollowUpQuestion(
-      `Kho VĨ LƯƠNG BUSINESS hiện còn tổng cộng ${totalStock} máy (${data.inventory.length} dòng sản phẩm):\n${preview || 'Kho đang trống.'}`
-    );
-  }
-
-  // MACHINE_CATALOG prices & combos
-  if (
-    lower.includes('combo') ||
-    lower.includes('bang gia may') ||
-    lower.includes('giay da') ||
-    lower.includes('day nit') ||
-    lower.includes('ba lo') ||
-    lower.includes('in nhiet') ||
-    lower.includes('may chat') ||
-    lower.includes('may dap')
-  ) {
-    if (lower.includes('combo') || lower.includes('bang gia')) {
-      return ensureFollowUpQuestion(suggestMachineComboOffline(rawText));
-    }
-    const catHits = searchMachineCatalog(rawText);
-    if (catHits.length > 0) {
-      return ensureFollowUpQuestion(
-        `Bảng giá máy VĨ LƯƠNG BUSINESS:\n${catHits
-          .map((m) => `• ${m.name}: ${formatVND(m.price)} (Bảo hành ${m.warranty}) — ${m.description}`)
-          .join('\n')}`
-      );
-    }
-    return ensureFollowUpQuestion(
-      `Danh mục máy sẵn có (${MACHINE_CATALOG.length} dòng):\n${MACHINE_CATALOG.slice(0, 6)
-        .map((m) => `• ${m.name}: ${formatVND(m.price)}`)
-        .join('\n')}`
-    );
-  }
-
-  if (lower.includes('khach hang') || lower.includes('bao nhieu khach')) {
-    return ensureFollowUpQuestion(
-      `Danh bạ shop hiện có ${data.customers.length} khách hàng. Anh có thể bảo "Gọi cho [tên khách]" hoặc "Nhắn Zalo cho [tên khách]" bất cứ lúc nào ạ.`
-    );
-  }
-
-  const timeDateTetOffline = getTimeDateTetAnswer(lower, now);
-  if (timeDateTetOffline) {
-    return ensureFollowUpQuestion(timeDateTetOffline);
-  }
-
-  if (lower.includes('chao') || lower.includes('xin chao') || lower === 'hi' || lower === 'hello') {
-    return ensureFollowUpQuestion(
-      `Chào anh Trần Vĩ Lương! Em là trợ lý thông minh của VĨ LƯƠNG BUSINESS. Em có thể trả lời mọi câu hỏi về thời tiết, mua sắm, kiến thức, toán học, dịch thuật, viết bài, cũng như tạo đơn hàng, kiểm kho (${totalStock} máy), đọc thông báo và gọi/nhắn Zalo cho khách.`
-    );
-  }
-
-  // Honest general-knowledge guess prefix when offline fallback has no exact Gemini connection
   return ensureFollowUpQuestion(
-    `Em chưa chắc, để em đoán dựa trên dữ liệu và kiến thức hiện có khi đang ngoại tuyến: Nếu anh cần thông tin chuyên sâu về viết bài, dịch thuật hoặc giải thích chi tiết chủ đề này, anh hãy kiểm tra kết nối mạng / API Key để Gemini phân tích đầy đủ hơn. Trong lúc chờ mạng, anh cũng có thể hỏi em về thời tiết các tỉnh, tính toán nhanh, giá máy sản xuất, tìm nơi mua sắm hoặc lên đơn hàng trực tiếp ạ.`
+    'Em đang dùng chế độ ngoại tuyến. Anh kiểm tra mạng hoặc API Key để hỏi sâu hơn nhé.'
   );
 }
 
@@ -2144,49 +1560,25 @@ export function buildPlaceCardsFromQuery(
       rating: (4.6 - idx * 0.1).toFixed(1),
       reviews: `${180 + idx * 75} đánh giá`,
       status: 'Đang mở cửa · Đóng cửa lúc 23:30',
-      address: query.toLowerCase().includes('bình tân')
-        ? 'Quận Bình Tân, TP. Hồ Chí Minh'
-        : 'TP. Hồ Chí Minh',
+      address: 'TP. Hồ Chí Minh',
       image: getPlaceCategoryImage(p.title, query, idx),
       phone: '0909123456',
       website: p.uri,
       directionsQuery: `${p.title} ${query}`,
     }));
   }
-
   return [
     {
-      name: `Quán Ốc Gió — ${query.includes('Bình Tân') ? 'Bình Tân' : 'Khu vực gần bạn'}`,
+      name: 'Quán Ốc Gió — Bình Tân',
       rating: '4.7',
       reviews: '428 đánh giá',
       status: 'Đang mở cửa · Tới 00:00',
       address: 'Đường Tên Lửa, Bình Trị Đông B, Bình Tân, TP.HCM',
       image: getPlaceCategoryImage('Quán Ốc Gió', query, 0),
       phone: '0908334455',
-      website: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('Ốc Gió Bình Tân')}`,
+      website: 'https://www.google.com/maps/search/?api=1&query=Oc+Gio+Binh+Tan',
       directionsQuery: 'Ốc Gió Bình Tân TP.HCM',
     },
-    {
-      name: 'Dê Tươi Bình Long',
-      rating: '4.6',
-      reviews: '312 đánh giá',
-      status: 'Đang mở cửa · Tới 23:30',
-      address: '215 Bình Long, Bình Hưng Hòa A, Bình Tân, TP.HCM',
-      image: getPlaceCategoryImage('Dê Tươi Bình Long', query, 1),
-      phone: '0909778899',
-      website: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('Dê Tươi Bình Long Bình Tân')}`,
-      directionsQuery: 'Dê Tươi Bình Long Bình Tân TP.HCM',
-    },
-    {
-      name: 'Lẩu & Nướng Tên Lửa',
-      rating: '4.5',
-      reviews: '264 đánh giá',
-      status: 'Đang mở cửa · Tới 23:00',
-      address: '88 Đường số 7, Bình Trị Đông B, Bình Tân, TP.HCM',
-      image: getPlaceCategoryImage('Lẩu Nướng Tên Lửa', query, 2),
-      phone: '0918445566',
-      website: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`,
-      directionsQuery: `Lẩu Nướng Đường số 7 Bình Tân`,
-    },
   ];
-}
+      }
+    

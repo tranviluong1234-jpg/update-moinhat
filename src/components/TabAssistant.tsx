@@ -33,7 +33,6 @@ import {
   openDeepLink,
   playTingSound,
   requestAecMicrophone,
-  resolveYouTubeVideo,
   setGlobalSelfAudioState,
   stripAccentsLower,
 } from '../utils/assistantEngine';
@@ -191,6 +190,14 @@ interface BrowserSpeechRecognition {
   onend: () => void;
   start: () => void;
   stop: () => void;
+}
+
+function isShoppingOrSuggestionQuery(rawText: string): boolean {
+  const norm = stripAccentsLower(rawText);
+  if (detectSemanticShoppingOffline(rawText)) return true;
+  return /\b(goi y noi ban|tim noi ban|noi ban|shop nao ban|mua o dau|cho mua|san pham nao|gia bao nhieu)\b/.test(
+    norm
+  );
 }
 
 async function getQuickGpsForMaps(timeoutMs = 3000): Promise<{
@@ -355,7 +362,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     return () => clearAssistantControlsTimer();
   }, [assistantControlsOpen, bumpAssistantControlsTimer, clearAssistantControlsTimer]);
 
-  // Lightweight read-only mirror of global LiquidMediaPlayer for echo filtering
   const [nowPlaying, setNowPlaying] = useState<{
     title: string;
     artist: string;
@@ -388,7 +394,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     typeof document !== 'undefined' ? !document.hidden : true
   );
 
-  // Strict single-ting, 10s silence auto-stop, 40dB filter, 2-step media verify & follow-up/audio ducking refs
   const hasPlayedStartTingRef = useRef(false);
   const isActivelyListeningRef = useRef(false);
   const receivedSpeechThisSessionRef = useRef(false);
@@ -510,7 +515,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     const handleVisibility = () => {
       if (document.hidden) {
         isAppForegroundRef.current = false;
-        // Stop mic capture cleanly on background/screen lock WITHOUT silencing active AI/Notification TTS
         forceStopMicOnly();
       } else {
         isAppForegroundRef.current = true;
@@ -543,9 +547,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       void appHandle?.remove().catch(() => {});
       forceStopMicOnly();
     };
-  }, []);
+  }, [clearFollowUpTimer]);
 
-  // Double-shake backup trigger inside Assistant Tab (never auto-unpause mic if user turned/paused mic off or phone is in pocket)
   useEffect(() => {
     if (
       settings.shakeAndPowerFallbackEnabled === false ||
@@ -617,7 +620,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     applyAudioDucking(false);
   };
 
-  // Stop active listening cleanly whenever user leaves TabAssistant (tab stays mounted in background DOM)
   useEffect(() => {
     if (!isTabActive) {
       clearFollowUpTimer();
@@ -627,7 +629,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     }
   }, [isTabActive, clearFollowUpTimer]);
 
-  // Passive Wake Word Listener ("OK Trợ lý") — skipped on Native Android (AiForegroundService owns wake mic to avoid OS ting loops)
+  // Passive Wake Word Listener ("OK Trợ lý") — skipped on Native Android
   useEffect(() => {
     const wakeActive =
       !isNativeAndroid() &&
@@ -649,7 +651,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     }
 
     const SpeechRec = getBrowserSpeechRecCtor();
-
     if (!SpeechRec) return;
 
     let cancelled = false;
@@ -696,12 +697,10 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
             }
             const exactWake = isExactWakeWord(phrase);
 
-            // Reject low ambient background noise (< 40dB adjusted by sensitivity)
             if (ambientDbRef.current < effectiveMinDb && !exactWake) {
               continue;
             }
 
-            // When own music / TV media is active, use strict 2-step confirmation (NO ting on step 1!)
             if (antiSelf && musicPlaying) {
               if (isStopMusicCommand(phrase) && event.results[i].isFinal) {
                 falseTriggerCountRef.current = 0;
@@ -724,7 +723,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                 break;
               }
 
-              // If inside 2-step verification window waiting for real follow-up command #2
               if (twoStepWindowRef.current.active && event.results[i].isFinal) {
                 const candidate = extractAfterWakeWord(phrase) || phrase.trim();
                 if (candidate.length >= 4 && !isSelfAudio(candidate, nowPlaying)) {
@@ -760,7 +758,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
 
               const afterWakeDuringMusic = extractAfterWakeWord(phrase);
               if (!afterWakeDuringMusic && !twoStepWindowRef.current.active) {
-                // Step 1 of 2-step media confirmation: stay 100% silent, wait 3.5s for real follow-up command #2
                 twoStepWindowRef.current.active = true;
                 twoStepWindowRef.current.timer = window.setTimeout(() => {
                   twoStepWindowRef.current = { active: false, timer: null };
@@ -770,7 +767,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
               }
             }
 
-            // Reject near-matches or quiet ambient speech when not exact wake word
             if (!exactWake) {
               if (
                 event.results[i].isFinal &&
@@ -781,7 +777,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
               continue;
             }
 
-            // Passed exact "OK Trợ lý" / "Hey Vĩ Lương" + ambient threshold!
             if (ambientDbRef.current < Math.max(20, effectiveMinDb - 8)) {
               recordFalseTrigger();
               continue;
@@ -839,7 +834,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                 }, musicPlaying ? 900 : 100);
               }
             } else {
-              // startListeningWithAnimation plays the single guarded start ting cleanly
               hasPlayedStartTingRef.current = false;
               window.setTimeout(() => {
                 startListeningWithAnimation({ fromWakeWord: true });
@@ -868,7 +862,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   wakeRec.start();
                 }
               } catch {
-                // Ignore restart errors without ever playing ting
+                // Ignore
               }
             }, 2500);
           }
@@ -876,7 +870,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         wakeRec.start();
         wakeRecRef.current = wakeRec;
       } catch {
-        // Ignore if mic permission not granted yet
+        // Ignore
       }
     };
 
@@ -902,6 +896,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
   }, [
     bgAssistantActive,
     micPaused,
+    pocketPaused,
     settings.wakeWordEnabled,
     settings.backgroundAssistantEverywhere,
     settings.assistantEnabled,
@@ -910,6 +905,10 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     settings.noiseFilterMinDb,
     listening,
     musicPlaying,
+    nowPlaying,
+    onAddMessage,
+    onSpeakText,
+    onUpdateSettings,
   ]);
 
   const triggerPlayMusic = async (
@@ -994,12 +993,15 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     };
 
     setSpeakingGlow(true);
+    setGlobalSelfAudioState({ isSpeakingOutput: true });
     onSpeakText(text, () => {
+      setGlobalSelfAudioState({ isSpeakingOutput: false });
       setSpeakingGlow(false);
       lastTtsCompletedAtRef.current = Date.now();
       tryReopenAfterCooldown();
     });
     window.setTimeout(() => {
+      setGlobalSelfAudioState({ isSpeakingOutput: false });
       setSpeakingGlow(false);
     }, Math.min(45000, Math.max(2500, text.length * 140)));
   };
@@ -1128,7 +1130,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       return;
     }
 
-    // Part 2 Habit Prompt: When deposit was omitted in voice command and commonDeposit is learned
     if (
       draft.missingFields.includes('depositAmount') &&
       !draft.depositExplicitNone &&
@@ -1188,774 +1189,1114 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     }
     setInput('');
     try {
-
-    const userMsg: ChatMessage = {
-      id: `msg-${Date.now()}-u`,
-      role: 'user',
-      text,
-      timestamp: new Date().toISOString(),
-    };
-    onAddMessage(userMsg);
-
-    const lowerClean = stripAccentsLower(extractAfterWakeWord(text) || text);
-
-    if (isGoodbyeTranscript(text)) {
-      stopListening({ manual: true });
-      setPendingLotteryChoice(null);
-      const byeReply = 'Dạ vâng anh Lương, em tắt Micro nghỉ đây ạ. Khi nào cần anh cứ gọi hoặc chạm Mic nhé.';
-      onAddMessage({
-        id: `msg-${Date.now()}-bye`,
-        role: 'assistant',
-        text: byeReply,
+      const userMsg: ChatMessage = {
+        id: `msg-${Date.now()}-u`,
+        role: 'user',
+        text,
         timestamp: new Date().toISOString(),
-        actionSummary: 'Đã kết thúc phiên thoại',
-      });
-      if (settings.assistantReadAloud) speakAndGlow(byeReply, false);
-      return;
-    }
+      };
+      onAddMessage(userMsg);
 
-    // 0A. VIETNAM LOTTERY MULTI-TURN CONVERSATION FLOW (real /api/lottery/* data)
-    const matchedPendingStation = pendingLotteryChoice
-      ? pendingLotteryChoice.stations.find((st) => {
-          const stNorm = stripAccentsLower(st.name);
-          return lowerClean.includes(stNorm) || lowerClean === st.id.replace(/-/g, ' ');
-        }) ||
-        (() => {
-          const slug = extractLotteryStationSlugOrQuery(text);
-          return slug ? { id: slug, name: text.trim(), region: '', regionLabel: '' } : undefined;
-        })()
-      : undefined;
+      const lowerClean = stripAccentsLower(extractAfterWakeWord(text) || text);
 
-    if (
-      pendingLotteryChoice &&
-      /^(khong|ko|thoi|du roi|ngung|khong can|khong xem nua|het roi)$/i.test(lowerClean)
-    ) {
-      setPendingLotteryChoice(null);
-      const stopLotMsg = 'Dạ vâng anh Lương, khi nào cần tra cứu kết quả xổ số anh cứ bảo em nhé.';
-      onAddMessage({
-        id: `msg-${Date.now()}-lot-stop`,
-        role: 'assistant',
-        text: stopLotMsg,
-        timestamp: new Date().toISOString(),
-        actionSummary: 'Kết thúc tra xổ số',
-      });
-      if (settings.assistantReadAloud) speakAndGlow(stopLotMsg, false);
-      return;
-    }
-
-    if (isLotteryQuery(text) || matchedPendingStation) {
-      setLoading(true);
-      try {
-        const directSlug = matchedPendingStation?.id || extractLotteryStationSlugOrQuery(text);
-        if (!directSlug) {
-          const lotSched = await lookupLotteryPublic('');
-          const stations = lotSched.schedule.stations || [];
-          if (stations.length > 0) {
-            setPendingLotteryChoice({ stations });
-            const mb = stations.filter((s) => (s.region || s.regionLabel) === 'Miền Bắc').map((s) => s.name);
-            const mt = stations.filter((s) => (s.region || s.regionLabel) === 'Miền Trung').map((s) => s.name);
-            const mn = stations.filter((s) => (s.region || s.regionLabel) === 'Miền Nam').map((s) => s.name);
-            const parts: string[] = [];
-            if (mn.length) parts.push(`Miền Nam: ${mn.join(', ')}`);
-            if (mt.length) parts.push(`Miền Trung: ${mt.join(', ')}`);
-            if (mb.length) parts.push(`Miền Bắc: ${mb.join(', ')}`);
-            const msgText = `Hôm nay ${lotSched.schedule.weekdayLabel} (${lotSched.schedule.displayDate}) có các đài mở thưởng:\n• ${parts.join('\n• ')}\nAnh muốn em đọc đài nào ạ?`;
-            const spokenText = sanitizeTextForTts(
-              `Hôm nay ${lotSched.schedule.weekdayLabel} có các đài ${stations.map((s) => s.name).join(', ')}. Anh muốn em đọc đài nào ạ?`,
-              360
-            );
-            onAddMessage({
-              id: `msg-${Date.now()}-lot-sched`,
-              role: 'assistant',
-              text: msgText,
-              timestamp: new Date().toISOString(),
-              lotteryStations: stations,
-              mediaOptions: [{ id: 'minhngoc', label: 'Mở Minh Ngọc', url: lotSched.fallbackUrl }],
-              actionSummary: 'Lịch mở thưởng xổ số hôm nay',
-            });
-            if (settings.assistantReadAloud) speakAndGlow(spokenText, true);
-          } else {
-            const failTxt = 'Chưa lấy được lịch mở thưởng xổ số lúc này, anh có thể mở nhanh Minh Ngọc bên dưới nhé.';
-            onAddMessage({
-              id: `msg-${Date.now()}-lot-err`,
-              role: 'assistant',
-              text: failTxt,
-              timestamp: new Date().toISOString(),
-              mediaOptions: [{ id: 'minhngoc', label: 'Xem trên Minh Ngọc', url: lotSched.fallbackUrl }],
-            });
-            if (settings.assistantReadAloud) speakAndGlow(failTxt, false);
-          }
-          return;
-        }
-
-        const lotOutcome = await lookupLotteryPublic(directSlug);
-        const todayStations = lotOutcome.schedule.stations || [];
-        if (todayStations.length > 0) {
-          setPendingLotteryChoice({ stations: todayStations });
-        }
-        const payload: LotteryResultPayload = lotOutcome.result || {
-          ok: false,
-          status: 'source_unavailable',
-          stationName: matchedPendingStation?.name || directSlug,
-          sourceUrl: lotOutcome.fallbackUrl,
-          message: 'Tạm chưa tải được bảng số trực tiếp lúc này. Anh bấm mở Minh Ngọc bên dưới nhé.',
-        };
-        const resolvedStationName = payload.station?.name || payload.stationName || matchedPendingStation?.name || directSlug;
-        const resolvedDrawDate = payload.displayDate || payload.drawDate || lotOutcome.schedule.displayDate;
-        const resolvedPrizes = payload.prizes || [];
-
-        if (payload.status === 'available' && resolvedPrizes.length > 0) {
-          const chatText = `Kết quả xổ số ${resolvedStationName}${resolvedDrawDate ? ` (${resolvedDrawDate})` : ''} từ ${payload.sourceName || 'xskt.com.vn'}:\nAnh có muốn xem thêm đài khác không ạ?`;
-          const speechText =
-            lotOutcome.ttsSummary ||
-            sanitizeTextForTts(`Kết quả xổ số đài ${resolvedStationName} ${resolvedDrawDate}.`, 320);
-          onAddMessage({
-            id: `msg-${Date.now()}-lot-res`,
-            role: 'assistant',
-            text: chatText,
-            timestamp: new Date().toISOString(),
-            lotteryResult: payload,
-            lotteryStations: todayStations,
-            mediaOptions: [{ id: 'minhngoc', label: 'Đối chiếu Minh Ngọc', url: lotOutcome.fallbackUrl }],
-            actionSummary: `KQXS ${resolvedStationName}`,
-          });
-          if (settings.assistantReadAloud) speakAndGlow(speechText, true);
-        } else {
-          const honestMsg = sanitizeTextForTts(
-            payload.message ||
-              `Hiện chưa có kết quả chính thức cho đài ${resolvedStationName}. Anh có muốn xem đài khác không ạ?`,
-            300
-          );
-          onAddMessage({
-            id: `msg-${Date.now()}-lot-wait`,
-            role: 'assistant',
-            text: honestMsg,
-            timestamp: new Date().toISOString(),
-            lotteryResult: payload,
-            lotteryStations: todayStations,
-            mediaOptions: [{ id: 'minhngoc', label: 'Mở trang Minh Ngọc', url: lotOutcome.fallbackUrl }],
-            actionSummary: `Tra cứu ${resolvedStationName}`,
-          });
-          if (settings.assistantReadAloud) speakAndGlow(honestMsg, Boolean(todayStations.length));
-        }
-      } catch {
-        const netMsg = 'Không kết nối được nguồn xổ số lúc này. Anh mở nhanh Minh Ngọc hoặc kiểm tra lại mạng nhé.';
+      if (isGoodbyeTranscript(text)) {
+        stopListening({ manual: true });
+        setPendingLotteryChoice(null);
+        const byeReply = 'Dạ vâng anh Lương, em tắt Micro nghỉ đây ạ. Khi nào cần anh cứ gọi hoặc chạm Mic nhé.';
         onAddMessage({
-          id: `msg-${Date.now()}-lot-neterr`,
+          id: `msg-${Date.now()}-bye`,
           role: 'assistant',
-          text: netMsg,
+          text: byeReply,
           timestamp: new Date().toISOString(),
-          mediaOptions: [{ id: 'minhngoc', label: 'Mở Minh Ngọc', url: 'https://www.minhngoc.net.vn/' }],
+          actionSummary: 'Đã kết thúc phiên thoại',
         });
-        if (settings.assistantReadAloud) speakAndGlow(netMsg, false);
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    // Pre-detect high-priority deterministic intents so commands like
-    // "Mở bài hát Không Môn Đăng Hộ Đối", clock, weather, notifications, or opening apps
-    // are NEVER swallowed into an open VoiceOrderDraft or misrouted as order edits.
-    const localIntent = detectLocalIntent(text, customers);
-    const isHighPriorityNonOrderIntent = Boolean(
-      localIntent &&
-        (localIntent.kind === 'play_music' ||
-          localIntent.kind === 'play_movie' ||
-          localIntent.kind === 'media_control' ||
-          localIntent.kind === 'time_date_tet' ||
-          localIntent.kind === 'weather_query' ||
-          localIntent.kind === 'open_app' ||
-          localIntent.kind === 'read_today_notifications' ||
-          localIntent.kind === 'stop_notification_reading' ||
-          localIntent.kind === 'call_contact' ||
-          localIntent.kind === 'send_message')
-    );
-
-    // 0. CUSTOMER INQUIRY FOLLOW-UP COMMANDS ("Chốt đơn" / "Chưa chốt" / recall pending inquiry)
-    if (!isHighPriorityNonOrderIntent) {
-      const isNotClosedReply =
-        lowerClean === 'chua chot' ||
-        lowerClean === 'chua' ||
-        lowerClean.includes('chua chot don') ||
-        lowerClean.includes('khach chua chot');
-      if (isNotClosedReply && !activeOrderDraft) {
-        const latestInq = getLatestActiveInquiry(true);
-        if (latestInq) {
-          updateCustomerInquiryStatus(latestInq.id, 'pending');
-          const pendingTxt = `Dạ em đã ghi nhận khách ${latestInq.sender} hỏi ${latestInq.detectedProduct} là chưa chốt, chưa tạo đơn. Em vẫn giữ lại thông tin này, khi nào chốt anh cứ nói "Chốt đơn" hoặc "Tạo đơn cho khách ${latestInq.sender}" nhé.`;
-          onAddMessage({
-            id: `msg-${Date.now()}-inq-pending`,
-            role: 'assistant',
-            text: pendingTxt,
-            timestamp: new Date().toISOString(),
-            actionSummary: `Giữ thông tin hỏi giá: ${latestInq.sender}`,
-          });
-          if (settings.assistantReadAloud) speakAndGlow(pendingTxt, false);
-          return;
-        }
-      }
-
-      const isRecallInquiry =
-        lowerClean.includes('khach nao moi hoi') ||
-        lowerClean.includes('khach nao chua chot') ||
-        lowerClean.includes('khach hoi gia');
-      if (isRecallInquiry) {
-        const latestInq = getLatestActiveInquiry(true);
-        const recallTxt = latestInq
-          ? `Gần nhất có khách ${latestInq.sender} (${latestInq.appName}) hỏi "${latestInq.detectedProduct}" lúc ${new Date(latestInq.receivedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}: "${latestInq.message}". Trạng thái: ${latestInq.status === 'pending' ? 'chưa chốt' : 'đang chờ xác nhận'}. Anh có muốn tạo đơn không?`
-          : 'Hiện chưa có tin nhắn khách hỏi giá nào đang chờ chốt anh Lương nhé.';
-        onAddMessage({
-          id: `msg-${Date.now()}-inq-recall`,
-          role: 'assistant',
-          text: recallTxt,
-          timestamp: new Date().toISOString(),
-          actionSummary: 'Nhắc lại khách hỏi giá',
-        });
-        if (settings.assistantReadAloud) speakAndGlow(recallTxt, false);
+        if (settings.assistantReadAloud) speakAndGlow(byeReply, false);
         return;
       }
 
-      const isQuickCloseInquiry =
-        !activeOrderDraft &&
-        (lowerClean === 'chot don' ||
-          lowerClean === 'chot roi' ||
-          lowerClean === 'da chot' ||
-          lowerClean === 'chot don luon' ||
-          lowerClean === 'tao don luon' ||
-          lowerClean === 'chot');
-      if (isQuickCloseInquiry) {
-        const latestInq = getLatestActiveInquiry(true);
-        if (latestInq) {
-          const matched = matchCustomersByName(latestInq.sender, customers);
-          const pool = matched.exact.length > 0 ? matched.exact : matched.partial;
-          if (pool.length > 1) {
-            const choices = pool
-              .slice(0, 4)
-              .map((c, i) => `${i + 1}. ${c.name}${c.phone ? ` (${c.phone})` : ''}`)
-              .join('\n');
-            const askTxt = `Trong danh bạ có ${pool.length} khách trùng tên gần với "${latestInq.sender}":\n${choices}\nAnh muốn tạo đơn cho khách nào? (Em chưa tự gửi tin nhắn cho khách.)`;
-            onAddMessage({
-              id: `msg-${Date.now()}-inq-disambig`,
-              role: 'assistant',
-              text: askTxt,
-              timestamp: new Date().toISOString(),
-              actionSummary: 'Cần chọn đúng khách hàng',
-            });
-            if (settings.assistantReadAloud) {
-              speakAndGlow(
-                `Trong danh bạ có ${pool.length} khách gần tên ${latestInq.sender}. Anh cho em biết tạo đơn cho khách nào kèm số điện thoại nhé.`,
-                false
+      // 0A. VIETNAM LOTTERY MULTI-TURN CONVERSATION FLOW
+      const matchedPendingStation = pendingLotteryChoice
+        ? pendingLotteryChoice.stations.find((st) => {
+            const stNorm = stripAccentsLower(st.name);
+            return lowerClean.includes(stNorm) || lowerClean === st.id.replace(/-/g, ' ');
+          }) ||
+          (() => {
+            const slug = extractLotteryStationSlugOrQuery(text);
+            return slug ? { id: slug, name: text.trim(), region: '', regionLabel: '' } : undefined;
+          })()
+        : undefined;
+
+      if (
+        pendingLotteryChoice &&
+        /^(khong|ko|thoi|du roi|ngung|khong can|khong xem nua|het roi)$/i.test(lowerClean)
+      ) {
+        setPendingLotteryChoice(null);
+        const stopLotMsg = 'Dạ vâng anh Lương, khi nào cần tra cứu kết quả xổ số anh cứ bảo em nhé.';
+        onAddMessage({
+          id: `msg-${Date.now()}-lot-stop`,
+          role: 'assistant',
+          text: stopLotMsg,
+          timestamp: new Date().toISOString(),
+          actionSummary: 'Kết thúc tra xổ số',
+        });
+        if (settings.assistantReadAloud) speakAndGlow(stopLotMsg, false);
+        return;
+      }
+
+      if (isLotteryQuery(text) || matchedPendingStation) {
+        setLoading(true);
+        try {
+          const directSlug = matchedPendingStation?.id || extractLotteryStationSlugOrQuery(text);
+          if (!directSlug) {
+            const lotSched = await lookupLotteryPublic('');
+            const stations = lotSched.schedule.stations || [];
+            if (stations.length > 0) {
+              setPendingLotteryChoice({ stations });
+              const mb = stations.filter((s) => (s.region || s.regionLabel) === 'Miền Bắc').map((s) => s.name);
+              const mt = stations.filter((s) => (s.region || s.regionLabel) === 'Miền Trung').map((s) => s.name);
+              const mn = stations.filter((s) => (s.region || s.regionLabel) === 'Miền Nam').map((s) => s.name);
+              const parts: string[] = [];
+              if (mn.length) parts.push(`Miền Nam: ${mn.join(', ')}`);
+              if (mt.length) parts.push(`Miền Trung: ${mt.join(', ')}`);
+              if (mb.length) parts.push(`Miền Bắc: ${mb.join(', ')}`);
+              const msgText = `Hôm nay ${lotSched.schedule.weekdayLabel} (${lotSched.schedule.displayDate}) có các đài mở thưởng:\n• ${parts.join('\n• ')}\nAnh muốn em đọc đài nào ạ?`;
+              const spokenText = sanitizeTextForTts(
+                `Hôm nay ${lotSched.schedule.weekdayLabel} có các đài ${stations.map((s) => s.name).join(', ')}. Anh muốn em đọc đài nào ạ?`,
+                360
               );
+              onAddMessage({
+                id: `msg-${Date.now()}-lot-sched`,
+                role: 'assistant',
+                text: msgText,
+                timestamp: new Date().toISOString(),
+                lotteryStations: stations,
+                mediaOptions: [{ id: 'minhngoc', label: 'Mở Minh Ngọc', url: lotSched.fallbackUrl }],
+                actionSummary: 'Lịch mở thưởng xổ số hôm nay',
+              });
+              if (settings.assistantReadAloud) speakAndGlow(spokenText, true);
+            } else {
+              const failTxt = 'Chưa lấy được lịch mở thưởng xổ số lúc này, anh có thể mở nhanh Minh Ngọc bên dưới nhé.';
+              onAddMessage({
+                id: `msg-${Date.now()}-lot-err`,
+                role: 'assistant',
+                text: failTxt,
+                timestamp: new Date().toISOString(),
+                mediaOptions: [{ id: 'minhngoc', label: 'Xem trên Minh Ngọc', url: lotSched.fallbackUrl }],
+              });
+              if (settings.assistantReadAloud) speakAndGlow(failTxt, false);
             }
             return;
           }
-          const single = pool[0];
-          const draft: VoiceOrderDraft = {
-            id: `draft-${Date.now()}`,
-            customerName: single ? single.name : latestInq.sender,
-            phone: single?.phone || '',
-            address: single?.address || '',
-            productName: latestInq.detectedProduct !== 'sản phẩm' ? latestInq.detectedProduct : '',
-            totalPrice: 0,
-            depositAmount: 0,
-            depositExplicitNone: false,
-            depositMethod: 'cash',
-            remainingMethod: 'cash',
-            shippingFee: 0,
-            deliveryDate: new Date().toISOString().slice(0, 10),
-            bankName: savedBank.bankName,
-            bankAccountNumber: savedBank.accountNumber,
-            bankAccountOwner: savedBank.accountOwner,
-            notes: `Từ tin nhắn ${latestInq.appName}: ${latestInq.message}`,
-            missingFields: [
-              ...(latestInq.detectedProduct === 'sản phẩm' ? (['productName'] as const) : []),
-              'totalPrice',
-              'depositAmount',
-            ],
+
+          const lotOutcome = await lookupLotteryPublic(directSlug);
+          const todayStations = lotOutcome.schedule.stations || [];
+          if (todayStations.length > 0) {
+            setPendingLotteryChoice({ stations: todayStations });
+          }
+          const payload: LotteryResultPayload = lotOutcome.result || {
+            ok: false,
+            status: 'source_unavailable',
+            stationName: matchedPendingStation?.name || directSlug,
+            sourceUrl: lotOutcome.fallbackUrl,
+            message: 'Tạm chưa tải được bảng số trực tiếp lúc này. Anh bấm mở Minh Ngọc bên dưới nhé.',
           };
-          updateCustomerInquiryStatus(latestInq.id, 'converted', {
-            id: single?.id,
-            name: single?.name || latestInq.sender,
-          });
-          pushVoiceDraftPrompt(draft);
-          return;
-        }
-      }
-    }
+          const resolvedStationName = payload.station?.name || payload.stationName || matchedPendingStation?.name || directSlug;
+          const resolvedDrawDate = payload.displayDate || payload.drawDate || lotOutcome.schedule.displayDate;
+          const resolvedPrizes = payload.prizes || [];
 
-    // 1. MULTI-TURN VOICE ORDER DRAFT HANDLING (skipped when user gives a clear music/clock/weather/app command)
-    if (activeOrderDraft && !isHighPriorityNonOrderIntent) {
-      if (
-        lowerClean === 'huy' ||
-        lowerClean === 'huy don' ||
-        lowerClean.includes('huy tao don')
-      ) {
-        setActiveOrderDraft(null);
-        setDraftEditHint(false);
-        const cancelTxt = 'Đã hủy đơn nháp anh Lương nhé.';
-        onAddMessage({
-          id: `msg-${Date.now()}-cancel`,
-          role: 'assistant',
-          text: cancelTxt,
-          timestamp: new Date().toISOString(),
-        });
-        if (settings.assistantReadAloud) speakAndGlow(cancelTxt);
-        return;
-      }
-
-      if (
-        activeOrderDraft.missingFields.includes('depositAmount') &&
-        learnedHabits?.commonDeposit &&
-        (lowerClean === 'dung' ||
-          lowerClean === 'dung roi' ||
-          lowerClean === 'co' ||
-          lowerClean === 'ok' ||
-          lowerClean.includes('nhu moi lan')) &&
-        activeOrderDraft.totalPrice > 0 &&
-        activeOrderDraft.productName
-      ) {
-        const applied: VoiceOrderDraft = {
-          ...activeOrderDraft,
-          depositAmount: learnedHabits.commonDeposit.amount,
-          missingFields: activeOrderDraft.missingFields.filter((f) => f !== 'depositAmount'),
-        };
-        pushVoiceDraftPrompt(applied);
-        return;
-      }
-
-      if (
-        (lowerClean === 'dung' ||
-          lowerClean === 'dung roi' ||
-          lowerClean === 'ok' ||
-          lowerClean === 'luu' ||
-          lowerClean === 'luu don' ||
-          lowerClean === 'dung luu don') &&
-        activeOrderDraft.totalPrice > 0 &&
-        activeOrderDraft.productName
-      ) {
-        commitVoiceOrderDraft(activeOrderDraft);
-        return;
-      }
-
-      const editRes = applyVoiceDraftEdit(text, activeOrderDraft, customers, inventory);
-      if (editRes) {
-        setDraftEditHint(false);
-        onAddMessage({
-          id: `msg-${Date.now()}-draft-edit`,
-          role: 'assistant',
-          text: `${editRes.summary}. Anh kiểm tra lại thông tin mới bên dưới:`,
-          timestamp: new Date().toISOString(),
-          pendingOrderDraft: editRes.updated,
-        });
-        setActiveOrderDraft(editRes.updated);
-        if (settings.assistantReadAloud) {
-          speakAndGlow(`${editRes.summary}, đúng chưa anh?`);
-        }
-        return;
-      }
-
-      if (activeOrderDraft.missingFields.length > 0 || draftEditHint) {
-        const merged = parseVoiceOrderDraft(text, customers, inventory, savedBank, activeOrderDraft);
-        if (merged) {
-          setDraftEditHint(false);
-          pushVoiceDraftPrompt(merged);
-          return;
-        }
-      }
-    }
-
-    if (!isHighPriorityNonOrderIntent && isVoiceOrderCreationCommand(text)) {
-      // Check "tạo đơn cho khách xxx" against saved customers (disambiguate duplicates) & prior inquiry context
-      const namedMatch = text.match(/(?:tạo đơn|lên đơn|đặt đơn|chốt đơn)\s+(?:cho\s+)?(?:khách(?:\s+hàng)?\s+)?([^\d,.;]{2,40})/i);
-      const queriedName = namedMatch?.[1]
-        ?.replace(/\b(máy|mua|lấy|đặt|giá|cọc|triệu|tr|ngàn|k|nhé|nha|giúp|giùm|em|anh)\b.*$/i, '')
-        .trim();
-      if (queriedName && queriedName.length >= 2) {
-        const hits = matchCustomersByName(queriedName, customers);
-        const pool = hits.exact.length > 0 ? hits.exact : hits.partial;
-        if (pool.length > 1) {
-          const listStr = pool
-            .slice(0, 4)
-            .map((c, i) => `${i + 1}. ${c.name}${c.phone ? ` (${c.phone})` : ''}`)
-            .join('\n');
-          const disambigMsg = `Có ${pool.length} khách phù hợp với "${queriedName}":\n${listStr}\nAnh cho em biết tên đầy đủ hoặc số điện thoại để tránh nhầm đơn nhé.`;
+          if (payload.status === 'available' && resolvedPrizes.length > 0) {
+            const chatText = `Kết quả xổ số ${resolvedStationName}${resolvedDrawDate ? ` (${resolvedDrawDate})` : ''} từ ${payload.sourceName || 'xskt.com.vn'}:\nAnh có muốn xem thêm đài khác không ạ?`;
+            const speechText =
+              lotOutcome.ttsSummary ||
+              sanitizeTextForTts(`Kết quả xổ số đài ${resolvedStationName} ${resolvedDrawDate}.`, 320);
+            onAddMessage({
+              id: `msg-${Date.now()}-lot-res`,
+              role: 'assistant',
+              text: chatText,
+              timestamp: new Date().toISOString(),
+              lotteryResult: payload,
+              lotteryStations: todayStations,
+              mediaOptions: [{ id: 'minhngoc', label: 'Đối chiếu Minh Ngọc', url: lotOutcome.fallbackUrl }],
+              actionSummary: `KQXS ${resolvedStationName}`,
+            });
+            if (settings.assistantReadAloud) speakAndGlow(speechText, true);
+          } else {
+            const honestMsg = sanitizeTextForTts(
+              payload.message ||
+                `Hiện chưa có kết quả chính thức cho đài ${resolvedStationName}. Anh có muốn xem đài khác không ạ?`,
+              300
+            );
+            onAddMessage({
+              id: `msg-${Date.now()}-lot-wait`,
+              role: 'assistant',
+              text: honestMsg,
+              timestamp: new Date().toISOString(),
+              lotteryResult: payload,
+              lotteryStations: todayStations,
+              mediaOptions: [{ id: 'minhngoc', label: 'Mở trang Minh Ngọc', url: lotOutcome.fallbackUrl }],
+              actionSummary: `Tra cứu ${resolvedStationName}`,
+            });
+            if (settings.assistantReadAloud) speakAndGlow(honestMsg, Boolean(todayStations.length));
+          }
+        } catch {
+          const netMsg = 'Không kết nối được nguồn xổ số lúc này. Anh mở nhanh Minh Ngọc hoặc kiểm tra lại mạng nhé.';
           onAddMessage({
-            id: `msg-${Date.now()}-cust-dup`,
+            id: `msg-${Date.now()}-lot-neterr`,
             role: 'assistant',
-            text: disambigMsg,
+            text: netMsg,
             timestamp: new Date().toISOString(),
-            actionSummary: 'Xác nhận khách hàng trùng tên',
+            mediaOptions: [{ id: 'minhngoc', label: 'Mở Minh Ngọc', url: 'https://www.minhngoc.net.vn/' }],
           });
-          if (settings.assistantReadAloud) {
-            speakAndGlow(`Có ${pool.length} khách tên ${queriedName}, anh chọn đúng khách giúp em nhé.`, false);
+          if (settings.assistantReadAloud) speakAndGlow(netMsg, false);
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
+      const localIntent = detectLocalIntent(text, customers);
+      const isShoppingIntent =
+        localIntent?.kind === 'shopping' || isShoppingOrSuggestionQuery(text);
+      const isHighPriorityNonOrderIntent = Boolean(
+        isShoppingIntent ||
+          (localIntent &&
+            (localIntent.kind === 'play_music' ||
+              localIntent.kind === 'play_movie' ||
+              localIntent.kind === 'media_control' ||
+              localIntent.kind === 'time_date_tet' ||
+              localIntent.kind === 'weather_query' ||
+              localIntent.kind === 'open_app' ||
+              localIntent.kind === 'read_today_notifications' ||
+              localIntent.kind === 'stop_notification_reading' ||
+              localIntent.kind === 'call_contact' ||
+              localIntent.kind === 'send_message'))
+      );
+
+      // 0. CUSTOMER INQUIRY FOLLOW-UP COMMANDS
+      if (!isHighPriorityNonOrderIntent) {
+        const isNotClosedReply =
+          lowerClean === 'chua chot' ||
+          lowerClean === 'chua' ||
+          lowerClean.includes('chua chot don') ||
+          lowerClean.includes('khach chua chot');
+        if (isNotClosedReply && !activeOrderDraft) {
+          const latestInq = getLatestActiveInquiry(true);
+          if (latestInq) {
+            updateCustomerInquiryStatus(latestInq.id, 'pending');
+            const pendingTxt = `Dạ em đã ghi nhận khách ${latestInq.sender} hỏi ${latestInq.detectedProduct} là chưa chốt, chưa tạo đơn. Em vẫn giữ lại thông tin này, khi nào chốt anh cứ nói "Chốt đơn" hoặc "Tạo đơn cho khách ${latestInq.sender}" nhé.`;
+            onAddMessage({
+              id: `msg-${Date.now()}-inq-pending`,
+              role: 'assistant',
+              text: pendingTxt,
+              timestamp: new Date().toISOString(),
+              actionSummary: `Giữ thông tin hỏi giá: ${latestInq.sender}`,
+            });
+            if (settings.assistantReadAloud) speakAndGlow(pendingTxt, false);
+            return;
           }
+        }
+
+        const isRecallInquiry =
+          lowerClean.includes('khach nao moi hoi') ||
+          lowerClean.includes('khach nao chua chot') ||
+          lowerClean.includes('khach hoi gia');
+        if (isRecallInquiry) {
+          const latestInq = getLatestActiveInquiry(true);
+          const recallTxt = latestInq
+            ? `Gần nhất có khách ${latestInq.sender} (${latestInq.appName}) hỏi "${latestInq.detectedProduct}" lúc ${new Date(latestInq.receivedAt).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })}: "${latestInq.message}". Trạng thái: ${latestInq.status === 'pending' ? 'chưa chốt' : 'đang chờ xác nhận'}. Anh có muốn tạo đơn không?`
+            : 'Hiện chưa có tin nhắn khách hỏi giá nào đang chờ chốt anh Lương nhé.';
+          onAddMessage({
+            id: `msg-${Date.now()}-inq-recall`,
+            role: 'assistant',
+            text: recallTxt,
+            timestamp: new Date().toISOString(),
+            actionSummary: 'Nhắc lại khách hỏi giá',
+          });
+          if (settings.assistantReadAloud) speakAndGlow(recallTxt, false);
+          return;
+        }
+
+        const isQuickCloseInquiry =
+          !activeOrderDraft &&
+          (lowerClean === 'chot don' ||
+            lowerClean === 'chot roi' ||
+            lowerClean === 'da chot' ||
+            lowerClean === 'chot don luon' ||
+            lowerClean === 'tao don luon' ||
+            lowerClean === 'chot');
+        if (isQuickCloseInquiry) {
+          const latestInq = getLatestActiveInquiry(true);
+          if (latestInq) {
+            const matched = matchCustomersByName(latestInq.sender, customers);
+            const pool = matched.exact.length > 0 ? matched.exact : matched.partial;
+            if (pool.length > 1) {
+              const choices = pool
+                .slice(0, 4)
+                .map((c, i) => `${i + 1}. ${c.name}${c.phone ? ` (${c.phone})` : ''}`)
+                .join('\n');
+              const askTxt = `Trong danh bạ có ${pool.length} khách trùng tên gần với "${latestInq.sender}":\n${choices}\nAnh muốn tạo đơn cho khách nào? (Em chưa tự gửi tin nhắn cho khách.)`;
+              onAddMessage({
+                id: `msg-${Date.now()}-inq-disambig`,
+                role: 'assistant',
+                text: askTxt,
+                timestamp: new Date().toISOString(),
+                actionSummary: 'Cần chọn đúng khách hàng',
+              });
+              if (settings.assistantReadAloud) {
+                speakAndGlow(
+                  `Trong danh bạ có ${pool.length} khách gần tên ${latestInq.sender}. Anh cho em biết tạo đơn cho khách nào kèm số điện thoại nhé.`,
+                  false
+                );
+              }
+              return;
+            }
+            const single = pool[0];
+            const draft: VoiceOrderDraft = {
+              id: `draft-${Date.now()}`,
+              customerName: single ? single.name : latestInq.sender,
+              phone: single?.phone || '',
+              address: single?.address || '',
+              productName: latestInq.detectedProduct !== 'sản phẩm' ? latestInq.detectedProduct : '',
+              totalPrice: 0,
+              depositAmount: 0,
+              depositExplicitNone: false,
+              depositMethod: 'cash',
+              remainingMethod: 'cash',
+              shippingFee: 0,
+              deliveryDate: new Date().toISOString().slice(0, 10),
+              bankName: savedBank.bankName,
+              bankAccountNumber: savedBank.accountNumber,
+              bankAccountOwner: savedBank.accountOwner,
+              notes: `Từ tin nhắn ${latestInq.appName}: ${latestInq.message}`,
+              missingFields: [
+                ...(latestInq.detectedProduct === 'sản phẩm' ? (['productName'] as const) : []),
+                'totalPrice',
+                'depositAmount',
+              ],
+            };
+            updateCustomerInquiryStatus(latestInq.id, 'converted', {
+              id: single?.id,
+              name: single?.name || latestInq.sender,
+            });
+            pushVoiceDraftPrompt(draft);
+            return;
+          }
+        }
+      }
+
+      // 1. MULTI-TURN VOICE ORDER DRAFT HANDLING
+      if (activeOrderDraft && !isHighPriorityNonOrderIntent) {
+        if (
+          lowerClean === 'huy' ||
+          lowerClean === 'huy don' ||
+          lowerClean.includes('huy tao don')
+        ) {
+          setActiveOrderDraft(null);
+          setDraftEditHint(false);
+          const cancelTxt = 'Đã hủy đơn nháp anh Lương nhé.';
+          onAddMessage({
+            id: `msg-${Date.now()}-cancel`,
+            role: 'assistant',
+            text: cancelTxt,
+            timestamp: new Date().toISOString(),
+          });
+          if (settings.assistantReadAloud) speakAndGlow(cancelTxt);
+          return;
+        }
+
+        if (
+          activeOrderDraft.missingFields.includes('depositAmount') &&
+          learnedHabits?.commonDeposit &&
+          (lowerClean === 'dung' ||
+            lowerClean === 'dung roi' ||
+            lowerClean === 'co' ||
+            lowerClean === 'ok' ||
+            lowerClean.includes('nhu moi lan')) &&
+          activeOrderDraft.totalPrice > 0 &&
+          activeOrderDraft.productName
+        ) {
+          const applied: VoiceOrderDraft = {
+            ...activeOrderDraft,
+            depositAmount: learnedHabits.commonDeposit.amount,
+            missingFields: activeOrderDraft.missingFields.filter((f) => f !== 'depositAmount'),
+          };
+          pushVoiceDraftPrompt(applied);
+          return;
+        }
+
+        if (
+          (lowerClean === 'dung' ||
+            lowerClean === 'dung roi' ||
+            lowerClean === 'ok' ||
+            lowerClean === 'luu' ||
+            lowerClean === 'luu don' ||
+            lowerClean === 'dung luu don') &&
+          activeOrderDraft.totalPrice > 0 &&
+          activeOrderDraft.productName
+        ) {
+          commitVoiceOrderDraft(activeOrderDraft);
+          return;
+        }
+
+        const editRes = applyVoiceDraftEdit(text, activeOrderDraft, customers, inventory);
+        if (editRes) {
+          setDraftEditHint(false);
+          onAddMessage({
+            id: `msg-${Date.now()}-draft-edit`,
+            role: 'assistant',
+            text: `${editRes.summary}. Anh kiểm tra lại thông tin mới bên dưới:`,
+            timestamp: new Date().toISOString(),
+            pendingOrderDraft: editRes.updated,
+          });
+          setActiveOrderDraft(editRes.updated);
+          if (settings.assistantReadAloud) {
+            speakAndGlow(`${editRes.summary}, đúng chưa anh?`);
+          }
+          return;
+        }
+
+        if (activeOrderDraft.missingFields.length > 0 || draftEditHint) {
+          const merged = parseVoiceOrderDraft(text, customers, inventory, savedBank, activeOrderDraft);
+          if (merged) {
+            setDraftEditHint(false);
+            pushVoiceDraftPrompt(merged);
+            return;
+          }
+        }
+      }
+
+      if (!isHighPriorityNonOrderIntent && isVoiceOrderCreationCommand(text)) {
+        const namedMatch = text.match(/(?:tạo đơn|lên đơn|đặt đơn|chốt đơn)\s+(?:cho\s+)?(?:khách(?:\s+hàng)?\s+)?([^\d,.;]{2,40})/i);
+        const queriedName = namedMatch?.[1]
+          ?.replace(/\b(máy|mua|lấy|đặt|giá|cọc|triệu|tr|ngàn|k|nhé|nha|giúp|giùm|em|anh)\b.*$/i, '')
+          .trim();
+        if (queriedName && queriedName.length >= 2) {
+          const hits = matchCustomersByName(queriedName, customers);
+          const pool = hits.exact.length > 0 ? hits.exact : hits.partial;
+          if (pool.length > 1) {
+            const listStr = pool
+              .slice(0, 4)
+              .map((c, i) => `${i + 1}. ${c.name}${c.phone ? ` (${c.phone})` : ''}`)
+              .join('\n');
+            const disambigMsg = `Có ${pool.length} khách phù hợp với "${queriedName}":\n${listStr}\nAnh cho em biết tên đầy đủ hoặc số điện thoại để tránh nhầm đơn nhé.`;
+            onAddMessage({
+              id: `msg-${Date.now()}-cust-dup`,
+              role: 'assistant',
+              text: disambigMsg,
+              timestamp: new Date().toISOString(),
+              actionSummary: 'Xác nhận khách hàng trùng tên',
+            });
+            if (settings.assistantReadAloud) {
+              speakAndGlow(`Có ${pool.length} khách tên ${queriedName}, anh chọn đúng khách giúp em nhé.`, false);
+            }
+            return;
+          }
+        }
+
+        const parsedDraft = parseVoiceOrderDraft(text, customers, inventory, savedBank, null);
+        if (parsedDraft) {
+          const priorInq = findInquiryByCustomerName(parsedDraft.customerName || queriedName || '');
+          if (priorInq) {
+            if (!parsedDraft.productName && priorInq.detectedProduct !== 'sản phẩm') {
+              parsedDraft.productName = priorInq.detectedProduct;
+              parsedDraft.missingFields = parsedDraft.missingFields.filter((f) => f !== 'productName');
+            }
+            if (!parsedDraft.notes) {
+              parsedDraft.notes = `Từ tin nhắn ${priorInq.appName}: ${priorInq.message}`;
+            }
+            updateCustomerInquiryStatus(priorInq.id, 'converted', {
+              name: parsedDraft.customerName || priorInq.sender,
+            });
+          }
+          pushVoiceDraftPrompt(parsedDraft);
           return;
         }
       }
 
-      const parsedDraft = parseVoiceOrderDraft(text, customers, inventory, savedBank, null);
-      if (parsedDraft) {
-        const priorInq = findInquiryByCustomerName(parsedDraft.customerName || queriedName || '');
-        if (priorInq) {
-          if (!parsedDraft.productName && priorInq.detectedProduct !== 'sản phẩm') {
-            parsedDraft.productName = priorInq.detectedProduct;
-            parsedDraft.missingFields = parsedDraft.missingFields.filter((f) => f !== 'productName');
-          }
-          if (!parsedDraft.notes) {
-            parsedDraft.notes = `Từ tin nhắn ${priorInq.appName}: ${priorInq.message}`;
-          }
-          updateCustomerInquiryStatus(priorInq.id, 'converted', {
-            name: parsedDraft.customerName || priorInq.sender,
-          });
+      // Helper: dispatch structured browser action directly to embedded AssistantMiniBrowser (auto-switches to Tab Web)
+      const runAssistantBrowserAction = (action: BrowserAction) => {
+        if (action.type !== 'close_browser') {
+          setShowMiniBrowser(true);
+          onNavigateTab('web');
+        } else {
+          setShowMiniBrowser(false);
         }
-        pushVoiceDraftPrompt(parsedDraft);
+        const outcome = miniBrowserRef.current?.dispatchAction(action);
+        if (!outcome && action.type !== 'close_browser') {
+          window.setTimeout(() => {
+            miniBrowserRef.current?.dispatchAction(action);
+          }, 70);
+        }
+        const replyText = outcome?.ok === false && outcome.message ? outcome.message : action.speechReply;
+        onAddMessage({
+          id: `msg-${Date.now()}-browser`,
+          role: 'assistant',
+          text: replyText,
+          timestamp: new Date().toISOString(),
+          actionSummary: action.actionLabel,
+        });
+        if (settings.assistantReadAloud) {
+          speakAndGlow(replyText, false);
+        }
+      };
+
+      const browserCtxSnapshot = miniBrowserRef.current?.getContext() || {
+        isOpen: showMiniBrowser,
+        currentQuery: '',
+        currentSource: 'all' as const,
+        customSources: undefined,
+      };
+
+      if (showMiniBrowser && (!localIntent || localIntent.kind === 'shopping')) {
+        const followUpAction = parseAssistantBrowserAction(text, {
+          browserOpen: true,
+          currentQuery: browserCtxSnapshot.currentQuery,
+          currentSource: browserCtxSnapshot.currentSource,
+          customSources: browserCtxSnapshot.customSources,
+        });
+        if (followUpAction) {
+          runAssistantBrowserAction(followUpAction);
+          return;
+        }
+      }
+
+      if (localIntent?.kind === 'time_date_tet') {
+        onAddMessage({
+          id: `msg-${Date.now()}-clock`,
+          role: 'assistant',
+          text: localIntent.reply,
+          timestamp: new Date().toISOString(),
+          actionSummary: 'Đồng hồ & lịch thực tế',
+        });
+        if (settings.assistantReadAloud) speakAndGlow(localIntent.reply, false);
         return;
       }
-    }
 
-    // Helper: dispatch structured browser action directly to embedded AssistantMiniBrowser (auto-switches to Tab Web)
-    const runAssistantBrowserAction = (action: BrowserAction) => {
-      if (action.type !== 'close_browser') {
-        setShowMiniBrowser(true);
-        onNavigateTab('web');
-      } else {
-        setShowMiniBrowser(false);
-      }
-      const outcome = miniBrowserRef.current?.dispatchAction(action);
-      if (!outcome && action.type !== 'close_browser') {
-        window.setTimeout(() => {
-          miniBrowserRef.current?.dispatchAction(action);
-        }, 70);
-      }
-      const replyText = outcome?.ok === false && outcome.message ? outcome.message : action.speechReply;
-      onAddMessage({
-        id: `msg-${Date.now()}-browser`,
-        role: 'assistant',
-        text: replyText,
-        timestamp: new Date().toISOString(),
-        actionSummary: action.actionLabel,
-      });
-      if (settings.assistantReadAloud) {
-        speakAndGlow(replyText, false);
-      }
-    };
+      if (localIntent?.kind === 'read_today_notifications') {
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const todayItems = [...notifications]
+          .filter((n) => n.timestamp.slice(0, 10) === todayIso)
+          .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 
-    const browserCtxSnapshot = miniBrowserRef.current?.getContext() || {
-      isOpen: showMiniBrowser,
-      currentQuery: '',
-      currentSource: 'all' as const,
-      customSources: undefined,
-    };
+        if (todayItems.length === 0) {
+          const emptyMsg = 'Hôm nay chưa có thông báo mới nào anh Lương nhé.';
+          onAddMessage({
+            id: `msg-${Date.now()}-todaynotif`,
+            role: 'assistant',
+            text: emptyMsg,
+            timestamp: new Date().toISOString(),
+          });
+          if (settings.assistantReadAloud) speakAndGlow(emptyMsg);
+          return;
+        }
 
-    // When the embedded mini browser is open, allow natural follow-up AI controls without hijacking deterministic non-shopping intents
-    if (showMiniBrowser && (!localIntent || localIntent.kind === 'shopping')) {
-      const followUpAction = parseAssistantBrowserAction(text, {
-        browserOpen: true,
-        currentQuery: browserCtxSnapshot.currentQuery,
-        currentSource: browserCtxSnapshot.currentSource,
-        customSources: browserCtxSnapshot.customSources,
-      });
-      if (followUpAction) {
-        runAssistantBrowserAction(followUpAction);
-        return;
-      }
-    }
+        const totalBankIn = todayItems.reduce((sum, n) => {
+          const parsedTx = parseIncomingTransferNotification(n, customers);
+          return sum + (parsedTx && parsedTx.source === 'bank' ? parsedTx.amount : 0);
+        }, 0);
 
-    // Dispatch deterministic localIntent computed above (high-priority intents already bypassed activeOrderDraft)
+        const spokenList = todayItems
+          .map((n, idx) => {
+            const timeStr = new Date(n.timestamp).toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            return `Thông báo ${idx + 1}, lúc ${timeStr}, từ ${n.appName}, ${n.sender}: ${n.message}.`;
+          })
+          .join(' ');
+        const totalSpeech =
+          totalBankIn > 0
+            ? ` Tổng tiền chuyển khoản nhận được hôm nay là ${formatVNMoneySpeech(totalBankIn)}.`
+            : '';
+        const fullSpeech = `Hôm nay anh có ${todayItems.length} thông báo. ${spokenList}${totalSpeech}`;
 
-    if (localIntent?.kind === 'time_date_tet') {
-      onAddMessage({
-        id: `msg-${Date.now()}-clock`,
-        role: 'assistant',
-        text: localIntent.reply,
-        timestamp: new Date().toISOString(),
-        actionSummary: 'Đồng hồ & lịch thực tế',
-      });
-      if (settings.assistantReadAloud) speakAndGlow(localIntent.reply, false);
-      return;
-    }
-
-    // Part 4: Read Today's Notification History chronologically + sum bank transfers
-    if (localIntent?.kind === 'read_today_notifications') {
-      const todayIso = new Date().toISOString().slice(0, 10);
-      const todayItems = [...notifications]
-        .filter((n) => n.timestamp.slice(0, 10) === todayIso)
-        .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
-
-      if (todayItems.length === 0) {
-        const emptyMsg = 'Hôm nay chưa có thông báo mới nào anh Lương nhé.';
         onAddMessage({
           id: `msg-${Date.now()}-todaynotif`,
           role: 'assistant',
-          text: emptyMsg,
+          text: `Tổng hợp ${todayItems.length} thông báo hôm nay${totalBankIn > 0 ? ` · Tổng tiền CK nhận: ${formatVND(totalBankIn)}` : ''}:`,
           timestamp: new Date().toISOString(),
+          todayNotificationsSummary: {
+            items: todayItems,
+            totalBankIn,
+          },
         });
-        if (settings.assistantReadAloud) speakAndGlow(emptyMsg);
+        if (settings.assistantReadAloud) speakAndGlow(fullSpeech);
         return;
       }
 
-      const totalBankIn = todayItems.reduce((sum, n) => {
-        const parsedTx = parseIncomingTransferNotification(n, customers);
-        return sum + (parsedTx && parsedTx.source === 'bank' ? parsedTx.amount : 0);
-      }, 0);
-
-      const spokenList = todayItems
-        .map((n, idx) => {
-          const timeStr = new Date(n.timestamp).toLocaleTimeString('vi-VN', {
-            hour: '2-digit',
-            minute: '2-digit',
-          });
-          return `Thông báo ${idx + 1}, lúc ${timeStr}, từ ${n.appName}, ${n.sender}: ${n.message}.`;
-        })
-        .join(' ');
-      const totalSpeech =
-        totalBankIn > 0
-          ? ` Tổng tiền chuyển khoản nhận được hôm nay là ${formatVNMoneySpeech(totalBankIn)}.`
-          : '';
-      const fullSpeech = `Hôm nay anh có ${todayItems.length} thông báo. ${spokenList}${totalSpeech}`;
-
-      onAddMessage({
-        id: `msg-${Date.now()}-todaynotif`,
-        role: 'assistant',
-        text: `Tổng hợp ${todayItems.length} thông báo hôm nay${totalBankIn > 0 ? ` · Tổng tiền CK nhận: ${formatVND(totalBankIn)}` : ''}:`,
-        timestamp: new Date().toISOString(),
-        todayNotificationsSummary: {
-          items: todayItems,
-          totalBankIn,
-        },
-      });
-      if (settings.assistantReadAloud) speakAndGlow(fullSpeech);
-      return;
-    }
-
-    // Part 6: Tab Navigation
-    if (localIntent?.kind === 'navigate_tab') {
-      const reply = `Đang mở tab ${localIntent.label} cho anh Lương.`;
-      onNavigateTab(localIntent.tab);
-      onAddMessage({
-        id: `msg-${Date.now()}-nav`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        actionSummary: `Đã chuyển sang ${localIntent.label}`,
-      });
-      if (settings.assistantReadAloud) speakAndGlow(reply);
-      return;
-    }
-
-    // Part 6: Search Customer Orders
-    if (localIntent?.kind === 'search_orders') {
-      const q = stripAccentsLower(localIntent.customerQuery).replace(/^(anh|chi|chu|bac|em|co)\s+/i, '');
-      const matched = orders.filter(
-        (o) =>
-          stripAccentsLower(o.customerName).includes(q) ||
-          stripAccentsLower(o.orderCode).includes(q) ||
-          o.phone.includes(q)
-      );
-      const reply =
-        matched.length > 0
-          ? `Tìm thấy ${matched.length} đơn hàng của "${localIntent.customerQuery}":`
-          : `Không tìm thấy đơn hàng nào của "${localIntent.customerQuery}".`;
-      onAddMessage({
-        id: `msg-${Date.now()}-findord`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        matchingOrders: matched.slice(0, 6),
-      });
-      if (settings.assistantReadAloud) speakAndGlow(reply);
-      return;
-    }
-
-    // Part 6: Delete Order with explicit confirmation
-    if (localIntent?.kind === 'delete_order_request') {
-      const q = stripAccentsLower(localIntent.customerQuery).replace(/^(anh|chi|chu|bac|em|co)\s+/i, '');
-      const target = orders.find(
-        (o) =>
-          stripAccentsLower(o.customerName).includes(q) ||
-          stripAccentsLower(o.orderCode).includes(q)
-      );
-      if (!target) {
-        const notFound = `Không tìm thấy đơn hàng nào khớp với "${localIntent.customerQuery}" để xóa.`;
+      if (localIntent?.kind === 'navigate_tab') {
+        const reply = `Đang mở tab ${localIntent.label} cho anh Lương.`;
+        onNavigateTab(localIntent.tab);
         onAddMessage({
-          id: `msg-${Date.now()}-delnf`,
+          id: `msg-${Date.now()}-nav`,
           role: 'assistant',
-          text: notFound,
+          text: reply,
           timestamp: new Date().toISOString(),
+          actionSummary: `Đã chuyển sang ${localIntent.label}`,
         });
-        if (settings.assistantReadAloud) speakAndGlow(notFound);
+        if (settings.assistantReadAloud) speakAndGlow(reply);
         return;
       }
-      const ask = `Anh có chắc chắn muốn xóa đơn #${target.orderCode} của ${target.customerName} (${target.productName}) không?`;
-      onAddMessage({
-        id: `msg-${Date.now()}-delconfirm`,
-        role: 'assistant',
-        text: ask,
-        timestamp: new Date().toISOString(),
-        pendingDeleteOrder: {
-          orderId: target.id,
-          orderCode: target.orderCode,
-          customerName: target.customerName,
-          productName: target.productName,
-        },
-      });
-      if (settings.assistantReadAloud) speakAndGlow(ask);
-      return;
-    }
 
-    // Part 6: Offline Instant Business Q&A (Revenue, Stock, Debt, Customer Purchase Count)
-    if (localIntent?.kind === 'business_qa') {
-      const answer = generateOfflineAssistantReply(text, { orders, customers, inventory });
-      onAddMessage({
-        id: `msg-${Date.now()}-bqa`,
-        role: 'assistant',
-        text: answer,
-        timestamp: new Date().toISOString(),
-        actionSummary: 'Dữ liệu thực tế cửa hàng VĨ LƯƠNG BUSINESS',
-      });
-      if (settings.assistantReadAloud) speakAndGlow(answer, true);
-      return;
-    }
-
-    if (localIntent?.kind === 'stop_notification_reading') {
-      audioTaskManager.cancelNotificationReading(true);
-      const reply = 'Đã dừng đọc thông báo.';
-      showFloatingToast({ severity: 'info', message: reply });
-      onAddMessage({
-        id: `msg-${Date.now()}-stopnotif`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        actionSummary: 'Đã dừng đọc thông báo',
-      });
-      return;
-    }
-
-    if (localIntent?.kind === 'media_control') {
-      let reply = '';
-      switch (localIntent.action) {
-        case 'pause':
-          reply = pauseMedia(true)
-            ? 'Đã tạm dừng phát media.'
-            : 'Hiện không có bài nhạc hoặc phim nào đang phát.';
-          break;
-        case 'resume':
-          reply = resumeMedia(true)
-            ? 'Đã tiếp tục phát.'
-            : 'Hiện chưa có bài nhạc hoặc phim nào để tiếp tục.';
-          break;
-        case 'next': {
-          const item = nextTrack();
-          reply = item
-            ? `Đang chuyển sang: ${item.title}.`
-            : 'Danh sách hiện tại chỉ có 1 mục, chưa có bài tiếp theo.';
-          break;
-        }
-        case 'prev': {
-          const item = prevTrack();
-          reply = item
-            ? `Đang quay lại: ${item.title}.`
-            : 'Danh sách hiện tại chỉ có 1 mục, chưa có bài trước đó.';
-          break;
-        }
-        case 'stop':
-          stopMusicCompletely();
-          reply = 'Đã tắt trình phát media.';
-          break;
-        case 'open_youtube': {
-          const opened = await openCurrentInExternal('youtube');
-          reply = opened
-            ? 'Đang mở nội dung hiện tại bằng YouTube.'
-            : 'Chưa có nội dung nào trong trình phát để mở trên YouTube.';
-          break;
-        }
-        case 'volume_up': {
-          const nextVol = audioTaskManager.adjustUserMediaVolume(15);
-          onUpdateSettings({ mediaVolume: nextVol });
-          reply = `Đã tăng âm lượng nhạc lên ${nextVol}%.`;
-          break;
-        }
-        case 'volume_down': {
-          const nextVol = audioTaskManager.adjustUserMediaVolume(-15);
-          onUpdateSettings({ mediaVolume: nextVol });
-          reply = `Đã giảm âm lượng nhạc xuống ${nextVol}%.`;
-          break;
-        }
-        case 'volume_set': {
-          const nextVol = audioTaskManager.setUserMediaVolume(localIntent.volumeValue ?? 75);
-          onUpdateSettings({ mediaVolume: nextVol });
-          reply = `Đã đặt âm lượng nhạc ở mức ${nextVol}%.`;
-          break;
-        }
+      if (localIntent?.kind === 'search_orders') {
+        const q = stripAccentsLower(localIntent.customerQuery).replace(/^(anh|chi|chu|bac|em|co)\s+/i, '');
+        const matched = orders.filter(
+          (o) =>
+            stripAccentsLower(o.customerName).includes(q) ||
+            stripAccentsLower(o.orderCode).includes(q) ||
+            o.phone.includes(q)
+        );
+        const reply =
+          matched.length > 0
+            ? `Tìm thấy ${matched.length} đơn hàng của "${localIntent.customerQuery}":`
+            : `Không tìm thấy đơn hàng nào của "${localIntent.customerQuery}".`;
+        onAddMessage({
+          id: `msg-${Date.now()}-findord`,
+          role: 'assistant',
+          text: reply,
+          timestamp: new Date().toISOString(),
+          matchingOrders: matched.slice(0, 6),
+        });
+        if (settings.assistantReadAloud) speakAndGlow(reply);
+        return;
       }
-      showFloatingToast({ severity: 'info', message: reply });
-      onAddMessage({
-        id: `msg-${Date.now()}-mediactrl`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        actionSummary: reply,
-      });
-      if (settings.assistantReadAloud && localIntent.action !== 'resume') {
-        speakAndGlow(reply, false);
+
+      if (localIntent?.kind === 'delete_order_request') {
+        const q = stripAccentsLower(localIntent.customerQuery).replace(/^(anh|chi|chu|bac|em|co)\s+/i, '');
+        const target = orders.find(
+          (o) =>
+            stripAccentsLower(o.customerName).includes(q) ||
+            stripAccentsLower(o.orderCode).includes(q)
+        );
+        if (!target) {
+          const notFound = `Không tìm thấy đơn hàng nào khớp với "${localIntent.customerQuery}" để xóa.`;
+          onAddMessage({
+            id: `msg-${Date.now()}-delnf`,
+            role: 'assistant',
+            text: notFound,
+            timestamp: new Date().toISOString(),
+          });
+          if (settings.assistantReadAloud) speakAndGlow(notFound);
+          return;
+        }
+        const ask = `Anh có chắc chắn muốn xóa đơn #${target.orderCode} của ${target.customerName} (${target.productName}) không?`;
+        onAddMessage({
+          id: `msg-${Date.now()}-delconfirm`,
+          role: 'assistant',
+          text: ask,
+          timestamp: new Date().toISOString(),
+          pendingDeleteOrder: {
+            orderId: target.id,
+            orderCode: target.orderCode,
+            customerName: target.customerName,
+            productName: target.productName,
+          },
+        });
+        if (settings.assistantReadAloud) speakAndGlow(ask);
+        return;
       }
-      return;
-    }
 
-    if (localIntent?.kind === 'play_movie' || localIntent?.kind === 'search_media') {
-      setLoading(true);
-      try {
-        const mediaKind = localIntent.kind === 'play_movie' ? 'movie' : localIntent.mediaKind;
-        const isSearchOnly =
-          localIntent.kind === 'search_media' ? Boolean(localIntent.searchOnly) : false;
+      if (localIntent?.kind === 'business_qa') {
+        const answer = generateOfflineAssistantReply(text, { orders, customers, inventory });
+        onAddMessage({
+          id: `msg-${Date.now()}-bqa`,
+          role: 'assistant',
+          text: answer,
+          timestamp: new Date().toISOString(),
+          actionSummary: 'Dữ liệu thực tế cửa hàng VĨ LƯƠNG BUSINESS',
+        });
+        if (settings.assistantReadAloud) speakAndGlow(answer, true);
+        return;
+      }
 
-        if (mediaKind === 'movie') {
-          const [movieRes, outcome] = await Promise.all([
-            lookupMoviePublic(localIntent.query),
-            isSearchOnly
-              ? Promise.resolve(null)
-              : triggerPlayMusic(localIntent.query, '', 'movie', false),
-          ]);
-          const playedInApp = outcome?.status === 'playing_in_app';
-          const movieSummaryMsg = playedInApp
-            ? `${outcome.chatReply}\n\n${movieRes.summary}`
-            : movieRes.ttsSummary;
-          const movieSpeech = sanitizeTextForTts(
-            playedInApp ? outcome.spokenReply : movieRes.ttsSummary,
-            340
+      if (localIntent?.kind === 'stop_notification_reading') {
+        audioTaskManager.cancelNotificationReading(true);
+        const reply = 'Đã dừng đọc thông báo.';
+        showFloatingToast({ severity: 'info', message: reply });
+        onAddMessage({
+          id: `msg-${Date.now()}-stopnotif`,
+          role: 'assistant',
+          text: reply,
+          timestamp: new Date().toISOString(),
+          actionSummary: 'Đã dừng đọc thông báo',
+        });
+        return;
+      }
+
+      if (localIntent?.kind === 'media_control') {
+        let reply = '';
+        switch (localIntent.action) {
+          case 'pause':
+            reply = pauseMedia(true)
+              ? 'Đã tạm dừng phát media.'
+              : 'Hiện không có bài nhạc hoặc phim nào đang phát.';
+            break;
+          case 'resume':
+            reply = resumeMedia(true)
+              ? 'Đã tiếp tục phát.'
+              : 'Hiện chưa có bài nhạc hoặc phim nào để tiếp tục.';
+            break;
+          case 'next': {
+            const item = nextTrack();
+            reply = item
+              ? `Đang chuyển sang: ${item.title}.`
+              : 'Danh sách hiện tại chỉ có 1 mục, chưa có bài tiếp theo.';
+            break;
+          }
+          case 'prev': {
+            const item = prevTrack();
+            reply = item
+              ? `Đang quay lại: ${item.title}.`
+              : 'Danh sách hiện tại chỉ có 1 mục, chưa có bài trước đó.';
+            break;
+          }
+          case 'stop':
+            stopMusicCompletely();
+            reply = 'Đã tắt trình phát media.';
+            break;
+          case 'open_youtube': {
+            const opened = await openCurrentInExternal('youtube');
+            reply = opened
+              ? 'Đang mở nội dung hiện tại bằng YouTube.'
+              : 'Chưa có nội dung nào trong trình phát để mở trên YouTube.';
+            break;
+          }
+          case 'volume_up': {
+            const nextVol = audioTaskManager.adjustUserMediaVolume(15);
+            onUpdateSettings({ mediaVolume: nextVol });
+            reply = `Đã tăng âm lượng nhạc lên ${nextVol}%.`;
+            break;
+          }
+          case 'volume_down': {
+            const nextVol = audioTaskManager.adjustUserMediaVolume(-15);
+            onUpdateSettings({ mediaVolume: nextVol });
+            reply = `Đã giảm âm lượng nhạc xuống ${nextVol}%.`;
+            break;
+          }
+          case 'volume_set': {
+            const nextVol = audioTaskManager.setUserMediaVolume(localIntent.volumeValue ?? 75);
+            onUpdateSettings({ mediaVolume: nextVol });
+            reply = `Đã đặt âm lượng nhạc ở mức ${nextVol}%.`;
+            break;
+          }
+        }
+        showFloatingToast({ severity: 'info', message: reply });
+        onAddMessage({
+          id: `msg-${Date.now()}-mediactrl`,
+          role: 'assistant',
+          text: reply,
+          timestamp: new Date().toISOString(),
+          actionSummary: reply,
+        });
+        if (settings.assistantReadAloud && localIntent.action !== 'resume') {
+          speakAndGlow(reply, false);
+        }
+        return;
+      }
+
+      if (localIntent?.kind === 'play_movie' || localIntent?.kind === 'search_media') {
+        setLoading(true);
+        try {
+          const mediaKind = localIntent.kind === 'play_movie' ? 'movie' : localIntent.mediaKind;
+          const isSearchOnly =
+            localIntent.kind === 'search_media' ? Boolean(localIntent.searchOnly) : false;
+
+          if (mediaKind === 'movie') {
+            const [movieRes, outcome] = await Promise.all([
+              lookupMoviePublic(localIntent.query),
+              isSearchOnly
+                ? Promise.resolve(null)
+                : triggerPlayMusic(localIntent.query, '', 'movie', false),
+            ]);
+            const playedInApp = outcome?.status === 'playing_in_app';
+            const movieSummaryMsg = playedInApp
+              ? `${outcome.chatReply}\n\n${movieRes.summary}`
+              : movieRes.ttsSummary;
+            const movieSpeech = sanitizeTextForTts(
+              playedInApp ? outcome.spokenReply : movieRes.ttsSummary,
+              340
+            );
+            onAddMessage({
+              id: `msg-${Date.now()}-movie`,
+              role: 'assistant',
+              text: movieSummaryMsg,
+              timestamp: new Date().toISOString(),
+              music: outcome?.track
+                ? {
+                    title: outcome.track.title,
+                    artist: outcome.track.artist,
+                    videoId: outcome.track.youtubeVideoId,
+                  }
+                : undefined,
+              movieInfo: {
+                title: movieRes.title,
+                year: movieRes.year,
+                genre: movieRes.genre,
+                summary: movieRes.summary,
+                thumbnailUrl: movieRes.thumbnailUrl,
+                links: movieRes.links,
+              },
+              actionSummary: playedInApp
+                ? `${outcome?.track?.sourceLabel || 'Đang mở phim'}: ${movieRes.title}`
+                : `Thông tin & lịch chiếu phim: ${movieRes.title}`,
+            });
+            if (settings.assistantReadAloud) {
+              speakAndGlow(movieSpeech, false);
+            }
+          } else {
+            const [outcome, musicRes] = await Promise.all([
+              triggerPlayMusic(localIntent.query, '', 'music', isSearchOnly),
+              lookupMusicPublic(localIntent.query, ''),
+            ]);
+            const externalOpts = musicRes.externalOptions.map((o) => ({
+              id: o.id,
+              label: o.label,
+              url: o.url,
+            }));
+            onAddMessage({
+              id: `msg-${Date.now()}-media`,
+              role: 'assistant',
+              text: outcome.chatReply,
+              timestamp: new Date().toISOString(),
+              music: outcome.track
+                ? {
+                    title: outcome.track.title,
+                    artist: outcome.track.artist,
+                    videoId: outcome.track.youtubeVideoId,
+                  }
+                : undefined,
+              mediaOptions: externalOpts,
+              actionSummary:
+                outcome.status === 'playing_in_app'
+                  ? `${outcome.track?.sourceLabel || 'Đang mở'}: ${outcome.track?.title}`
+                  : `Mở kết quả tìm kiếm: ${localIntent.query}`,
+            });
+            if (settings.assistantReadAloud) {
+              speakAndGlow(
+                sanitizeTextForTts(
+                  outcome.status === 'playing_in_app' ? outcome.spokenReply : musicRes.ttsSummary,
+                  320
+                ),
+                false
+              );
+            }
+          }
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (localIntent?.kind === 'stop_music') {
+        stopMusicCompletely();
+        const reply = 'Đã dừng phát nhạc theo yêu cầu của anh Lương.';
+        showFloatingToast({ severity: 'info', message: reply });
+        onAddMessage({
+          id: `msg-${Date.now()}-stopmusic`,
+          role: 'assistant',
+          text: reply,
+          timestamp: new Date().toISOString(),
+          actionSummary: 'Đã tắt nhạc',
+        });
+        if (settings.assistantReadAloud) speakAndGlow(reply, false);
+        return;
+      }
+
+      if (localIntent?.kind === 'weather_query') {
+        setLoading(true);
+        try {
+          const rawNorm = stripAccentsLower(localIntent.rawQuery || '');
+          const userNamedOtherPlace =
+            rawNorm.includes('ha noi') ||
+            rawNorm.includes('da nang') ||
+            rawNorm.includes('da lat') ||
+            rawNorm.includes('can tho') ||
+            rawNorm.includes('hai phong') ||
+            rawNorm.includes('nha trang') ||
+            rawNorm.includes('vung tau') ||
+            rawNorm.includes('hue') ||
+            rawNorm.includes('phu quoc') ||
+            rawNorm.includes('binh duong') ||
+            rawNorm.includes('dong nai') ||
+            /\b(o|tai)\s+(quan|huyen|phuong|xa|thanh pho|tp|tinh)\s+/.test(rawNorm);
+
+          let gpsCoords: { lat: number; lon: number } | undefined;
+          if (!userNamedOtherPlace && typeof navigator !== 'undefined' && navigator.geolocation) {
+            try {
+              const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+                navigator.geolocation.getCurrentPosition(resolve, reject, {
+                  timeout: 3200,
+                  maximumAge: 300000,
+                  enableHighAccuracy: false,
+                })
+              );
+              gpsCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+            } catch {
+              // Fall back smoothly
+            }
+          }
+          const preferredLabel = userNamedOtherPlace
+            ? localIntent.locationLabel
+            : settings.manualWeatherLocation?.trim() || localIntent.locationLabel;
+          const weatherReply = await fetchLiveWeatherVietnam(
+            preferredLabel,
+            localIntent.rawQuery,
+            gpsCoords
           );
           onAddMessage({
-            id: `msg-${Date.now()}-movie`,
+            id: `msg-${Date.now()}-w`,
             role: 'assistant',
-            text: movieSummaryMsg,
+            text: weatherReply,
             timestamp: new Date().toISOString(),
-            music: outcome?.track
-              ? {
-                  title: outcome.track.title,
-                  artist: outcome.track.artist,
-                  videoId: outcome.track.youtubeVideoId,
-                }
-              : undefined,
-            movieInfo: {
-              title: movieRes.title,
-              year: movieRes.year,
-              genre: movieRes.genre,
-              summary: movieRes.summary,
-              thumbnailUrl: movieRes.thumbnailUrl,
-              links: movieRes.links,
-            },
-            actionSummary: playedInApp
-              ? `${outcome?.track?.sourceLabel || 'Đang mở phim'}: ${movieRes.title}`
-              : `Thông tin & lịch chiếu phim: ${movieRes.title}`,
+            actionSummary: 'Thời tiết trực tiếp',
+          });
+          if (settings.assistantEnabled && settings.assistantReadAloud) {
+            speakAndGlow(weatherReply, false);
+          }
+        } catch (err: unknown) {
+          const errMsg =
+            err instanceof Error && err.message
+              ? `Không lấy được dữ liệu thời tiết lúc này: ${err.message}. Anh kiểm tra lại mạng hoặc OpenWeather Key trong Cài đặt nhé.`
+              : 'Không lấy được dữ liệu thời tiết lúc này. Anh kiểm tra lại kết nối mạng nhé.';
+          onAddMessage({
+            id: `msg-${Date.now()}-werr`,
+            role: 'assistant',
+            text: errMsg,
+            timestamp: new Date().toISOString(),
+            actionSummary: 'Lỗi tải thời tiết',
+          });
+          if (settings.assistantEnabled && settings.assistantReadAloud) {
+            speakAndGlow(errMsg, false);
+          }
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (localIntent?.kind === 'open_app') {
+        const appRes = await nativeOpenApp(localIntent.appName);
+        const reply = appRes.note;
+        onAddMessage({
+          id: `msg-${Date.now()}-app`,
+          role: 'assistant',
+          text: reply,
+          timestamp: new Date().toISOString(),
+          actionSummary: reply,
+        });
+        if (settings.assistantReadAloud) speakAndGlow(reply);
+        return;
+      }
+
+      if (localIntent?.kind === 'send_message') {
+        const reply = `Em đã soạn tin nhắn cho ${localIntent.contactName}. Anh kiểm tra rồi bấm Gửi nhé:`;
+        onAddMessage({
+          id: `msg-${Date.now()}-a`,
+          role: 'assistant',
+          text: reply,
+          timestamp: new Date().toISOString(),
+          pendingMessage: {
+            contactName: localIntent.contactName,
+            phone: localIntent.phone,
+            channel: localIntent.channel,
+            text: localIntent.messageText,
+          },
+        });
+        if (settings.assistantReadAloud) speakAndGlow(reply);
+        return;
+      }
+
+      if (localIntent?.kind === 'call_contact') {
+        let resolvedName = localIntent.contactName;
+        let resolvedPhone = localIntent.phone;
+        if (!resolvedPhone && isNativeAndroid()) {
+          const contactRes = await nativeLookupContactPhone(localIntent.contactName);
+          if (contactRes?.found && contactRes.phone) {
+            resolvedPhone = contactRes.phone;
+            if (contactRes.name) resolvedName = contactRes.name;
+          }
+        }
+
+        let calledNow = false;
+        if (resolvedPhone && (sendOpts?.source === 'voice' || isNativeAndroid())) {
+          calledNow = await nativeCallPhone(resolvedPhone, resolvedName);
+        }
+
+        const reply = resolvedPhone
+          ? calledNow
+            ? `Đang kết nối cuộc gọi tới ${resolvedName} (${resolvedPhone}).`
+            : `Đã tìm thấy ${resolvedName} (${resolvedPhone}). Bấm Gọi để kết nối ngay:`
+          : `Chưa thấy số của ${resolvedName} trong danh bạ. Anh nhập số bên dưới để gọi nhé:`;
+        onAddMessage({
+          id: `msg-${Date.now()}-a`,
+          role: 'assistant',
+          text: reply,
+          timestamp: new Date().toISOString(),
+          actionSummary: calledNow ? `Đang gọi ${resolvedName} (${resolvedPhone})` : undefined,
+          pendingCall: {
+            contactName: resolvedName,
+            phone: resolvedPhone,
+          },
+        });
+        if (settings.assistantReadAloud) speakAndGlow(reply);
+        return;
+      }
+
+      if (localIntent?.kind === 'maps_directions') {
+        setLoading(true);
+        try {
+          const gps = await getQuickGpsForMaps(3000);
+          const destEnc = encodeURIComponent(localIntent.destination);
+          const embedUrl = buildOsmEmbedUrl(gps.coords);
+          const externalUrl = gps.coords
+            ? `https://www.google.com/maps/dir/?api=1&origin=${gps.coords.lat},${gps.coords.lon}&destination=${destEnc}`
+            : localIntent.mapsUrl;
+          const deepLinkUrl = gps.coords
+            ? `comgooglemaps://?saddr=${gps.coords.lat},${gps.coords.lon}&daddr=${destEnc}`
+            : `comgooglemaps://?daddr=${destEnc}`;
+          const reply = `Đã chuẩn bị chỉ đường tới ${localIntent.destination}${gps.coords ? ' từ vị trí GPS hiện tại' : ''}. Anh bấm nút bên dưới để mở Google Maps hoặc xem bản đồ nhé:`;
+          setActiveEmbed({
+            type: 'maps_directions',
+            title: `Chỉ đường tới ${localIntent.destination}`,
+            embedUrl,
+            externalUrl,
+            deepLinkUrl,
+            expanded: true,
+            gpsCoords: gps.coords,
+            gpsStatusNote: gps.note,
+          });
+          onAddMessage({
+            id: `msg-${Date.now()}-a`,
+            role: 'assistant',
+            text: reply,
+            timestamp: new Date().toISOString(),
+            embedType: 'maps_directions',
+            embedUrl,
+            embedDestination: localIntent.destination,
+            webQuery: localIntent.destination,
+          });
+          if (settings.assistantReadAloud) speakAndGlow(reply);
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (localIntent?.kind === 'maps_search') {
+        setLoading(true);
+        try {
+          const [connected, gps] = await Promise.all([
+            isNetworkConnected(),
+            getQuickGpsForMaps(2500),
+          ]);
+          const pubPlaces = connected
+            ? await lookupPlacesPublic(localIntent.query, gps.coords)
+            : null;
+          const cards =
+            pubPlaces && pubPlaces.places.length > 0
+              ? pubPlaces.places
+              : buildPlaceCardsFromQuery(localIntent.query, []);
+          const qEnc = encodeURIComponent(localIntent.query);
+          const embedUrl = buildOsmEmbedUrl(gps.coords);
+          const externalUrl =
+            pubPlaces?.googleMapsSearchUrl || `https://www.google.com/maps/search/?api=1&query=${qEnc}`;
+          const deepLinkUrl = gps.coords
+            ? `geo:${gps.coords.lat},${gps.coords.lon}?q=${qEnc}`
+            : `geo:0,0?q=${qEnc}`;
+          const reply =
+            pubPlaces?.ttsSummary ||
+            `Dưới đây là kết quả gợi ý cho "${localIntent.query}"${gps.coords ? ' quanh vị trí GPS của anh' : ''}:`;
+          setActiveEmbed({
+            type: 'maps_search',
+            title: `Kết quả: ${localIntent.query}`,
+            embedUrl,
+            externalUrl,
+            deepLinkUrl,
+            placeCards: cards,
+            expanded: true,
+            gpsCoords: gps.coords,
+            gpsStatusNote: gps.note,
+          });
+          onAddMessage({
+            id: `msg-${Date.now()}-a`,
+            role: 'assistant',
+            text: reply,
+            timestamp: new Date().toISOString(),
+            embedType: 'maps_search',
+            placeCards: cards,
+            webQuery: localIntent.query,
+            actionSummary: 'Gợi ý địa điểm công khai + Google Maps',
+          });
+          if (settings.assistantReadAloud) speakAndGlow(sanitizeTextForTts(reply, 340));
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
+      // FIXED: Shopping / nơi bán -> mở tab Web + bật mini browser + tìm đa sàn theo productQuery
+      if (localIntent?.kind === 'shopping') {
+        const parsedShop = parseAssistantBrowserAction(text, {
+          browserOpen: showMiniBrowser,
+          currentQuery: browserCtxSnapshot.currentQuery,
+          currentSource: browserCtxSnapshot.currentSource,
+          customSources: browserCtxSnapshot.customSources,
+        });
+        if (parsedShop && parsedShop.type === 'switch_source') {
+          runAssistantBrowserAction(parsedShop);
+          return;
+        }
+        setLoading(true);
+        try {
+          const prodRes = await lookupProductsPublic(localIntent.productQuery);
+          const resolvedQuery = (prodRes.query || localIntent.productQuery || text).trim();
+          const fallbackItems = buildShoppingItemsForProduct(resolvedQuery);
+          const shopAction: BrowserAction = {
+            type: 'search',
+            query: resolvedQuery,
+            source: 'all',
+            speechReply:
+              prodRes.ttsSummary || `Đang mở tab Web tìm mua "${resolvedQuery}" trên đa sàn.`,
+            actionLabel: `Tìm đa sàn: ${resolvedQuery}`,
+          };
+          setShowMiniBrowser(true);
+          onNavigateTab('web');
+          const dispatched = miniBrowserRef.current?.dispatchAction(shopAction);
+          if (!dispatched) {
+            window.setTimeout(() => {
+              miniBrowserRef.current?.dispatchAction(shopAction);
+            }, 80);
+          }
+          onAddMessage({
+            id: `msg-${Date.now()}-shop`,
+            role: 'assistant',
+            text: shopAction.speechReply,
+            timestamp: new Date().toISOString(),
+            productResults: prodRes.items,
+            shoppingItems: fallbackItems,
+            mediaOptions: prodRes.fallbackLinks.map((f) => ({
+              id: f.store.toLowerCase(),
+              label: `Mở ${f.store}`,
+              url: f.url,
+            })),
+            embedType: 'shopping',
+            actionSummary: shopAction.actionLabel,
           });
           if (settings.assistantReadAloud) {
-            speakAndGlow(movieSpeech, false);
+            speakAndGlow(shopAction.speechReply, false);
           }
-        } else {
+        } finally {
+          setLoading(false);
+        }
+        return;
+      }
+
+      if (localIntent?.kind === 'play_music') {
+        setLoading(true);
+        try {
           const [outcome, musicRes] = await Promise.all([
-            triggerPlayMusic(localIntent.query, '', 'music', isSearchOnly),
-            lookupMusicPublic(localIntent.query, ''),
+            triggerPlayMusic(localIntent.songTitle, localIntent.artist, 'music', false),
+            lookupMusicPublic(localIntent.songTitle, localIntent.artist),
           ]);
           const externalOpts = musicRes.externalOptions.map((o) => ({
             id: o.id,
@@ -1963,9 +2304,12 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
             url: o.url,
           }));
           onAddMessage({
-            id: `msg-${Date.now()}-media`,
+            id: `msg-${Date.now()}-a`,
             role: 'assistant',
-            text: outcome.chatReply,
+            text:
+              outcome.status === 'playing_in_app'
+                ? `Dạ, em đã mở "${outcome.track?.title || localIntent.songTitle}"${outcome.track?.artist ? ` (${outcome.track.artist})` : ''} cho anh ngay đây ạ.`
+                : outcome.chatReply,
             timestamp: new Date().toISOString(),
             music: outcome.track
               ? {
@@ -1978,794 +2322,661 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
             actionSummary:
               outcome.status === 'playing_in_app'
                 ? `${outcome.track?.sourceLabel || 'Đang mở'}: ${outcome.track?.title}`
-                : `Mở kết quả tìm kiếm: ${localIntent.query}`,
+                : `Đang mở kết quả tìm kiếm: ${localIntent.songTitle}`,
           });
           if (settings.assistantReadAloud) {
-            speakAndGlow(
-              sanitizeTextForTts(
-                outcome.status === 'playing_in_app' ? outcome.spokenReply : musicRes.ttsSummary,
-                320
-              ),
-              false
-            );
+            const musicConfirmation =
+              outcome.status === 'playing_in_app'
+                ? `Dạ, bài ${outcome.track?.title || localIntent.songTitle}${outcome.track?.artist ? ` của ${outcome.track.artist}` : ''} đã được mở rồi ạ.`
+                : outcome.spokenReply || musicRes.ttsSummary;
+            speakAndGlow(sanitizeTextForTts(musicConfirmation, 320), false);
           }
+        } finally {
+          setLoading(false);
         }
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (localIntent?.kind === 'stop_music') {
-      stopMusicCompletely();
-      const reply = 'Đã dừng phát nhạc theo yêu cầu của anh Lương.';
-      showFloatingToast({ severity: 'info', message: reply });
-      onAddMessage({
-        id: `msg-${Date.now()}-stopmusic`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        actionSummary: 'Đã tắt nhạc',
-      });
-      if (settings.assistantReadAloud) speakAndGlow(reply, false);
-      return;
-    }
-
-    if (localIntent?.kind === 'weather_query') {
-      setLoading(true);
-      try {
-        const rawNorm = stripAccentsLower(localIntent.rawQuery || '');
-        const userNamedOtherPlace =
-          rawNorm.includes('ha noi') ||
-          rawNorm.includes('da nang') ||
-          rawNorm.includes('da lat') ||
-          rawNorm.includes('can tho') ||
-          rawNorm.includes('hai phong') ||
-          rawNorm.includes('nha trang') ||
-          rawNorm.includes('vung tau') ||
-          rawNorm.includes('hue') ||
-          rawNorm.includes('phu quoc') ||
-          rawNorm.includes('binh duong') ||
-          rawNorm.includes('dong nai') ||
-          /\b(o|tai)\s+(quan|huyen|phuong|xa|thanh pho|tp|tinh)\s+/.test(rawNorm);
-
-        let gpsCoords: { lat: number; lon: number } | undefined;
-        if (!userNamedOtherPlace && typeof navigator !== 'undefined' && navigator.geolocation) {
-          try {
-            const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
-              navigator.geolocation.getCurrentPosition(resolve, reject, {
-                timeout: 3200,
-                maximumAge: 300000,
-                enableHighAccuracy: false,
-              })
-            );
-            gpsCoords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
-          } catch {
-            // Fall back smoothly to manual location setting or detected label
-          }
-        }
-        const preferredLabel = userNamedOtherPlace
-          ? localIntent.locationLabel
-          : settings.manualWeatherLocation?.trim() || localIntent.locationLabel;
-        const weatherReply = await fetchLiveWeatherVietnam(
-          preferredLabel,
-          localIntent.rawQuery,
-          gpsCoords
-        );
-        onAddMessage({
-          id: `msg-${Date.now()}-w`,
-          role: 'assistant',
-          text: weatherReply,
-          timestamp: new Date().toISOString(),
-          actionSummary: 'Thời tiết trực tiếp',
-        });
-        if (settings.assistantEnabled && settings.assistantReadAloud) {
-          speakAndGlow(weatherReply, false);
-        }
-      } catch (err: unknown) {
-        const errMsg =
-          err instanceof Error && err.message
-            ? `Không lấy được dữ liệu thời tiết lúc này: ${err.message}. Anh kiểm tra lại mạng hoặc OpenWeather Key trong Cài đặt nhé.`
-            : 'Không lấy được dữ liệu thời tiết lúc này. Anh kiểm tra lại kết nối mạng nhé.';
-        onAddMessage({
-          id: `msg-${Date.now()}-werr`,
-          role: 'assistant',
-          text: errMsg,
-          timestamp: new Date().toISOString(),
-          actionSummary: 'Lỗi tải thời tiết',
-        });
-        if (settings.assistantEnabled && settings.assistantReadAloud) {
-          speakAndGlow(errMsg, false);
-        }
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (localIntent?.kind === 'open_app') {
-      const appRes = await nativeOpenApp(localIntent.appName);
-      const reply = appRes.note;
-      onAddMessage({
-        id: `msg-${Date.now()}-app`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        actionSummary: reply,
-      });
-      if (settings.assistantReadAloud) speakAndGlow(reply);
-      return;
-    }
-
-    if (localIntent?.kind === 'send_message') {
-      const reply = `Em đã soạn tin nhắn cho ${localIntent.contactName}. Anh kiểm tra rồi bấm Gửi nhé:`;
-      onAddMessage({
-        id: `msg-${Date.now()}-a`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        pendingMessage: {
-          contactName: localIntent.contactName,
-          phone: localIntent.phone,
-          channel: localIntent.channel,
-          text: localIntent.messageText,
-        },
-      });
-      if (settings.assistantReadAloud) speakAndGlow(reply);
-      return;
-    }
-
-    if (localIntent?.kind === 'call_contact') {
-      let resolvedName = localIntent.contactName;
-      let resolvedPhone = localIntent.phone;
-      if (!resolvedPhone && isNativeAndroid()) {
-        const contactRes = await nativeLookupContactPhone(localIntent.contactName);
-        if (contactRes?.found && contactRes.phone) {
-          resolvedPhone = contactRes.phone;
-          if (contactRes.name) resolvedName = contactRes.name;
-        }
+        return;
       }
 
-      let calledNow = false;
-      if (resolvedPhone && (sendOpts?.source === 'voice' || isNativeAndroid())) {
-        calledNow = await nativeCallPhone(resolvedPhone, resolvedName);
-      }
-
-      const reply = resolvedPhone
-        ? calledNow
-          ? `Đang kết nối cuộc gọi tới ${resolvedName} (${resolvedPhone}).`
-          : `Đã tìm thấy ${resolvedName} (${resolvedPhone}). Bấm Gọi để kết nối ngay:`
-        : `Chưa thấy số của ${resolvedName} trong danh bạ. Anh nhập số bên dưới để gọi nhé:`;
-      onAddMessage({
-        id: `msg-${Date.now()}-a`,
-        role: 'assistant',
-        text: reply,
-        timestamp: new Date().toISOString(),
-        actionSummary: calledNow ? `Đang gọi ${resolvedName} (${resolvedPhone})` : undefined,
-        pendingCall: {
-          contactName: resolvedName,
-          phone: resolvedPhone,
-        },
-      });
-      if (settings.assistantReadAloud) speakAndGlow(reply);
-      return;
-    }
-
-    if (localIntent?.kind === 'maps_directions') {
-      setLoading(true);
-      try {
-        const gps = await getQuickGpsForMaps(3000);
-        const destEnc = encodeURIComponent(localIntent.destination);
-        const embedUrl = buildOsmEmbedUrl(gps.coords);
-        const externalUrl = gps.coords
-          ? `https://www.google.com/maps/dir/?api=1&origin=${gps.coords.lat},${gps.coords.lon}&destination=${destEnc}`
-          : localIntent.mapsUrl;
-        const deepLinkUrl = gps.coords
-          ? `comgooglemaps://?saddr=${gps.coords.lat},${gps.coords.lon}&daddr=${destEnc}`
-          : `comgooglemaps://?daddr=${destEnc}`;
-        const reply = `Đã chuẩn bị chỉ đường tới ${localIntent.destination}${gps.coords ? ' từ vị trí GPS hiện tại' : ''}. Anh bấm nút bên dưới để mở Google Maps hoặc xem bản đồ nhé:`;
-        setActiveEmbed({
-          type: 'maps_directions',
-          title: `Chỉ đường tới ${localIntent.destination}`,
-          embedUrl,
-          externalUrl,
-          deepLinkUrl,
-          expanded: true,
-          gpsCoords: gps.coords,
-          gpsStatusNote: gps.note,
-        });
-        onAddMessage({
-          id: `msg-${Date.now()}-a`,
-          role: 'assistant',
-          text: reply,
-          timestamp: new Date().toISOString(),
-          embedType: 'maps_directions',
-          embedUrl,
-          embedDestination: localIntent.destination,
-          webQuery: localIntent.destination,
-        });
-        if (settings.assistantReadAloud) speakAndGlow(reply);
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (localIntent?.kind === 'maps_search') {
-      setLoading(true);
-      try {
-        const [connected, gps] = await Promise.all([
-          isNetworkConnected(),
-          getQuickGpsForMaps(2500),
-        ]);
-        const pubPlaces = connected
-          ? await lookupPlacesPublic(localIntent.query, gps.coords)
-          : null;
-        const cards =
-          pubPlaces && pubPlaces.places.length > 0
-            ? pubPlaces.places
-            : buildPlaceCardsFromQuery(localIntent.query, []);
-        const qEnc = encodeURIComponent(localIntent.query);
-        const embedUrl = buildOsmEmbedUrl(gps.coords);
-        const externalUrl =
-          pubPlaces?.googleMapsSearchUrl || `https://www.google.com/maps/search/?api=1&query=${qEnc}`;
-        const deepLinkUrl = gps.coords
-          ? `geo:${gps.coords.lat},${gps.coords.lon}?q=${qEnc}`
-          : `geo:0,0?q=${qEnc}`;
-        const reply =
-          pubPlaces?.ttsSummary ||
-          `Dưới đây là kết quả gợi ý cho "${localIntent.query}"${gps.coords ? ' quanh vị trí GPS của anh' : ''}:`;
-        setActiveEmbed({
-          type: 'maps_search',
-          title: `Kết quả: ${localIntent.query}`,
-          embedUrl,
-          externalUrl,
-          deepLinkUrl,
-          placeCards: cards,
-          expanded: true,
-          gpsCoords: gps.coords,
-          gpsStatusNote: gps.note,
-        });
-        onAddMessage({
-          id: `msg-${Date.now()}-a`,
-          role: 'assistant',
-          text: reply,
-          timestamp: new Date().toISOString(),
-          embedType: 'maps_search',
-          placeCards: cards,
-          webQuery: localIntent.query,
-          actionSummary: 'Gợi ý địa điểm công khai + Google Maps',
-        });
-        if (settings.assistantReadAloud) speakAndGlow(sanitizeTextForTts(reply, 340));
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    if (localIntent?.kind === 'shopping') {
-      const parsedShop = parseAssistantBrowserAction(text, {
+      // Multi-platform product / website search & direct URL navigation inside embedded mini browser
+      const globalBrowserAction = parseAssistantBrowserAction(text, {
         browserOpen: showMiniBrowser,
         currentQuery: browserCtxSnapshot.currentQuery,
         currentSource: browserCtxSnapshot.currentSource,
         customSources: browserCtxSnapshot.customSources,
       });
-      if (parsedShop && parsedShop.type === 'switch_source') {
-        runAssistantBrowserAction(parsedShop);
+      if (globalBrowserAction) {
+        runAssistantBrowserAction(globalBrowserAction);
         return;
       }
+
+      // All open & semantic queries go directly to intelligent Gemini reasoning first
       setLoading(true);
+      audioTaskManager.setProcessing(true);
       try {
-        const prodRes = await lookupProductsPublic(localIntent.productQuery);
-        const fallbackItems = buildShoppingItemsForProduct(prodRes.query || localIntent.productQuery);
-        onAddMessage({
-          id: `msg-${Date.now()}-shop`,
-          role: 'assistant',
-          text: prodRes.ttsSummary,
-          timestamp: new Date().toISOString(),
-          productResults: prodRes.items,
-          shoppingItems: fallbackItems,
-          mediaOptions: prodRes.fallbackLinks.map((f) => ({
-            id: f.store.toLowerCase(),
-            label: `Mở ${f.store}`,
-            url: f.url,
-          })),
-          embedType: 'shopping',
-          actionSummary: `Tìm sản phẩm: ${prodRes.query}`,
-        });
-        if (settings.assistantReadAloud) {
-          speakAndGlow(prodRes.ttsSummary, false);
-        }
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const totalRevenueToday = orders
+          .filter((o) => o.createdAt.slice(0, 10) === todayStr)
+          .reduce((s, o) => s + o.totalPrice, 0);
+        const totalDebt = orders.reduce((s, o) => s + Math.max(0, o.remainingAmount), 0);
+        const stockCount = inventory.reduce((s, i) => s + i.stock, 0);
 
-    if (localIntent?.kind === 'play_music') {
-      setLoading(true);
-      try {
-        const [outcome, musicRes] = await Promise.all([
-          triggerPlayMusic(localIntent.songTitle, localIntent.artist, 'music', false),
-          lookupMusicPublic(localIntent.songTitle, localIntent.artist),
-        ]);
-        const externalOpts = musicRes.externalOptions.map((o) => ({
-          id: o.id,
-          label: o.label,
-          url: o.url,
-        }));
-        onAddMessage({
-          id: `msg-${Date.now()}-a`,
-          role: 'assistant',
-          text:
-            outcome.status === 'playing_in_app'
-              ? `Dạ, em đã mở "${outcome.track?.title || localIntent.songTitle}"${outcome.track?.artist ? ` (${outcome.track.artist})` : ''} cho anh ngay đây ạ.`
-              : outcome.chatReply,
-          timestamp: new Date().toISOString(),
-          music: outcome.track
-            ? {
-                title: outcome.track.title,
-                artist: outcome.track.artist,
-                videoId: outcome.track.youtubeVideoId,
-              }
-            : undefined,
-          mediaOptions: externalOpts,
-          actionSummary:
-            outcome.status === 'playing_in_app'
-              ? `${outcome.track?.sourceLabel || 'Đang mở'}: ${outcome.track?.title}`
-              : `Đang mở kết quả tìm kiếm: ${localIntent.songTitle}`,
-        });
-        if (settings.assistantReadAloud) {
-          const musicConfirmation =
-            outcome.status === 'playing_in_app'
-              ? `Dạ, bài ${outcome.track?.title || localIntent.songTitle}${outcome.track?.artist ? ` của ${outcome.track.artist}` : ''} đã được mở rồi ạ.`
-              : outcome.spokenReply || musicRes.ttsSummary;
-          speakAndGlow(sanitizeTextForTts(musicConfirmation, 320), false);
-        }
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    // Multi-platform product / website search & direct URL navigation inside embedded mini browser
-    const globalBrowserAction = parseAssistantBrowserAction(text, {
-      browserOpen: showMiniBrowser,
-      currentQuery: browserCtxSnapshot.currentQuery,
-      currentSource: browserCtxSnapshot.currentSource,
-      customSources: browserCtxSnapshot.customSources,
-    });
-    if (globalBrowserAction) {
-      runAssistantBrowserAction(globalBrowserAction);
-      return;
-    }
-
-    // All open & semantic queries go directly to intelligent Gemini reasoning first (with smart offline fallback)!
-    setLoading(true);
-    audioTaskManager.setProcessing(true);
-    try {
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const totalRevenueToday = orders
-        .filter((o) => o.createdAt.slice(0, 10) === todayStr)
-        .reduce((s, o) => s + o.totalPrice, 0);
-      const totalDebt = orders.reduce((s, o) => s + Math.max(0, o.remainingAmount), 0);
-      const stockCount = inventory.reduce((s, i) => s + i.stock, 0);
-
-      let latLng: { latitude: number; longitude: number } | undefined;
-      if (
-        navigator.geolocation &&
-        (text.toLowerCase().includes('quán') || text.toLowerCase().includes('gần'))
-      ) {
-        try {
-          const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
-            navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 2500 })
-          );
-          latLng = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
-        } catch {
-          // Use default Binh Tan
-        }
-      }
-
-      let data: {
-        ok: boolean;
-        connected?: boolean;
-        reply?: string;
-        offlineFallback?: boolean;
-        quotaExhausted?: boolean;
-        exhaustedMessage?: string;
-        classifiedError?: ClassifiedAiError;
-        action?: {
-          type?: string;
-          productQuery?: string;
-          songTitle?: string;
-          artist?: string;
-          contactName?: string;
-          phone?: string;
-          messageText?: string;
-          appName?: string;
-          query?: string;
-          places?: Array<{ title: string; uri: string }>;
-        };
-      } | null = null;
-
-      if (hasConfiguredClientSlots()) {
-        try {
-          const unified = await executeUnifiedAssistantTurn({
-            message: text,
-            history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
-            totalRevenueToday,
-            totalDebt,
-            stockCount,
-            customers: customers.map((c) => ({ name: c.name, phone: c.phone })),
-          });
-          const stats = getApiKeySummaryStats();
-          const totalKeys = Math.max(1, stats.enabledCount);
-          const est = Math.max(1, stats.activeCount) * 48;
-          setAiStatus((prev) => ({
-            ...prev,
-            checking: false,
-            connected: true,
-            ok: true,
-            mode: 'online',
-            quotaExhausted: false,
-            errorCategory: undefined,
-            httpStatus: 200,
-            activeKeyIndex: unified.slotIndex,
-            totalKeys,
-            estimatedRemaining: est,
-            message: `Đã kết nối - Đang chạy Online (Key #${unified.slotIndex}/${totalKeys} - Còn ~${est} lượt)`,
-          }));
-          data = {
-            ok: true,
-            reply: unified.reply,
-            action: unified.action,
-          };
-        } catch (err: unknown) {
-          const connectedNow = await isNetworkConnected();
-          const classified =
-            err instanceof AllApiKeysExhaustedError && err.classified
-              ? err.classified
-              : classifyAiError({
-                  message: err instanceof Error ? err.message : 'Lỗi gọi AI Online',
-                  errorName: err instanceof Error ? err.name : '',
-                  networkConnected: connectedNow,
-                });
-          const stats = getApiKeySummaryStats();
-          setAiStatus((prev) => ({
-            ...prev,
-            checking: false,
-            connected: connectedNow,
-            ok: false,
-            mode: 'offline',
-            quotaExhausted: classified.category === 'quota_exceeded',
-            errorCategory: classified.category,
-            httpStatus: classified.httpStatus,
-            activeKeyIndex: 0,
-            totalKeys: stats.enabledCount,
-            estimatedRemaining: 0,
-            message: classified.userMessage,
-          }));
-          data = {
-            ok: false,
-            connected: connectedNow,
-            offlineFallback: !connectedNow,
-            quotaExhausted: classified.category === 'quota_exceeded',
-            exhaustedMessage: classified.userMessage,
-            classifiedError: classified,
-          };
-        }
-      }
-
-      if (!data) {
-        const connected = await isNetworkConnected();
-        if (!connected) {
-          const offlineErr = classifyAiError({ networkConnected: false });
-          setAiStatus((prev) => ({
-            ...prev,
-            checking: false,
-            connected: false,
-            ok: false,
-            mode: 'offline',
-            errorCategory: 'offline',
-            httpStatus: 0,
-            message: offlineErr.userMessage,
-          }));
-          data = {
-            ok: false,
-            connected: false,
-            offlineFallback: true,
-            quotaExhausted: false,
-            exhaustedMessage: offlineErr.userMessage,
-            classifiedError: offlineErr,
-          };
-        } else if (isNativeAndroid() && !getApiBaseUrl()) {
-          const directGeminiKey = getEffectiveGeminiKey();
-          if (directGeminiKey) {
-            try {
-              const directRes = await fetch(
-                `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(directGeminiKey)}`,
-                {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    contents: [
-                      {
-                        role: 'user',
-                        parts: [
-                          {
-                            text: `Bạn là Trợ lý VĨ LƯƠNG BUSINESS chuyên máy may, máy gò, máy chặt da tại Việt Nam. Xưng em và gọi chủ shop là anh Lương. Trả lời ngắn gọn, thân thiện, tiếng Việt.\nCâu hỏi: ${text}`,
-                          },
-                        ],
-                      },
-                    ],
-                  }),
-                }
-              );
-              const directJson = (await directRes.json().catch(() => ({}))) as {
-                candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-                error?: { message?: string };
-              };
-              const replyTxt =
-                directJson.candidates?.[0]?.content?.parts
-                  ?.map((p) => p.text || '')
-                  .join('')
-                  .trim() || '';
-              if (directRes.ok && replyTxt) {
-                setAiStatus((prev) => ({
-                  ...prev,
-                  checking: false,
-                  connected: true,
-                  ok: true,
-                  mode: 'online',
-                  quotaExhausted: false,
-                  httpStatus: 200,
-                  message: 'Đã kết nối Gemini trực tiếp trên APK',
-                }));
-                data = { ok: true, connected: true, reply: replyTxt };
-              }
-            } catch {
-              // Fall through to missing key diagnostics below if direct key call failed
-            }
+        let latLng: { latitude: number; longitude: number } | undefined;
+        if (
+          navigator.geolocation &&
+          (text.toLowerCase().includes('quán') || text.toLowerCase().includes('gần'))
+        ) {
+          try {
+            const pos = await new Promise<GeolocationPosition>((resolve, reject) =>
+              navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 2500 })
+            );
+            latLng = { latitude: pos.coords.latitude, longitude: pos.coords.longitude };
+          } catch {
+            // Use default
           }
-          if (!data) {
-            const apkMissingKey = classifyAiError({
-              rawCode: 'NO_API_KEY',
-              networkConnected: true,
-              endpoint: '/api/ai/assistant',
+        }
+
+        let data: {
+          ok: boolean;
+          connected?: boolean;
+          reply?: string;
+          offlineFallback?: boolean;
+          quotaExhausted?: boolean;
+          exhaustedMessage?: string;
+          classifiedError?: ClassifiedAiError;
+          action?: {
+            type?: string;
+            productQuery?: string;
+            songTitle?: string;
+            artist?: string;
+            contactName?: string;
+            phone?: string;
+            messageText?: string;
+            appName?: string;
+            query?: string;
+            places?: Array<{ title: string; uri: string }>;
+          };
+        } | null = null;
+
+        if (hasConfiguredClientSlots()) {
+          try {
+            const unified = await executeUnifiedAssistantTurn({
+              message: text,
+              history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+              totalRevenueToday,
+              totalDebt,
+              stockCount,
+              customers: customers.map((c) => ({ name: c.name, phone: c.phone })),
             });
-            logAiDiagnostic({
-              provider: 'apk:config',
-              endpoint: '/api/ai/assistant',
-              httpStatus: 401,
-              category: apkMissingKey.category,
-              latencyMs: 0,
-              attempt: 1,
-              ok: false,
-              message: apkMissingKey.userMessage,
-            });
+            const stats = getApiKeySummaryStats();
+            const totalKeys = Math.max(1, stats.enabledCount);
+            const est = Math.max(1, stats.activeCount) * 48;
             setAiStatus((prev) => ({
               ...prev,
               checking: false,
               connected: true,
+              ok: true,
+              mode: 'online',
+              quotaExhausted: false,
+              errorCategory: undefined,
+              httpStatus: 200,
+              activeKeyIndex: unified.slotIndex,
+              totalKeys,
+              estimatedRemaining: est,
+              message: `Đã kết nối - Đang chạy Online (Key #${unified.slotIndex}/${totalKeys} - Còn ~${est} lượt)`,
+            }));
+            data = {
+              ok: true,
+              reply: unified.reply,
+              action: unified.action,
+            };
+          } catch (err: unknown) {
+            const connectedNow = await isNetworkConnected();
+            const classified =
+              err instanceof AllApiKeysExhaustedError && err.classified
+                ? err.classified
+                : classifyAiError({
+                    message: err instanceof Error ? err.message : 'Lỗi gọi AI Online',
+                    errorName: err instanceof Error ? err.name : '',
+                    networkConnected: connectedNow,
+                  });
+            const stats = getApiKeySummaryStats();
+            setAiStatus((prev) => ({
+              ...prev,
+              checking: false,
+              connected: connectedNow,
               ok: false,
               mode: 'offline',
-              errorCategory: apkMissingKey.category,
-              httpStatus: 401,
-              message: apkMissingKey.userMessage,
+              quotaExhausted: classified.category === 'quota_exceeded',
+              errorCategory: classified.category,
+              httpStatus: classified.httpStatus,
+              activeKeyIndex: 0,
+              totalKeys: stats.enabledCount,
+              estimatedRemaining: 0,
+              message: classified.userMessage,
             }));
             data = {
               ok: false,
-              connected: true,
-              offlineFallback: false,
-              quotaExhausted: false,
-              exhaustedMessage: apkMissingKey.userMessage,
-              classifiedError: apkMissingKey,
+              connected: connectedNow,
+              offlineFallback: !connectedNow,
+              quotaExhausted: classified.category === 'quota_exceeded',
+              exhaustedMessage: classified.userMessage,
+              classifiedError: classified,
             };
           }
-        } else {
-          const assistantEndpoint = resolveApiUrl('/api/ai/assistant');
-          let attempt = 0;
-          let lastErr: ClassifiedAiError | null = null;
-          while (attempt <= AI_MAX_TRANSIENT_RETRIES) {
-            attempt += 1;
-            const startedAt = Date.now();
-            const controller = new AbortController();
-            const timer = window.setTimeout(() => controller.abort(), ONLINE_AI_TIMEOUT_MS);
-            try {
-              const res = await fetch(assistantEndpoint, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                  message: text,
-                  preferredProvider: settings.preferredAiProvider || 'gemini',
-                  history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
-                  context: {
-                    totalRevenueToday,
-                    totalDebt,
-                    stockCount,
-                    customers: customers.map((c) => ({ name: c.name, phone: c.phone })),
-                  },
-                  latLng,
-                }),
-                signal: controller.signal,
-              });
-              const serverData = (await res.json().catch(() => ({}))) as {
-                ok?: boolean;
-                reply?: string;
-                provider?: string;
-                model?: string;
-                httpStatus?: number;
-                errorCode?: string;
-                category?: AiErrorCategory;
-                retryable?: boolean;
-                quotaExhausted?: boolean;
-                message?: string;
-                friendlyMessage?: string;
-                statusInfo?: {
-                  mode?: string;
-                  totalKeys?: number;
-                  activeKeyIndex?: number;
-                  estimatedRemaining?: number;
-                };
-                action?: {
-                  type?: string;
-                  productQuery?: string;
-                  songTitle?: string;
-                  artist?: string;
-                  contactName?: string;
-                  phone?: string;
-                  messageText?: string;
-                  appName?: string;
-                  query?: string;
-                  places?: Array<{ title: string; uri: string }>;
-                };
-              };
+        }
 
-              if (res.ok && serverData.ok) {
+        if (!data) {
+          const connected = await isNetworkConnected();
+          if (!connected) {
+            const offlineErr = classifyAiError({ networkConnected: false });
+            setAiStatus((prev) => ({
+              ...prev,
+              checking: false,
+              connected: false,
+              ok: false,
+              mode: 'offline',
+              errorCategory: 'offline',
+              httpStatus: 0,
+              message: offlineErr.userMessage,
+            }));
+            data = {
+              ok: false,
+              connected: false,
+              offlineFallback: true,
+              quotaExhausted: false,
+              exhaustedMessage: offlineErr.userMessage,
+              classifiedError: offlineErr,
+            };
+          } else if (isNativeAndroid() && !getApiBaseUrl()) {
+            const directGeminiKey = getEffectiveGeminiKey();
+            if (directGeminiKey) {
+              try {
+                const directRes = await fetch(
+                  `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(directGeminiKey)}`,
+                  {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      contents: [
+                        {
+                          role: 'user',
+                          parts: [
+                            {
+                              text: `Bạn là Trợ lý VĨ LƯƠNG BUSINESS chuyên máy may, máy gò, máy chặt da tại Việt Nam. Xưng em và gọi chủ shop là anh Lương. Trả lời ngắn gọn, thân thiện, tiếng Việt.\nCâu hỏi: ${text}`,
+                            },
+                          ],
+                        },
+                      ],
+                    }),
+                  }
+                );
+                const directJson = (await directRes.json().catch(() => ({}))) as {
+                  candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+                  error?: { message?: string };
+                };
+                const replyTxt =
+                  directJson.candidates?.[0]?.content?.parts
+                    ?.map((p) => p.text || '')
+                    .join('')
+                    .trim() || '';
+                if (directRes.ok && replyTxt) {
+                  setAiStatus((prev) => ({
+                    ...prev,
+                    checking: false,
+                    connected: true,
+                    ok: true,
+                    mode: 'online',
+                    quotaExhausted: false,
+                    httpStatus: 200,
+                    message: 'Đã kết nối Gemini trực tiếp trên APK',
+                  }));
+                  data = { ok: true, connected: true, reply: replyTxt };
+                }
+              } catch {
+                // Fall through
+              }
+            }
+            if (!data) {
+              const apkMissingKey = classifyAiError({
+                rawCode: 'NO_API_KEY',
+                networkConnected: true,
+                endpoint: '/api/ai/assistant',
+              });
+              logAiDiagnostic({
+                provider: 'apk:config',
+                endpoint: '/api/ai/assistant',
+                httpStatus: 401,
+                category: apkMissingKey.category,
+                latencyMs: 0,
+                attempt: 1,
+                ok: false,
+                message: apkMissingKey.userMessage,
+              });
+              setAiStatus((prev) => ({
+                ...prev,
+                checking: false,
+                connected: true,
+                ok: false,
+                mode: 'offline',
+                errorCategory: apkMissingKey.category,
+                httpStatus: 401,
+                message: apkMissingKey.userMessage,
+              }));
+              data = {
+                ok: false,
+                connected: true,
+                offlineFallback: false,
+                quotaExhausted: false,
+                exhaustedMessage: apkMissingKey.userMessage,
+                classifiedError: apkMissingKey,
+              };
+            }
+          } else {
+            const assistantEndpoint = resolveApiUrl('/api/ai/assistant');
+            let attempt = 0;
+            let lastErr: ClassifiedAiError | null = null;
+            while (attempt <= AI_MAX_TRANSIENT_RETRIES) {
+              attempt += 1;
+              const startedAt = Date.now();
+              const controller = new AbortController();
+              const timer = window.setTimeout(() => controller.abort(), ONLINE_AI_TIMEOUT_MS);
+              try {
+                const res = await fetch(assistantEndpoint, {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    message: text,
+                    preferredProvider: settings.preferredAiProvider || 'gemini',
+                    history: messages.slice(-10).map((m) => ({ role: m.role, text: m.text })),
+                    context: {
+                      totalRevenueToday,
+                      totalDebt,
+                      stockCount,
+                      customers: customers.map((c) => ({ name: c.name, phone: c.phone })),
+                    },
+                    latLng,
+                  }),
+                  signal: controller.signal,
+                });
+                const serverData = (await res.json().catch(() => ({}))) as {
+                  ok?: boolean;
+                  reply?: string;
+                  provider?: string;
+                  model?: string;
+                  httpStatus?: number;
+                  errorCode?: string;
+                  category?: AiErrorCategory;
+                  retryable?: boolean;
+                  quotaExhausted?: boolean;
+                  message?: string;
+                  friendlyMessage?: string;
+                  statusInfo?: {
+                    mode?: string;
+                    totalKeys?: number;
+                    activeKeyIndex?: number;
+                    estimatedRemaining?: number;
+                  };
+                  action?: {
+                    type?: string;
+                    productQuery?: string;
+                    songTitle?: string;
+                    artist?: string;
+                    contactName?: string;
+                    phone?: string;
+                    messageText?: string;
+                    appName?: string;
+                    query?: string;
+                    places?: Array<{ title: string; uri: string }>;
+                  };
+                };
+
+                if (res.ok && serverData.ok) {
+                  logAiDiagnostic({
+                    provider: serverData.provider || 'server:gemini',
+                    model: serverData.model || 'gemini-2.5-flash',
+                    endpoint: assistantEndpoint,
+                    httpStatus: 200,
+                    category: 'unknown',
+                    latencyMs: Date.now() - startedAt,
+                    attempt,
+                    ok: true,
+                    message: 'Phản hồi AI thành công',
+                  });
+                  const totalKeys = Math.max(1, Number(serverData.statusInfo?.totalKeys ?? 1));
+                  const activeKeyIndex = Math.max(1, Number(serverData.statusInfo?.activeKeyIndex ?? 1));
+                  const estimatedRemaining = Number(serverData.statusInfo?.estimatedRemaining ?? 48);
+                  setAiStatus((prev) => ({
+                    ...prev,
+                    checking: false,
+                    connected: true,
+                    ok: true,
+                    mode: 'online',
+                    quotaExhausted: false,
+                    errorCategory: undefined,
+                    httpStatus: 200,
+                    activeKeyIndex,
+                    totalKeys,
+                    estimatedRemaining,
+                    message: `Đã kết nối - Đang chạy Online (Key #${activeKeyIndex}/${totalKeys} - Còn ~${estimatedRemaining} lượt)`,
+                  }));
+                  data = {
+                    ok: true,
+                    connected: true,
+                    reply: serverData.reply,
+                    action: serverData.action,
+                  };
+                  break;
+                }
+
+                lastErr = classifyAiError({
+                  statusCode: serverData.httpStatus ?? res.status,
+                  rawCode: serverData.errorCode || serverData.category,
+                  message: serverData.message || serverData.friendlyMessage || `HTTP ${res.status}`,
+                  networkConnected: true,
+                  endpoint: assistantEndpoint,
+                });
                 logAiDiagnostic({
                   provider: serverData.provider || 'server:gemini',
                   model: serverData.model || 'gemini-2.5-flash',
                   endpoint: assistantEndpoint,
-                  httpStatus: 200,
-                  category: 'unknown',
+                  httpStatus: lastErr.httpStatus,
+                  category: lastErr.category,
                   latencyMs: Date.now() - startedAt,
                   attempt,
-                  ok: true,
-                  message: 'Phản hồi AI thành công',
+                  ok: false,
+                  message: lastErr.userMessage,
                 });
-                const totalKeys = Math.max(1, Number(serverData.statusInfo?.totalKeys ?? 1));
-                const activeKeyIndex = Math.max(1, Number(serverData.statusInfo?.activeKeyIndex ?? 1));
-                const estimatedRemaining = Number(serverData.statusInfo?.estimatedRemaining ?? 48);
-                setAiStatus((prev) => ({
-                  ...prev,
-                  checking: false,
-                  connected: true,
-                  ok: true,
-                  mode: 'online',
-                  quotaExhausted: false,
-                  errorCategory: undefined,
-                  httpStatus: 200,
-                  activeKeyIndex,
-                  totalKeys,
-                  estimatedRemaining,
-                  message: `Đã kết nối - Đang chạy Online (Key #${activeKeyIndex}/${totalKeys} - Còn ~${estimatedRemaining} lượt)`,
-                }));
-                data = {
-                  ok: true,
-                  connected: true,
-                  reply: serverData.reply,
-                  action: serverData.action,
-                };
-                break;
+                if (!lastErr.retryable || attempt > AI_MAX_TRANSIENT_RETRIES) {
+                  break;
+                }
+                await delayWithBackoff(attempt);
+              } catch (fetchErr: unknown) {
+                const stillOnline = await isNetworkConnected();
+                lastErr = classifyAiError({
+                  statusCode: 0,
+                  errorName: fetchErr instanceof Error ? fetchErr.name : '',
+                  message: fetchErr instanceof Error ? fetchErr.message : 'Fetch failed',
+                  networkConnected: stillOnline,
+                  endpoint: assistantEndpoint,
+                });
+                logAiDiagnostic({
+                  provider: 'server:gemini',
+                  endpoint: assistantEndpoint,
+                  httpStatus: lastErr.httpStatus,
+                  category: lastErr.category,
+                  latencyMs: Date.now() - startedAt,
+                  attempt,
+                  ok: false,
+                  message: lastErr.userMessage,
+                });
+                if (!stillOnline || !lastErr.retryable || attempt > AI_MAX_TRANSIENT_RETRIES) {
+                  break;
+                }
+                await delayWithBackoff(attempt);
+              } finally {
+                window.clearTimeout(timer);
               }
+            }
 
-              lastErr = classifyAiError({
-                statusCode: serverData.httpStatus ?? res.status,
-                rawCode: serverData.errorCode || serverData.category,
-                message: serverData.message || serverData.friendlyMessage || `HTTP ${res.status}`,
-                networkConnected: true,
-                endpoint: assistantEndpoint,
-              });
-              logAiDiagnostic({
-                provider: serverData.provider || 'server:gemini',
-                model: serverData.model || 'gemini-2.5-flash',
-                endpoint: assistantEndpoint,
-                httpStatus: lastErr.httpStatus,
-                category: lastErr.category,
-                latencyMs: Date.now() - startedAt,
-                attempt,
+            if (!data && lastErr) {
+              const isOffline = lastErr.category === 'offline';
+              setAiStatus((prev) => ({
+                ...prev,
+                checking: false,
+                connected: !isOffline,
                 ok: false,
-                message: lastErr.userMessage,
-              });
-              if (!lastErr.retryable || attempt > AI_MAX_TRANSIENT_RETRIES) {
-                break;
-              }
-              await delayWithBackoff(attempt);
-            } catch (fetchErr: unknown) {
-              const stillOnline = await isNetworkConnected();
-              lastErr = classifyAiError({
-                statusCode: 0,
-                errorName: fetchErr instanceof Error ? fetchErr.name : '',
-                message: fetchErr instanceof Error ? fetchErr.message : 'Fetch failed',
-                networkConnected: stillOnline,
-                endpoint: assistantEndpoint,
-              });
-              logAiDiagnostic({
-                provider: 'server:gemini',
-                endpoint: assistantEndpoint,
+                mode: 'offline',
+                quotaExhausted: lastErr.category === 'quota_exceeded',
+                errorCategory: lastErr.category,
                 httpStatus: lastErr.httpStatus,
-                category: lastErr.category,
-                latencyMs: Date.now() - startedAt,
-                attempt,
-                ok: false,
                 message: lastErr.userMessage,
-              });
-              if (!stillOnline || !lastErr.retryable || attempt > AI_MAX_TRANSIENT_RETRIES) {
-                break;
-              }
-              await delayWithBackoff(attempt);
-            } finally {
-              window.clearTimeout(timer);
+              }));
+              data = {
+                ok: false,
+                connected: !isOffline,
+                offlineFallback: isOffline,
+                quotaExhausted: lastErr.category === 'quota_exceeded',
+                exhaustedMessage: lastErr.userMessage,
+                classifiedError: lastErr,
+              };
             }
           }
-
-          if (!data && lastErr) {
-            const isOffline = lastErr.category === 'offline';
-            setAiStatus((prev) => ({
-              ...prev,
-              checking: false,
-              connected: !isOffline,
-              ok: false,
-              mode: 'offline',
-              quotaExhausted: lastErr.category === 'quota_exceeded',
-              errorCategory: lastErr.category,
-              httpStatus: lastErr.httpStatus,
-              message: lastErr.userMessage,
-            }));
-            data = {
-              ok: false,
-              connected: !isOffline,
-              offlineFallback: isOffline,
-              quotaExhausted: lastErr.category === 'quota_exceeded',
-              exhaustedMessage: lastErr.userMessage,
-              classifiedError: lastErr,
-            };
-          }
         }
-      }
 
-      if (!data || !data.ok) {
-        const classified =
-          data?.classifiedError ||
-          classifyAiError({
-            networkConnected: data?.connected !== false,
-            message: data?.exhaustedMessage,
+        if (!data || !data.ok) {
+          const classified =
+            data?.classifiedError ||
+            classifyAiError({
+              networkConnected: data?.connected !== false,
+              message: data?.exhaustedMessage,
+            });
+          const isOffline = classified.category === 'offline';
+          showFloatingToast({
+            severity: isOffline || classified.category === 'quota_exceeded' ? 'warning' : 'error',
+            title: classified.shortLabel,
+            message: classified.userMessage,
+            details: `${classified.userMessage}${classified.actionHint ? ` • Gợi ý: ${classified.actionHint}` : ''}`,
+            showDiagnosticsButton: true,
+            actions:
+              classified.category === 'missing_key' || classified.category === 'auth_invalid'
+                ? [
+                    {
+                      label: 'Mở Cài đặt Key',
+                      primary: true,
+                      onClick: () => onNavigateTab('settings'),
+                    },
+                  ]
+                : [
+                    {
+                      label: 'Thử lại',
+                      primary: true,
+                      onClick: () => {
+                        void handleSend(text);
+                      },
+                    },
+                  ],
           });
-        const isOffline = classified.category === 'offline';
+          const offlineAnswer = generateOfflineAssistantReply(text, {
+            orders,
+            customers,
+            inventory,
+          });
+          const offlineShopQuery = detectSemanticShoppingOffline(text);
+          const shoppingItems = offlineShopQuery
+            ? buildShoppingItemsForProduct(offlineShopQuery)
+            : undefined;
+          const friendlyText = `[${classified.shortLabel}] ${classified.userMessage}\n\nTrả lời nhanh từ dữ liệu nội bộ:\n${offlineAnswer}`;
+          onAddMessage({
+            id: `msg-${Date.now()}-err`,
+            role: 'assistant',
+            text: friendlyText,
+            timestamp: new Date().toISOString(),
+            shoppingItems,
+            embedType: shoppingItems ? 'shopping' : undefined,
+            actionSummary: classified.shortLabel,
+          });
+          if (settings.assistantReadAloud) {
+            speakAndGlow(isOffline ? classified.userMessage : `${classified.shortLabel}. ${offlineAnswer}`, false);
+          }
+          return;
+        }
+
+        const action = data.action || {};
+        let actionSummary = '';
+        let musicObj: ChatMessage['music'];
+        let shoppingItems: ChatMessage['shoppingItems'];
+        let aiProductResults: ChatMessage['productResults'];
+        let aiMediaOptions: ChatMessage['mediaOptions'];
+        let musicPlaybackStarted = false;
+        let musicSpokenReply = '';
+
+        if (action.type === 'play_music') {
+          const title = action.songTitle || action.query || text;
+          const artist = action.artist || '';
+          const outcome = await triggerPlayMusic(title, artist, 'music', false);
+          musicPlaybackStarted = outcome.status === 'playing_in_app';
+          musicSpokenReply = outcome.spokenReply;
+          aiMediaOptions = outcome.searchResult.externalOptions.slice(0, 4).map((o) => ({
+            id: o.id,
+            label: o.label,
+            url: o.url,
+          }));
+          if (outcome.track) {
+            musicObj = {
+              title: outcome.track.title,
+              artist: outcome.track.artist,
+              videoId: outcome.track.youtubeVideoId,
+            };
+            actionSummary = `${outcome.track.sourceLabel}: ${outcome.track.title}`;
+          } else {
+            actionSummary = `Đang mở kết quả tìm kiếm: ${title}`;
+          }
+        } else if (action.type === 'shopping') {
+          const pq = String(action.productQuery || action.query || text).trim();
+          shoppingItems = buildShoppingItemsForProduct(pq);
+          const prodRes = await lookupProductsPublic(pq).catch(() => null);
+          if (prodRes) {
+            aiProductResults = prodRes.items;
+            aiMediaOptions = prodRes.fallbackLinks.slice(0, 4).map((lnk, idx) => ({
+              id: `shop-${idx}`,
+              label: lnk.store,
+              url: lnk.url,
+            }));
+          }
+          actionSummary =
+            prodRes && prodRes.items.length > 0
+              ? `Tìm thấy ${prodRes.items.length} sản phẩm công khai cho "${pq}"`
+              : `Gợi ý mua sắm "${pq}" trên Shopee, TikTok, Lazada, Tiki`;
+          const shopAction: BrowserAction = {
+            type: 'search',
+            query: pq,
+            source: 'all',
+            speechReply: prodRes?.ttsSummary || `Đang mở tìm mua "${pq}" trong tab Web.`,
+            actionLabel: `Tìm đa sàn: ${pq}`,
+          };
+          setShowMiniBrowser(true);
+          onNavigateTab('web');
+          const dispatched = miniBrowserRef.current?.dispatchAction(shopAction);
+          if (!dispatched) {
+            window.setTimeout(() => {
+              miniBrowserRef.current?.dispatchAction(shopAction);
+            }, 80);
+          }
+        } else if (action.type === 'call_contact') {
+          const query = action.contactName || text;
+          const matched = customers.find((c) => c.name.toLowerCase().includes(query.toLowerCase()));
+          let targetName = matched?.name || query;
+          let targetPhone = action.phone || matched?.phone || '';
+          if (!targetPhone && isNativeAndroid()) {
+            const contactRes = await nativeLookupContactPhone(query);
+            if (contactRes?.found && contactRes.phone) {
+              targetPhone = contactRes.phone;
+              if (contactRes.name) targetName = contactRes.name;
+            }
+          }
+          const called = await nativeCallPhone(targetPhone, targetName);
+          actionSummary = called
+            ? `Đang gọi cho ${targetName}`
+            : `Chưa tìm thấy số của ${query} để gọi`;
+        } else if (action.type === 'send_message') {
+          const query = action.contactName || '';
+          const matched = customers.find((c) => c.name.toLowerCase().includes(query.toLowerCase()));
+          if (matched?.phone || action.phone) {
+            await nativeOpenZalo(action.phone || matched?.phone || '');
+            actionSummary = `Đã mở Zalo nhắn tin tới ${matched?.name || query}`;
+          }
+        } else if (action.type === 'open_app' && action.appName) {
+          const appRes = await nativeOpenApp(action.appName);
+          actionSummary = appRes.note;
+        } else if (action.type === 'read_notifications') {
+          onReadNotifications();
+          actionSummary = 'Đang đọc các thông báo mới nhất';
+        }
+
+        const isMapSearch =
+          action.type === 'web_embed' || action.type === 'search_web';
+
+        const searchQuery = action.query || text;
+        const placeCards = isMapSearch
+          ? buildPlaceCardsFromQuery(searchQuery, action.places)
+          : undefined;
+
+        if (isMapSearch) {
+          const gps = await getQuickGpsForMaps(2200);
+          const mapUrl = buildOsmEmbedUrl(gps.coords);
+          setActiveEmbed({
+            type: 'maps_search',
+            title: `Kết quả: ${searchQuery}`,
+            embedUrl: mapUrl,
+            externalUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(searchQuery)}`,
+            deepLinkUrl: gps.coords
+              ? `geo:${gps.coords.lat},${gps.coords.lon}?q=${encodeURIComponent(searchQuery)}`
+              : `geo:0,0?q=${encodeURIComponent(searchQuery)}`,
+            placeCards,
+            expanded: true,
+            gpsCoords: gps.coords,
+            gpsStatusNote: gps.note,
+          });
+        }
+
+        const rawReply = isMapSearch
+          ? `OK, sau đây là kết quả cho "${searchQuery}":`
+          : action.type === 'play_music'
+            ? String(data.reply || '').trim() || musicSpokenReply
+            : String(data.reply || '').trim();
+        const finalReply = rawReply || 'Dạ em đã xử lý xong.';
+
+        const botMsg: ChatMessage = {
+          id: `msg-${Date.now()}-a`,
+          role: 'assistant',
+          text: finalReply,
+          timestamp: new Date().toISOString(),
+          music: musicObj,
+          mediaOptions: aiMediaOptions,
+          places: action.places,
+          placeCards,
+          shoppingItems,
+          productResults: aiProductResults,
+          embedType: isMapSearch ? 'maps_search' : shoppingItems ? 'shopping' : undefined,
+          webQuery: isMapSearch ? searchQuery : undefined,
+          actionSummary: actionSummary || undefined,
+        };
+        onAddMessage(botMsg);
+        if (settings.assistantReadAloud) {
+          speakAndGlow(botMsg.text, action.type !== 'play_music' && !musicPlaybackStarted);
+        }
+      } catch (err: unknown) {
+        const stillConnected = await isNetworkConnected();
+        const classified = classifyAiError({
+          networkConnected: stillConnected,
+          errorName: err instanceof Error ? err.name : '',
+          message: err instanceof Error ? err.message : 'Lỗi không xác định khi gửi yêu cầu AI',
+        });
+        setAiStatus((prev) => ({
+          ...prev,
+          checking: false,
+          connected: stillConnected,
+          ok: false,
+          mode: 'offline',
+          errorCategory: classified.category,
+          httpStatus: classified.httpStatus,
+          message: classified.userMessage,
+        }));
         showFloatingToast({
-          severity: isOffline || classified.category === 'quota_exceeded' ? 'warning' : 'error',
+          severity: stillConnected ? 'error' : 'warning',
           title: classified.shortLabel,
           message: classified.userMessage,
-          details: `${classified.userMessage}${classified.actionHint ? ` • Gợi ý: ${classified.actionHint}` : ''}`,
+          details: classified.technicalReason || classified.userMessage,
           showDiagnosticsButton: true,
-          actions:
-            classified.category === 'missing_key' || classified.category === 'auth_invalid'
-              ? [
-                  {
-                    label: 'Mở Cài đặt Key',
-                    primary: true,
-                    onClick: () => onNavigateTab('settings'),
-                  },
-                ]
-              : [
-                  {
-                    label: 'Thử lại',
-                    primary: true,
-                    onClick: () => {
-                      void handleSend(text);
-                    },
-                  },
-                ],
+          actions: [
+            {
+              label: 'Thử lại',
+              primary: true,
+              onClick: () => {
+                void handleSend(text);
+              },
+            },
+          ],
         });
         const offlineAnswer = generateOfflineAssistantReply(text, {
           orders,
@@ -2776,227 +2987,25 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         const shoppingItems = offlineShopQuery
           ? buildShoppingItemsForProduct(offlineShopQuery)
           : undefined;
-        const friendlyText = `[${classified.shortLabel}] ${classified.userMessage}\n\nTrả lời nhanh từ dữ liệu nội bộ:\n${offlineAnswer}`;
         onAddMessage({
           id: `msg-${Date.now()}-err`,
           role: 'assistant',
-          text: friendlyText,
+          text: `[${classified.shortLabel}] ${classified.userMessage}\n\nTrả lời nhanh từ dữ liệu nội bộ:\n${offlineAnswer}`,
           timestamp: new Date().toISOString(),
           shoppingItems,
           embedType: shoppingItems ? 'shopping' : undefined,
           actionSummary: classified.shortLabel,
         });
         if (settings.assistantReadAloud) {
-          speakAndGlow(isOffline ? classified.userMessage : `${classified.shortLabel}. ${offlineAnswer}`, false);
+          speakAndGlow(
+            stillConnected ? `${classified.userMessage} ${offlineAnswer}` : classified.userMessage,
+            false
+          );
         }
-        return;
+      } finally {
+        audioTaskManager.setProcessing(false);
+        setLoading(false);
       }
-
-      const action = data.action || {};
-      let actionSummary = '';
-      let musicObj: ChatMessage['music'];
-      let shoppingItems: ChatMessage['shoppingItems'];
-      let aiProductResults: ChatMessage['productResults'];
-      let aiMediaOptions: ChatMessage['mediaOptions'];
-      let musicPlaybackStarted = false;
-      let musicSpokenReply = '';
-
-      if (action.type === 'play_music') {
-        const title = action.songTitle || action.query || text;
-        const artist = action.artist || '';
-        const outcome = await triggerPlayMusic(title, artist, 'music', false);
-        musicPlaybackStarted = outcome.status === 'playing_in_app';
-        musicSpokenReply = outcome.spokenReply;
-        aiMediaOptions = outcome.searchResult.externalOptions.slice(0, 4).map((o) => ({
-          id: o.id,
-          label: o.label,
-          url: o.url,
-        }));
-        if (outcome.track) {
-          musicObj = {
-            title: outcome.track.title,
-            artist: outcome.track.artist,
-            videoId: outcome.track.youtubeVideoId,
-          };
-          actionSummary = `${outcome.track.sourceLabel}: ${outcome.track.title}`;
-        } else {
-          actionSummary = `Đang mở kết quả tìm kiếm: ${title}`;
-        }
-      } else if (action.type === 'shopping') {
-        const pq = String(action.productQuery || action.query || text).trim();
-        shoppingItems = buildShoppingItemsForProduct(pq);
-        const prodRes = await lookupProductsPublic(pq).catch(() => null);
-        if (prodRes) {
-          aiProductResults = prodRes.items;
-          aiMediaOptions = prodRes.fallbackLinks.slice(0, 4).map((lnk, idx) => ({
-            id: `shop-${idx}`,
-            label: lnk.store,
-            url: lnk.url,
-          }));
-        }
-        actionSummary =
-          prodRes && prodRes.items.length > 0
-            ? `Tìm thấy ${prodRes.items.length} sản phẩm công khai cho "${pq}"`
-            : `Gợi ý mua sắm "${pq}" trên Shopee, TikTok, Lazada, Tiki`;
-        const shopAction: BrowserAction = {
-          type: 'search',
-          query: pq,
-          source: 'all',
-          speechReply: prodRes?.ttsSummary || `Đang mở tìm mua "${pq}" trong tab Web.`,
-          actionLabel: `Tìm đa sàn: ${pq}`,
-        };
-        setShowMiniBrowser(true);
-        const dispatched = miniBrowserRef.current?.dispatchAction(shopAction);
-        if (!dispatched) {
-          window.setTimeout(() => {
-            miniBrowserRef.current?.dispatchAction(shopAction);
-          }, 70);
-        }
-        onNavigateTab('web');
-      } else if (action.type === 'call_contact') {
-        const query = action.contactName || text;
-        const matched = customers.find((c) => c.name.toLowerCase().includes(query.toLowerCase()));
-        let targetName = matched?.name || query;
-        let targetPhone = action.phone || matched?.phone || '';
-        if (!targetPhone && isNativeAndroid()) {
-          const contactRes = await nativeLookupContactPhone(query);
-          if (contactRes?.found && contactRes.phone) {
-            targetPhone = contactRes.phone;
-            if (contactRes.name) targetName = contactRes.name;
-          }
-        }
-        const called = await nativeCallPhone(targetPhone, targetName);
-        actionSummary = called
-          ? `Đang gọi cho ${targetName}`
-          : `Chưa tìm thấy số của ${query} để gọi`;
-      } else if (action.type === 'send_message') {
-        const query = action.contactName || '';
-        const matched = customers.find((c) => c.name.toLowerCase().includes(query.toLowerCase()));
-        if (matched?.phone || action.phone) {
-          await nativeOpenZalo(action.phone || matched?.phone || '');
-          actionSummary = `Đã mở Zalo nhắn tin tới ${matched?.name || query}`;
-        }
-      } else if (action.type === 'open_app' && action.appName) {
-        const appRes = await nativeOpenApp(action.appName);
-        actionSummary = appRes.note;
-      } else if (action.type === 'read_notifications') {
-        onReadNotifications();
-        actionSummary = 'Đang đọc các thông báo mới nhất';
-      }
-
-      const isMapSearch =
-        action.type === 'web_embed' || action.type === 'search_web';
-
-      const searchQuery = action.query || text;
-      const placeCards = isMapSearch
-        ? buildPlaceCardsFromQuery(searchQuery, action.places)
-        : undefined;
-
-      if (isMapSearch) {
-        const gps = await getQuickGpsForMaps(2200);
-        const mapUrl = buildOsmEmbedUrl(gps.coords);
-        setActiveEmbed({
-          type: 'maps_search',
-          title: `Kết quả: ${searchQuery}`,
-          embedUrl: mapUrl,
-          externalUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(searchQuery)}`,
-          deepLinkUrl: gps.coords
-            ? `geo:${gps.coords.lat},${gps.coords.lon}?q=${encodeURIComponent(searchQuery)}`
-            : `geo:0,0?q=${encodeURIComponent(searchQuery)}`,
-          placeCards,
-          expanded: true,
-          gpsCoords: gps.coords,
-          gpsStatusNote: gps.note,
-        });
-      }
-
-      const rawReply = isMapSearch
-        ? `OK, sau đây là kết quả cho "${searchQuery}":`
-        : action.type === 'play_music'
-          ? String(data.reply || '').trim() || musicSpokenReply
-          : String(data.reply || '').trim();
-      const finalReply = rawReply || 'Dạ em đã xử lý xong.';
-
-      const botMsg: ChatMessage = {
-        id: `msg-${Date.now()}-a`,
-        role: 'assistant',
-        text: finalReply,
-        timestamp: new Date().toISOString(),
-        music: musicObj,
-        mediaOptions: aiMediaOptions,
-        places: action.places,
-        placeCards,
-        shoppingItems,
-        productResults: aiProductResults,
-        embedType: isMapSearch ? 'maps_search' : shoppingItems ? 'shopping' : undefined,
-        webQuery: isMapSearch ? searchQuery : undefined,
-        actionSummary: actionSummary || undefined,
-      };
-      onAddMessage(botMsg);
-      if (settings.assistantReadAloud) {
-        speakAndGlow(botMsg.text, action.type !== 'play_music');
-      }
-    } catch (err: unknown) {
-      const stillConnected = await isNetworkConnected();
-      const classified = classifyAiError({
-        networkConnected: stillConnected,
-        errorName: err instanceof Error ? err.name : '',
-        message: err instanceof Error ? err.message : 'Lỗi không xác định khi gửi yêu cầu AI',
-      });
-      setAiStatus((prev) => ({
-        ...prev,
-        checking: false,
-        connected: stillConnected,
-        ok: false,
-        mode: 'offline',
-        errorCategory: classified.category,
-        httpStatus: classified.httpStatus,
-        message: classified.userMessage,
-      }));
-      showFloatingToast({
-        severity: stillConnected ? 'error' : 'warning',
-        title: classified.shortLabel,
-        message: classified.userMessage,
-        details: classified.technicalReason || classified.userMessage,
-        showDiagnosticsButton: true,
-        actions: [
-          {
-            label: 'Thử lại',
-            primary: true,
-            onClick: () => {
-              void handleSend(text);
-            },
-          },
-        ],
-      });
-      const offlineAnswer = generateOfflineAssistantReply(text, {
-        orders,
-        customers,
-        inventory,
-      });
-      const offlineShopQuery = detectSemanticShoppingOffline(text);
-      const shoppingItems = offlineShopQuery
-        ? buildShoppingItemsForProduct(offlineShopQuery)
-        : undefined;
-      onAddMessage({
-        id: `msg-${Date.now()}-err`,
-        role: 'assistant',
-        text: `[${classified.shortLabel}] ${classified.userMessage}\n\nTrả lời nhanh từ dữ liệu nội bộ:\n${offlineAnswer}`,
-        timestamp: new Date().toISOString(),
-        shoppingItems,
-        embedType: shoppingItems ? 'shopping' : undefined,
-        actionSummary: classified.shortLabel,
-      });
-      if (settings.assistantReadAloud) {
-        speakAndGlow(
-          stillConnected ? `${classified.userMessage} ${offlineAnswer}` : classified.userMessage,
-          false
-        );
-      }
-    } finally {
-      audioTaskManager.setProcessing(false);
-      setLoading(false);
-    }
     } finally {
       inFlightSendKeyRef.current = null;
     }
@@ -3007,7 +3016,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       window.clearTimeout(silenceTimerRef.current);
     }
     silenceTimerRef.current = window.setTimeout(() => {
-      // Auto-stop after 10 seconds of silence; track misses to suggest power button / +20% sensitivity
       const missed = !receivedSpeechThisSessionRef.current;
       stopListening();
       if (missed) {
@@ -3068,16 +3076,13 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       // Ignore
     }
 
-    // Request browser AEC mic ONLY on non-native web (avoid Android HAL conflict with SpeechRecognizer)
     if (!isNativeAndroid()) {
       await requestAecMicrophone();
     }
 
-    // Central Audio Coordination: pause/duck media & stop active notification TTS while listening
     audioTaskManager.beginListening(Boolean(opts?.fromWakeWord) || true);
     audioTaskManager.setVoiceMicStage('MIC_STARTED');
 
-    // Play start TING strictly ONCE per initial listening session and ONLY when AudioTaskManager allows
     const isBgPassive = document.hidden && !opts?.fromWakeWord;
     if (opts?.continuousFollowUp) {
       hasPlayedStartTingRef.current = true;
@@ -3120,7 +3125,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         for (let i = e.resultIndex; i < e.results.length; i++) {
           const chunk = e.results[i][0]?.transcript || '';
 
-          // Protect against listening to own loudspeaker music/lyrics
           if (antiSelf && musicPlaying && isSelfAudio(chunk, nowPlaying)) {
             continue;
           }
@@ -3160,7 +3164,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           webError: err?.error,
           unavailable: err?.error === 'unavailable',
           alertProtected: err?.error === 'alert-protected',
-          message: err?.message,
+          message: err?.error,
         });
         audioTaskManager.recordSpeechError(classified);
         if (
@@ -3176,7 +3180,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       };
 
       rec.onend = () => {
-        // On native Android, SpeechRecognizer is a single clean utterance; never auto-restart in a 500ms loop!
         if (isNativeAndroid()) {
           stopListening();
           return;
@@ -3302,7 +3305,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
 
   return (
     <div className="space-y-2.5 relative">
-      {/* Compact Top Bar: Small Avatar + Name + Mic + Quick Settings */}
+      {/* Compact Top Bar */}
       <div className="app-card px-3.5 sm:px-4 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -3384,7 +3387,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           </div>
         </div>
 
-        {/* Collapsible Voice & Mic Hub Bubble (toggled by tap, auto-collapses after 5s with smooth animation) */}
+        {/* Collapsible Voice & Mic Hub Bubble */}
         <div
           aria-hidden={!assistantControlsOpen}
           className={`grid transition-[grid-template-rows,opacity,transform,margin,visibility] duration-300 ease-out origin-top ${
@@ -3399,202 +3402,200 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
               onPointerDownCapture={bumpAssistantControlsTimer}
               onClickCapture={bumpAssistantControlsTimer}
             >
-              {/* Compact Voice & Online AI Status Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-white/30 text-[11px]">
-          <div className="flex items-center gap-2 min-w-0 flex-1">
-            <span
-              className={`inline-block w-2 h-2 rounded-full shrink-0 ${
-                aiStatus.checking
-                  ? 'bg-sky-500 animate-pulse'
-                  : aiStatus.mode === 'online' && aiStatus.ok && !aiStatus.quotaExhausted
-                    ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
-                    : aiStatus.connected === false
-                      ? 'bg-amber-500'
-                      : 'bg-rose-500'
-              }`}
-            />
-            <span className="font-bold truncate">
-              {aiStatus.checking
-                ? 'Đang kiểm tra AI Online...'
-                : aiStatus.mode === 'online' && aiStatus.ok && !aiStatus.quotaExhausted
-                  ? `AI Online · Key #${Math.max(1, aiStatus.activeKeyIndex)}/${Math.max(1, aiStatus.totalKeys)}`
-                  : aiStatus.connected === false
-                    ? 'Không có Internet (Offline)'
-                    : aiStatus.message || 'API AI đang lỗi (vẫn có mạng)'}
-            </span>
-          </div>
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span
+                    className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                      aiStatus.checking
+                        ? 'bg-sky-500 animate-pulse'
+                        : aiStatus.mode === 'online' && aiStatus.ok && !aiStatus.quotaExhausted
+                          ? 'bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.85)]'
+                          : aiStatus.connected === false
+                            ? 'bg-amber-500'
+                            : 'bg-rose-500'
+                    }`}
+                  />
+                  <span className="font-bold truncate">
+                    {aiStatus.checking
+                      ? 'Đang kiểm tra AI Online...'
+                      : aiStatus.mode === 'online' && aiStatus.ok && !aiStatus.quotaExhausted
+                        ? `AI Online · Key #${Math.max(1, aiStatus.activeKeyIndex)}/${Math.max(1, aiStatus.totalKeys)}`
+                        : aiStatus.connected === false
+                          ? 'Không có Internet (Offline)'
+                          : aiStatus.message || 'API AI đang lỗi (vẫn có mạng)'}
+                  </span>
+                </div>
 
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              data-voice-unlock-btn="true"
-              onClick={() => {
-                onUpdateSettings({ assistantEnabled: true, assistantReadAloud: true });
-                setSpeakingGlow(true);
-                unlockAudioForSpeech({
-                  speakTestPhrase: true,
-                  volume: settings.assistantVolume ?? 90,
-                  persona: settings.voicePersona,
-                });
-                window.setTimeout(() => setSpeakingGlow(false), 3200);
-              }}
-              className="btn-glass-secondary min-h-[30px] px-2.5 text-[11px] font-bold cursor-pointer"
-            >
-              {voiceRuntime.audioUnlocked && settings.assistantReadAloud !== false
-                ? 'Test giọng'
-                : 'Bật tiếng'}
-            </button>
-            {!aiStatus.ok && (
-              <button
-                type="button"
-                onClick={triggerOpenDiagnosticsDrawer}
-                className="btn-glass-secondary min-h-[30px] px-2 text-[11px] font-bold cursor-pointer"
-              >
-                Chi tiết
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={aiStatus.checking}
-              onClick={async () => {
-                const res = await probeOnlineAiConnectivity({
-                  forceLiveTest: true,
-                  resetCooldown: true,
-                });
-                onSpeakText(
-                  res.ok
-                    ? 'Đã kết nối lại AI Online thành công.'
-                    : res.message || 'Hiện đang tạm thời Offline.'
-                );
-              }}
-              className="btn-glass-3d px-2.5 py-1 text-[10px] font-extrabold cursor-pointer disabled:opacity-60"
-            >
-              {aiStatus.checking ? 'Đang thử...' : 'Thử kết nối lại Online'}
-            </button>
-            {(aiStatus.mode === 'offline' || aiStatus.quotaExhausted) && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenSettingsApiKeyGuide
-                    ? onOpenSettingsApiKeyGuide()
-                    : onNavigateTab('settings')
-                }
-                className="btn-glass-secondary px-2.5 py-1 text-[10px] font-extrabold text-violet-700 dark:text-violet-200 cursor-pointer"
-              >
-                Đổi API Key
-              </button>
-            )}
-          </div>
-        </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    data-voice-unlock-btn="true"
+                    onClick={() => {
+                      onUpdateSettings({ assistantEnabled: true, assistantReadAloud: true });
+                      setSpeakingGlow(true);
+                      unlockAudioForSpeech({
+                        speakTestPhrase: true,
+                        volume: settings.assistantVolume ?? 90,
+                        persona: settings.voicePersona,
+                      });
+                      window.setTimeout(() => setSpeakingGlow(false), 3200);
+                    }}
+                    className="btn-glass-secondary min-h-[30px] px-2.5 text-[11px] font-bold cursor-pointer"
+                  >
+                    {voiceRuntime.audioUnlocked && settings.assistantReadAloud !== false
+                      ? 'Test giọng'
+                      : 'Bật tiếng'}
+                  </button>
+                  {!aiStatus.ok && (
+                    <button
+                      type="button"
+                      onClick={triggerOpenDiagnosticsDrawer}
+                      className="btn-glass-secondary min-h-[30px] px-2 text-[11px] font-bold cursor-pointer"
+                    >
+                      Chi tiết
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={aiStatus.checking}
+                    onClick={async () => {
+                      const res = await probeOnlineAiConnectivity({
+                        forceLiveTest: true,
+                        resetCooldown: true,
+                      });
+                      onSpeakText(
+                        res.ok
+                          ? 'Đã kết nối lại AI Online thành công.'
+                          : res.message || 'Hiện đang tạm thời Offline.'
+                      );
+                    }}
+                    className="btn-glass-3d px-2.5 py-1 text-[10px] font-extrabold cursor-pointer disabled:opacity-60"
+                  >
+                    {aiStatus.checking ? 'Đang thử...' : 'Thử kết nối lại Online'}
+                  </button>
+                  {(aiStatus.mode === 'offline' || aiStatus.quotaExhausted) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenSettingsApiKeyGuide
+                          ? onOpenSettingsApiKeyGuide()
+                          : onNavigateTab('settings')
+                      }
+                      className="btn-glass-secondary px-2.5 py-1 text-[10px] font-extrabold text-violet-700 dark:text-violet-200 cursor-pointer"
+                    >
+                      Đổi API Key
+                    </button>
+                  )}
+                </div>
+              </div>
 
-        {/* Centralized Microphone Hub (Single place controlling ALL Mic & Wake modes) */}
-        <div className="app-card-muted px-3 py-2.5 rounded-2xl border border-white/45 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-[11px]">
-              <span
-                className={`inline-block w-2 h-2 rounded-full shrink-0 ${
-                  micStatusMode === 'listening'
-                    ? 'bg-emerald-500 animate-pulse'
-                    : micStatusMode === 'wake_ready'
-                      ? 'bg-cyan-500'
-                      : micStatusMode === 'paused'
-                        ? 'bg-amber-500'
-                        : micStatusMode === 'perm_missing' || micStatusMode === 'error'
-                          ? 'bg-rose-500'
-                          : 'bg-slate-400'
-                }`}
-              />
-              <span className="font-extrabold">
-                Điều khiển Micro tập trung:{' '}
-                {micStatusMode === 'listening'
-                  ? 'Đang nghe lệnh'
-                  : micStatusMode === 'paused'
-                    ? nativeInPocket
-                      ? 'Nghỉ trong túi'
-                      : 'Tạm dừng Micro'
-                    : micStatusMode === 'perm_missing'
-                      ? 'Thiếu quyền Micro'
-                      : micStatusMode === 'error'
-                        ? `Lỗi AudioRecord (${nativeWakeError})`
-                        : micStatusMode === 'wake_ready'
-                          ? `Chờ "${settings.customWakeWord?.trim() || 'OK trợ lý'}"${activeWakeEngineTag ? ` (${activeWakeEngineTag})` : ''}`
-                          : 'Đã tắt Micro nền'}
-              </span>
+              <div className="app-card-muted px-3 py-2.5 rounded-2xl border border-white/45 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <span
+                      className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                        micStatusMode === 'listening'
+                          ? 'bg-emerald-500 animate-pulse'
+                          : micStatusMode === 'wake_ready'
+                            ? 'bg-cyan-500'
+                            : micStatusMode === 'paused'
+                              ? 'bg-amber-500'
+                              : micStatusMode === 'perm_missing' || micStatusMode === 'error'
+                                ? 'bg-rose-500'
+                                : 'bg-slate-400'
+                      }`}
+                    />
+                    <span className="font-extrabold">
+                      Điều khiển Micro tập trung:{' '}
+                      {micStatusMode === 'listening'
+                        ? 'Đang nghe lệnh'
+                        : micStatusMode === 'paused'
+                          ? nativeInPocket
+                            ? 'Nghỉ trong túi'
+                            : 'Tạm dừng Micro'
+                          : micStatusMode === 'perm_missing'
+                            ? 'Thiếu quyền Micro'
+                            : micStatusMode === 'error'
+                              ? `Lỗi AudioRecord (${nativeWakeError})`
+                              : micStatusMode === 'wake_ready'
+                                ? `Chờ "${settings.customWakeWord?.trim() || 'OK trợ lý'}"${activeWakeEngineTag ? ` (${activeWakeEngineTag})` : ''}`
+                                : 'Đã tắt Micro nền'}
+                    </span>
+                  </div>
+                  <span className="text-[10px] app-text-muted font-semibold">
+                    Đọc thông báo Zalo/Ngân hàng hoạt động độc lập 100% với Micro
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      listening
+                        ? stopListeningNow({ manual: true })
+                        : void startListeningWithAnimation()
+                    }
+                    disabled={!settings.assistantEnabled}
+                    className={`${
+                      listening ? 'btn-glass-3d ring-2 ring-emerald-300/80' : 'btn-glass-3d'
+                    } min-h-[32px] px-2.5 text-[11px] font-extrabold cursor-pointer disabled:opacity-50`}
+                  >
+                    {listening ? 'Dừng nghe' : 'Nghe lệnh ngay'}
+                  </button>
+
+                  {onToggleBackgroundAssistant && (
+                    <button
+                      type="button"
+                      onClick={() => void onToggleBackgroundAssistant(!isBgEnabled)}
+                      disabled={!settings.assistantEnabled}
+                      className={`${
+                        isBgEnabled && !micPaused
+                          ? 'btn-glass-3d ring-1 ring-cyan-300/75'
+                          : 'btn-glass-secondary'
+                      } min-h-[32px] px-2.5 text-[11px] font-bold cursor-pointer disabled:opacity-50`}
+                    >
+                      {isBgEnabled ? 'Chờ OK Trợ lý: BẬT' : 'Chờ OK Trợ lý: TẮT'}
+                    </button>
+                  )}
+
+                  {onTogglePauseMic && (isBgEnabled || micPaused || listening) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearFollowUpTimer();
+                        userManuallyStoppedMicRef.current = !micPaused;
+                        if (listening) stopListening({ manual: true });
+                        onTogglePauseMic();
+                      }}
+                      className={`${
+                        micPaused ? 'btn-glass-3d' : 'btn-glass-secondary'
+                      } min-h-[32px] px-2.5 text-[11px] font-bold cursor-pointer`}
+                    >
+                      {micPaused ? 'Tiếp tục Micro' : 'Tạm dừng Micro'}
+                    </button>
+                  )}
+
+                  {onTurnOffAllMic && (isBgEnabled || listening || micPaused) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        clearFollowUpTimer();
+                        userManuallyStoppedMicRef.current = true;
+                        if (listening) stopListening({ manual: true });
+                        void onTurnOffAllMic();
+                      }}
+                      className="btn-glass-secondary min-h-[32px] px-2.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 cursor-pointer"
+                    >
+                      Tắt toàn bộ Micro
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-            <span className="text-[10px] app-text-muted font-semibold">
-              Đọc thông báo Zalo/Ngân hàng hoạt động độc lập 100% với Micro
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() =>
-                listening
-                  ? stopListeningNow({ manual: true })
-                  : void startListeningWithAnimation()
-              }
-              disabled={!settings.assistantEnabled}
-              className={`${
-                listening ? 'btn-glass-3d ring-2 ring-emerald-300/80' : 'btn-glass-3d'
-              } min-h-[32px] px-2.5 text-[11px] font-extrabold cursor-pointer disabled:opacity-50`}
-            >
-              {listening ? 'Dừng nghe' : 'Nghe lệnh ngay'}
-            </button>
-
-            {onToggleBackgroundAssistant && (
-              <button
-                type="button"
-                onClick={() => void onToggleBackgroundAssistant(!isBgEnabled)}
-                disabled={!settings.assistantEnabled}
-                className={`${
-                  isBgEnabled && !micPaused
-                    ? 'btn-glass-3d ring-1 ring-cyan-300/75'
-                    : 'btn-glass-secondary'
-                } min-h-[32px] px-2.5 text-[11px] font-bold cursor-pointer disabled:opacity-50`}
-              >
-                {isBgEnabled ? 'Chờ OK Trợ lý: BẬT' : 'Chờ OK Trợ lý: TẮT'}
-              </button>
-            )}
-
-            {onTogglePauseMic && (isBgEnabled || micPaused || listening) && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearFollowUpTimer();
-                  userManuallyStoppedMicRef.current = !micPaused;
-                  if (listening) stopListening({ manual: true });
-                  onTogglePauseMic();
-                }}
-                className={`${
-                  micPaused ? 'btn-glass-3d' : 'btn-glass-secondary'
-                } min-h-[32px] px-2.5 text-[11px] font-bold cursor-pointer`}
-              >
-                {micPaused ? 'Tiếp tục Micro' : 'Tạm dừng Micro'}
-              </button>
-            )}
-
-            {onTurnOffAllMic && (isBgEnabled || listening || micPaused) && (
-              <button
-                type="button"
-                onClick={() => {
-                  clearFollowUpTimer();
-                  userManuallyStoppedMicRef.current = true;
-                  if (listening) stopListening({ manual: true });
-                  void onTurnOffAllMic();
-                }}
-                className="btn-glass-secondary min-h-[32px] px-2.5 text-[11px] font-bold text-rose-700 dark:text-rose-300 cursor-pointer"
-              >
-                Tắt toàn bộ Micro
-              </button>
-            )}
-          </div>
-        </div>
-            </div>
           </div>
         </div>
 
-        {/* Compact Quick Settings Toggle Row at Bottom of Top Card */}
+        {/* Compact Quick Settings Toggle Row */}
         <div className="mt-2 pt-1.5 border-t border-white/25">
           <button
             type="button"
@@ -3607,7 +3608,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           </button>
         </div>
 
-        {/* Merged Quick Settings Controls (default hidden, smooth expand/collapse inside top card) */}
+        {/* Merged Quick Settings Controls */}
         <div
           id="assistant-quick-settings-panel"
           aria-hidden={!showQuickSettings}
@@ -3673,7 +3674,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         </div>
       )}
 
-      {/* Autoplay-blocked Speech Unlock Bubble inside Assistant Tab */}
+      {/* Autoplay-blocked Speech Unlock Bubble */}
       {voiceRuntime.speechBlocked && !speechBannerDismissed && (
         <div className="app-card p-3.5 bg-amber-400/25 border-2 border-amber-300/90 flex flex-wrap items-center justify-between gap-2.5 shadow-lg">
           <div className="flex items-center gap-2 min-w-0 flex-1">
@@ -3713,10 +3714,9 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         </div>
       )}
 
-      {/* 3D Animated Listening Center Stage (Part 3) */}
+      {/* 3D Animated Listening Center Stage */}
       {listening && (
         <div className="app-card p-6 text-center space-y-4 overflow-hidden relative">
-          {/* Orbiting Floating Music Notes & Light Particles */}
           <div className="relative mx-auto w-44 h-44 flex items-center justify-center">
             <span
               className="absolute inset-0 rounded-full border-2 border-purple-400/50 animate-ping"
@@ -3779,7 +3779,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
 
       {/* Compact Chat Area + Center Quick Mic */}
       <div className="app-card p-3.5 sm:p-4 space-y-3">
-        {/* Quick Prompts Strip */}
         <div className="flex gap-1.5 overflow-x-auto pb-1">
           {quickPrompts.map((prompt) => (
             <button
@@ -3793,7 +3792,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           ))}
         </div>
 
-        {/* Messages Feed */}
         <div className="space-y-3 overflow-y-auto pr-1 max-h-[420px]">
           {messages.map((msg) => (
             <div
@@ -3814,7 +3812,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </p>
                 )}
 
-                {/* Pending Send Message Confirmation Bubble */}
                 {msg.pendingMessage && !dismissedActions[msg.id] && (
                   <div className="p-3 rounded-2xl bg-white/55 border border-white/80 text-slate-900 space-y-2.5">
                     <p className="text-xs font-extrabold">
@@ -3861,7 +3858,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Pending Call Confirmation Bubble */}
                 {msg.pendingCall && !dismissedActions[msg.id] && (
                   <div className="p-3 rounded-2xl bg-white/55 border border-white/80 text-slate-900 space-y-2">
                     <p className="text-xs font-extrabold">
@@ -3897,7 +3893,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Quick External Media / Lookup Buttons (YouTube / Zing MP3 / Nhaccuatui / Minh Ngọc / Shopee) */}
                 {msg.mediaOptions && msg.mediaOptions.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {msg.mediaOptions.map((opt) => (
@@ -3913,7 +3908,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Movie Public Lookup Card */}
                 {msg.movieInfo && (
                   <div className="p-3 rounded-2xl bg-white/65 border border-white/85 text-slate-900 space-y-2">
                     <div className="flex items-start gap-2.5">
@@ -3956,7 +3950,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Real Public E-commerce Product Results */}
                 {msg.productResults && msg.productResults.length > 0 && (
                   <div className="space-y-1.5 pt-1">
                     {msg.productResults.slice(0, 5).map((item, idx) => (
@@ -3988,7 +3981,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Shopping Cards (Shopee / Lazada / Tiki / TikTok Shop Deep Links) */}
                 {msg.shoppingItems && msg.shoppingItems.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     {msg.shoppingItems.map((item, idx) => (
@@ -4023,7 +4015,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Pending Voice Order Draft Card (Part 1) */}
                 {msg.pendingOrderDraft && !dismissedActions[msg.id] && (
                   <div className="p-3 rounded-2xl bg-white/60 border border-white/85 text-slate-900 space-y-2.5">
                     <div className="text-xs space-y-1">
@@ -4118,7 +4109,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Saved Order Actions (Part 1 post-save quick print/JPG) */}
                 {msg.savedOrderSummary && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     <button
@@ -4154,7 +4144,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Part 4: Today's Notifications Summary List */}
                 {msg.todayNotificationsSummary && (
                   <div className="p-3 rounded-2xl bg-white/55 border border-white/80 text-slate-900 space-y-2.5">
                     <div className="space-y-1.5 max-h-52 overflow-y-auto">
@@ -4206,7 +4195,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Part 6: Matching Orders Cards */}
                 {msg.matchingOrders && msg.matchingOrders.length > 0 && (
                   <div className="space-y-2 pt-1">
                     {msg.matchingOrders.map((ord) => (
@@ -4244,7 +4232,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Part 6: Explicit Delete Order Confirmation */}
                 {msg.pendingDeleteOrder && !dismissedActions[msg.id] && (
                   <div className="p-3 rounded-2xl bg-red-500/15 border border-red-300/70 space-y-2">
                     <p className="text-xs font-extrabold">
@@ -4275,7 +4262,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Inline Lottery Quick Station Chips */}
                 {msg.lotteryStations && msg.lotteryStations.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 pt-1">
                     {msg.lotteryStations.map((st) => (
@@ -4291,7 +4277,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Inline Lottery Official Result Card */}
                 {msg.lotteryResult && (
                   <div className="p-3 rounded-2xl bg-white/65 border border-white/85 text-slate-900 space-y-2">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
@@ -4347,7 +4332,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Inline Place Cards in Chat (no forced switch to Tab Web) */}
                 {msg.placeCards && msg.placeCards.length > 0 && (
                   <div className="space-y-2 pt-1">
                     {msg.placeCards.slice(0, 4).map((place, pIdx) => (
@@ -4379,7 +4363,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   </div>
                 )}
 
-                {/* Map Actions (Open Google Maps or optional Tab Web view) */}
                 {msg.webQuery && (
                   <div className="flex flex-wrap gap-1.5">
                     <button
@@ -4432,7 +4415,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           <div ref={chatEndRef} />
         </div>
 
-        {/* Center Big 3D Mic Trigger */}
         {!listening && (
           <div className="flex justify-center py-1">
             <button
@@ -4447,7 +4429,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           </div>
         )}
 
-        {/* Compact Bottom Input Bar */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -4492,3 +4473,4 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
     </div>
   );
 };
+              
