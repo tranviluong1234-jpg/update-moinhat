@@ -964,6 +964,12 @@ public class AiForegroundService extends Service implements SensorEventListener 
         try {
             if (mediaSession == null) {
                 mediaSession = new MediaSession(this, "ViLuongMediaSession");
+                // Publish a real Android transport session so System UI can expose
+                // lock-screen controls and supported OEM media surfaces (including HONOR).
+                mediaSession.setFlags(
+                    MediaSession.FLAG_HANDLES_MEDIA_BUTTONS
+                        | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+                );
                 mediaSession.setCallback(new MediaSession.Callback() {
                     @Override
                     public void onPlay() {
@@ -1032,6 +1038,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
                     NotificationManager.IMPORTANCE_LOW
                 );
                 ch.setDescription("Điều khiển phát nhạc nền và khóa màn hình.");
+                ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(ch);
             }
 
@@ -1054,6 +1061,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
             PendingIntent closePi = PendingIntent.getService(
                 this, 204, new Intent(this, AiForegroundService.class).setAction(ACTION_MEDIA_CLOSE), piFlags
             );
+            mediaSession.setSessionActivity(openPi);
 
             Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, MEDIA_CHANNEL_ID)
@@ -1063,7 +1071,12 @@ public class AiForegroundService extends Service implements SensorEventListener 
                 .setContentText(mediaArtist.isEmpty() ? (mediaPlaying ? "Đang phát nhạc" : "Đã tạm dừng") : mediaArtist)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentIntent(openPi)
-                .setOngoing(mediaPlaying)
+                .setCategory(Notification.CATEGORY_TRANSPORT)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setShowWhen(false)
+                // Keep the media notification available while paused so lock-screen
+                // controls can resume playback until the user explicitly closes it.
+                .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_previous, "Trước", prevPi).build())
                 .addAction(new Notification.Action.Builder(
@@ -1181,7 +1194,15 @@ public class AiForegroundService extends Service implements SensorEventListener 
             } else if (ACTION_MEDIA_NEXT.equals(action)) {
                 ViLuongBridgePlugin.emitMediaSessionAction("next");
             } else if (ACTION_MEDIA_CLOSE.equals(action)) {
+                // Clear the authoritative native snapshot as well as the UI session.
+                // Otherwise START_STICKY could recreate a stale media card after service restart.
                 ViLuongBridgePlugin.emitMediaSessionAction("close");
+                mediaActive = false;
+                mediaPlaying = false;
+                mediaTitle = "";
+                mediaArtist = "";
+                mediaPositionMs = 0L;
+                mediaDurationMs = 0L;
                 clearMediaSessionOnMain();
             } else {
                 syncWakePauseFromSavedState();

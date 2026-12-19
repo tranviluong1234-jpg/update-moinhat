@@ -292,7 +292,10 @@ public final class OfflineKwsEngine {
             return true;
         }
 
-        String customNorm = normalizeWakeKey(customWakeWord);
+        // The recognizer transcript is accent-stripped above. Normalize the configured
+        // phrase the same way; otherwise custom Vietnamese wake words containing ă/â/ê/ô/ơ/ư
+        // or tone marks can never match even when Vosk recognized them correctly.
+        String customNorm = stripAccentsLower(normalizeWakeKey(customWakeWord));
         return customNorm.length() >= 2 && norm.contains(customNorm);
     }
 

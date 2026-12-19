@@ -535,7 +535,7 @@ public final class EmbeddedBrowserManager {
         if (webView == null) return;
         try {
             webView.evaluateJavascript(
-                "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();m.muted=true;}catch(e){}});}catch(e){}})();",
+                "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});}catch(e){}})();",
                 null
             );
         } catch (Throwable ignored) {
@@ -683,6 +683,12 @@ public final class EmbeddedBrowserManager {
                 pauseMediaInWebViewInternal();
                 if (webView != null) {
                     webView.onPause();
+                }
+                // Persist Shopee/Lazada session cookies before the activity is backgrounded.
+                // This flushes the existing cookie jar; it does not clear cookies or web storage.
+                CookieManager cookieManager = CookieManager.getInstance();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    cookieManager.flush();
                 }
             } catch (Throwable ignored) {
             }
