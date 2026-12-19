@@ -3,7 +3,7 @@ import { Geolocation } from '@capacitor/geolocation';
 import { Network } from '@capacitor/network';
 import { SplashScreen } from '@capacitor/splash-screen';
 import React, { useEffect, useRef, useState } from 'react';
-import { BellRing, CalendarPlus, Eye, ShoppingBag, Volume2, X } from 'lucide-react';
+import { BellRing, X } from 'lucide-react';
 import { VIETNAMESE_BANKS } from './data/banks';
 import {
   DEFAULT_CUSTOMERS,
@@ -463,11 +463,11 @@ export default function App() {
   const [showPinUnlockPrompt, setShowPinUnlockPrompt] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [wakeTestSignal, setWakeTestSignal] = useState(0);
+  const [wakeStopSignal, setWakeStopSignal] = useState(0);
   const [wakeTestRemainder, setWakeTestRemainder] = useState<string | undefined>(undefined);
   const [activeProactiveVoiceSuggestion, setActiveProactiveVoiceSuggestion] = useState<ProactiveNotifSuggestion | null>(null);
   const [nativeBubbleOverlayActive, setNativeBubbleOverlayActive] = useState(false);
   const proactiveReplyTimerRef = useRef<number | null>(null);
-  const proactiveReplyRetryRef = useRef(false);
   const proactiveReplyHandlerRef = useRef<((command: string) => boolean) | null>(null);
   useEffect(() => () => { if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current); }, []);
   const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveNotifSuggestion[]>(
@@ -508,6 +508,8 @@ export default function App() {
 
   const activeTabRef = useRef<TabId>(activeTab);
   activeTabRef.current = activeTab;
+  const isScreenLockedRef = useRef(isScreenLocked);
+  isScreenLockedRef.current = isScreenLocked;
   const tabHistoryRef = useRef<TabId[]>([]);
   const lastBackPressTimeRef = useRef<number>(0);
   const exitToastTimerRef = useRef<number | null>(null);
@@ -1255,12 +1257,6 @@ export default function App() {
   }, [calendarToast]);
 
   useEffect(() => {
-    if (!activeProactiveBanner) return;
-    const t = window.setTimeout(() => setActiveProactiveBanner(null), 10000);
-    return () => window.clearTimeout(t);
-  }, [activeProactiveBanner]);
-
-  useEffect(() => {
     if (!globalAlert) return;
     const t = window.setTimeout(() => setGlobalAlert(null), 9000);
     return () => window.clearTimeout(t);
@@ -1414,7 +1410,18 @@ export default function App() {
     let notifHandle: { remove: () => Promise<void> } | null = null;
     let pocketHandle: { remove: () => Promise<void> } | null = null;
     let mediaSessionHandle: { remove: () => Promise<void> } | null = null;
+    let embeddedBrowserSwipeHandle: { remove: () => Promise<void> } | null = null;
     const recentSigMap = new Map<string, number>();
+    bridge.addListener('embeddedBrowserSwipe', (payload) => {
+      if (activeTabRef.current !== 'web' || isScreenLockedRef.current || hasOpenBackModal()) return;
+      const direction = payload?.direction;
+      if (direction !== 'left' && direction !== 'right') return;
+      const orderedTabs: TabId[] = ['overview', 'orders', 'customers', 'inventory', 'assistant', 'web', 'notifications', 'history', 'settings'];
+      const currentIndex = orderedTabs.indexOf(activeTabRef.current);
+      if (currentIndex < 0) return;
+      const nextIndex = direction === 'left' ? Math.min(orderedTabs.length - 1, currentIndex + 1) : Math.max(0, currentIndex - 1);
+      if (nextIndex !== currentIndex) handleSelectTab(orderedTabs[nextIndex]);
+    }).then((h) => { embeddedBrowserSwipeHandle = h; }).catch(() => {});
 
     const applyNativeBgState = (
       st: BackgroundAssistantStatusSnapshot | null,
@@ -1747,6 +1754,7 @@ export default function App() {
       notifHandle?.remove().catch(() => {});
       pocketHandle?.remove().catch(() => {});
       mediaSessionHandle?.remove().catch(() => {});
+      embeddedBrowserSwipeHandle?.remove().catch(() => {});
     };
   }, [appReady]);
 
@@ -3265,6 +3273,11 @@ export default function App() {
   };
 
   const handleCreateOrderFromProactiveSuggestion = (sug: ProactiveNotifSuggestion) => {
+    if (activeProactiveVoiceSuggestion?.id === sug.id) {
+      setActiveProactiveVoiceSuggestion(null);
+      if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current);
+      setWakeStopSignal((v) => v + 1);
+    }
     const nextList = proactiveSuggestionsRef.current.map((s) =>
       s.id === sug.id ? { ...s, status: 'ordered' as const } : s
     );
@@ -3374,6 +3387,11 @@ export default function App() {
   };
 
   const handleDismissProactiveSuggestion = (suggestionId: string) => {
+    if (activeProactiveVoiceSuggestion?.id === suggestionId) {
+      setActiveProactiveVoiceSuggestion(null);
+      if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current);
+      setWakeStopSignal((v) => v + 1);
+    }
     const nextList = proactiveSuggestionsRef.current.map((s) =>
       s.id === suggestionId ? { ...s, status: 'dismissed' as const } : s
     );
@@ -3384,26 +3402,20 @@ export default function App() {
 
   const beginProactiveVoiceReply = (sug: ProactiveNotifSuggestion) => {
     setActiveProactiveVoiceSuggestion(sug);
-    proactiveReplyRetryRef.current = false;
     if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current);
     setWakeTestRemainder(undefined);
+    // The notification has already been spoken; only now open the microphone.
     setWakeTestSignal((v) => v + 1);
     proactiveReplyTimerRef.current = window.setTimeout(() => {
-      if (proactiveReplyRetryRef.current) {
-        setActiveProactiveVoiceSuggestion(null);
-        return;
-      }
-      proactiveReplyRetryRef.current = true;
-      speakVietnamese('Anh Lương, anh muốn tạo đơn hay để sau ạ?', {
-        volume: settingsRef.current.assistantVolume,
-        persona: settingsRef.current.voicePersona,
-        enabled: settingsRef.current.assistantEnabled,
-        interrupt: true,
-        channel: 'notification',
-        onEnd: () => setWakeTestSignal((v) => v + 1),
-      });
-      proactiveReplyTimerRef.current = window.setTimeout(() => setActiveProactiveVoiceSuggestion(null), 12000);
-    }, 12000);
+      setActiveProactiveVoiceSuggestion(null);
+      const nextList = proactiveSuggestionsRef.current.map((item) =>
+        item.id === sug.id && item.status === 'pending'
+          ? { ...item, status: 'deferred' as const, deferReason: 'Không nhận được câu trả lời trong 10 giây; sự kiện vẫn được lưu để xử lý sau.' }
+          : item
+      );
+      proactiveSuggestionsRef.current = nextList;
+      setProactiveSuggestions(nextList);
+    }, 10000);
   };
 
   const handleReplayProactiveSuggestion = (sug: ProactiveNotifSuggestion) => {
@@ -3449,21 +3461,15 @@ export default function App() {
       handleDismissProactiveSuggestion(pending.id);
       return true;
     }
-    if (!proactiveReplyRetryRef.current) {
-      proactiveReplyRetryRef.current = true;
-      speakVietnamese(pending.possibleDuplicate ? 'Anh xác nhận đây là giao dịch mới hay giao dịch trùng đã nhận rồi ạ?' : 'Em chưa nghe rõ. Anh nói có để tạo đơn, hoặc để sau nhé.', {
-        volume: settingsRef.current.assistantVolume,
-        persona: settingsRef.current.voicePersona,
-        enabled: true,
-        interrupt: true,
-        channel: 'notification',
-        onEnd: () => setWakeTestSignal((v) => v + 1),
-      });
-      proactiveReplyTimerRef.current = window.setTimeout(() => setActiveProactiveVoiceSuggestion(null), 12000);
-      return true;
-    }
     setActiveProactiveVoiceSuggestion(null);
-    return false;
+    const deferredList = proactiveSuggestionsRef.current.map((item) =>
+      item.id === pending.id
+        ? { ...item, status: 'deferred' as const, deferReason: 'Câu trả lời chưa rõ; sự kiện được giữ lại để xử lý sau.' }
+        : item
+    );
+    proactiveSuggestionsRef.current = deferredList;
+    setProactiveSuggestions(deferredList);
+    return true;
   };
   proactiveReplyHandlerRef.current = handleProactiveVoiceReply;
 
@@ -4038,6 +4044,9 @@ export default function App() {
                   message: `Đã lưu máy ${item.name} vào kho`,
                 });
               }}
+              onUpdateItem={(id, patch) => {
+                setInventory((prev) => prev.map((item) => item.id === id ? { ...item, ...patch } : item));
+              }}
               onDeleteItem={(id) => {
                 const targetItem = inventory.find((i) => i.id === id);
                 setInventory((prev) => prev.filter((i) => i.id !== id));
@@ -4074,6 +4083,12 @@ export default function App() {
             shopLon={settings.shopLon}
             shopAddressConfigured={Boolean(settings.shopAddressConfigured)}
             onOpenShopSettings={handleOpenShopSettings}
+            onUpdateCustomer={(customerId, patch) => {
+              setCustomers((prev) => prev.map((customer) => customer.id === customerId ? { ...customer, ...patch, name: normalizeVietnamesePersonName(patch.name), address: normalizeVietnameseAddress(patch.address) } : customer));
+            }}
+            onDeleteCustomer={(customerId) => {
+              setCustomers((prev) => prev.filter((customer) => customer.id !== customerId));
+            }}
             onOrderForCustomer={(customer) => {
               setOrderPrefill({
                 customerName: customer.name,
@@ -4732,60 +4747,23 @@ export default function App() {
                   {activeProactiveBanner.possibleDuplicate && <p className="mt-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">Có thể trùng với giao dịch đã nhận · cần xác nhận</p>}
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveProactiveBanner(null)}
-                aria-label="Đóng thông báo gợi ý"
-                className="btn-glass-secondary w-8 h-8 flex items-center justify-center shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
             </div>
 
             <p className="text-xs leading-relaxed bg-white/35 dark:bg-slate-900/35 rounded-xl p-2.5 border border-white/40">
               “{activeProactiveBanner.speechPrompt}”
             </p>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => handleCreateOrderFromProactiveSuggestion(activeProactiveBanner)}
-                className="btn-glass-3d min-h-[38px] px-3 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
-              >
-                <ShoppingBag className="w-3.5 h-3.5" />
-                <span>{activeProactiveBanner.possibleDuplicate ? 'Giao dịch mới · Tạo đơn' : 'Tạo đơn hàng ngay'}</span>
-              </button>
+                className="btn-glass-3d flex-1 min-h-[42px] px-4 text-sm font-extrabold cursor-pointer"
+              >Có</button>
               <button
                 type="button"
-                onClick={() => handleSaveCustomerReminderFromSuggestion(activeProactiveBanner)}
-                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
-                <span>Lưu khách &amp; Nhắc</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewingProactiveOriginal(activeProactiveBanner)}
-                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <Eye className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
-                <span>Xem gốc</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleReplayProactiveSuggestion(activeProactiveBanner)}
-                aria-label="Nghe lại câu hỏi"
-                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
-              >
-                <Volume2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
-              </button>
-              <button
-                type="button"
-                onClick={() => handleDeferProactiveSuggestion(activeProactiveBanner.id)}
-                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold cursor-pointer"
-              >
-                {activeProactiveBanner.possibleDuplicate ? 'Xác nhận trùng · Lưu lịch sử' : 'Lưu lịch sử'}
-              </button>
+                onClick={() => handleDismissProactiveSuggestion(activeProactiveBanner.id)}
+                className="btn-glass-secondary flex-1 min-h-[42px] px-4 text-sm font-extrabold cursor-pointer"
+              >Không</button>
             </div>
           </div>
         </div>
@@ -5173,6 +5151,8 @@ export default function App() {
         onMicDenied={() => reportAppError('mic_permission')}
         triggerWakeTestSignal={wakeTestSignal}
         triggerWakeRemainder={wakeTestRemainder}
+        triggerWakeListenDurationMs={activeProactiveVoiceSuggestion ? 10000 : undefined}
+        triggerStopWakeListenSignal={wakeStopSignal}
         hideBubbleVisual={isNativeAndroid() && nativeBubbleOverlayActive}
       />
 

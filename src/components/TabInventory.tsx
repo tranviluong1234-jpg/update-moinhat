@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { InventoryItem, Order } from '../types/app';
@@ -11,6 +11,7 @@ interface TabInventoryProps {
   orders: Order[];
   onAddItem: (item: Omit<InventoryItem, 'id' | 'createdAt'>) => void;
   onDeleteItem: (id: string) => void;
+  onUpdateItem: (id: string, item: Omit<InventoryItem, 'id' | 'createdAt'>) => void;
   onQuickCreateOrder: (item: InventoryItem) => void;
   onSpeakAction: (text: string) => void;
 }
@@ -35,6 +36,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   orders,
   onAddItem,
   onDeleteItem,
+  onUpdateItem,
   onQuickCreateOrder,
   onSpeakAction,
 }) => {
@@ -48,6 +50,12 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   const [warranty, setWarranty] = useState('');
   const [mediaError, setMediaError] = useState('');
   const [search, setSearch] = useState('');
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [actionItem, setActionItem] = useState<InventoryItem | null>(null);
+  const [deleteConfirmItem, setDeleteConfirmItem] = useState<InventoryItem | null>(null);
+  const longPressTimer = useRef<number | null>(null);
+  const longPressTriggered = useRef(false);
+  const longPressOrigin = useRef<{x:number;y:number}>({x:0,y:0});
 
   const learnedTemplates = useMemo<LearnedMachineTemplate[]>(() => {
     const map = new Map<string, LearnedMachineTemplate>();
@@ -175,7 +183,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     e.preventDefault();
     const numericPrice = parseMoneyInput(priceDisplay);
     if (!name.trim() || numericPrice <= 0) return;
-    onAddItem({
+    const payload = {
       name: name.trim(),
       price: numericPrice,
       stock: Math.max(1, parseInt(stock, 10) || 1),
@@ -185,7 +193,14 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
       productionYear: productionYear.trim() || undefined,
       warranty: warranty.trim() || undefined,
       condition: condition.trim() || undefined,
-    });
+    };
+    if (editingItemId) {
+      onUpdateItem(editingItemId, payload);
+      setEditingItemId(null);
+      onSpeakAction(`Đã cập nhật máy ${payload.name}`);
+    } else {
+      onAddItem(payload);
+    }
     setName('');
     setPriceDisplay('0');
     setStock('1');
@@ -196,6 +211,16 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     setWarranty('');
     setMediaError('');
   };
+
+  const beginEditItem = (item: InventoryItem) => {
+    setEditingItemId(item.id); setName(item.name); setPriceDisplay(formatMoneyInput(String(item.price)));
+    setStock(String(item.stock)); setCondition(item.condition || ''); setImageUrls(item.imageUrls?.length ? item.imageUrls : item.imageUrl ? [item.imageUrl] : []);
+    setVideoUrl(item.videoUrl || ''); setProductionYear(item.productionYear || ''); setWarranty(item.warranty || ''); setMediaError(''); setActionItem(null);
+    document.querySelector('form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const clearLongPress = () => { if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current); longPressTimer.current = null; };
+  const startLongPress = (item: InventoryItem, x: number, y: number) => { clearLongPress(); longPressTriggered.current = false; longPressOrigin.current = {x,y}; longPressTimer.current = window.setTimeout(() => { longPressTriggered.current = true; setActionItem(item); }, 520); };
+  const moveLongPress = (x: number, y: number) => { if (Math.abs(x-longPressOrigin.current.x)>12 || Math.abs(y-longPressOrigin.current.y)>12) clearLongPress(); };
 
   const filtered = inventory.filter(
     (item) =>
@@ -208,11 +233,11 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
       {/* Add Machine Liquid Glass Form */}
-      <form onSubmit={handleSubmit} className="app-card p-5 space-y-4">
+      <form onSubmit={handleSubmit} className="app-card p-5 space-y-4" onKeyDown={(e) => { if (e.key === 'Escape' && editingItemId) { setEditingItemId(null); setName(''); setPriceDisplay('0'); setStock('1'); setCondition(DEFAULT_MACHINE_CONDITION); setImageUrls([]); setVideoUrl(''); setProductionYear(''); setWarranty(''); } }}>
         <div className="flex items-center gap-3">
           <Icon3D name="inventory" size={48} />
           <div>
-            <h2 className="text-lg font-extrabold">Thêm máy vào kho</h2>
+            <h2 className="text-lg font-extrabold">{editingItemId ? 'Sửa thông tin máy' : 'Thêm máy vào kho'}</h2>
             <p className="text-xs app-text-muted">Lưu máy ngành giày da, ba lô, túi xách để tạo đơn nhanh.</p>
           </div>
         </div>
@@ -361,7 +386,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           className="btn-glass-3d w-full min-h-[48px] px-4 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
         >
           <Icon3D name="save" size={28} />
-          <span>Lưu máy vào kho</span>
+          <span>{editingItemId ? 'Cập nhật máy' : 'Lưu máy vào kho'}</span>
         </button>
       </form>
 
@@ -394,7 +419,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {filtered.map((item) => (
-              <div key={item.id} className="app-card app-card-interactive overflow-hidden flex flex-col">
+              <div key={item.id} className="app-card app-card-interactive overflow-hidden flex flex-col select-none" onContextMenu={(e) => { e.preventDefault(); setActionItem(item); }} onPointerDown={(e) => { if (e.pointerType === 'mouse' && e.button !== 0) return; if ((e.target as HTMLElement).closest('button, a, input, textarea, select, video, [data-no-tab-swipe=\"true\"]')) return; startLongPress(item, e.clientX, e.clientY); }} onPointerMove={(e) => moveLongPress(e.clientX, e.clientY)} onPointerUp={clearLongPress} onPointerCancel={clearLongPress} onPointerLeave={clearLongPress}>
                 <div className="aspect-[4/3] w-full bg-white/30 relative overflow-hidden">
                   {(item.imageUrls?.[0] || item.imageUrl) ? (
                     <img
@@ -447,16 +472,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                       <Icon3D name="orders" size={28} />
                       <span>Tạo đơn ngay</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onDeleteItem(item.id);
-                      }}
-                      aria-label={`Xóa ${item.name}`}
-                      className="btn-glass-secondary min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer"
-                    >
-                      <Icon3D name="trash" size={28} />
-                    </button>
+
                   </div>
                 </div>
               </div>
@@ -464,6 +480,23 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           </div>
         )}
       </div>
+      {actionItem && typeof document !== 'undefined' && (
+        <div className="fixed inset-0 z-[130]" onClick={() => setActionItem(null)}>
+          <div className="absolute left-1/2 bottom-24 -translate-x-1/2 app-card p-2 flex gap-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <button type="button" className="btn-glass-3d min-h-[44px] px-4 text-sm font-bold" onClick={() => beginEditItem(actionItem)}>Sửa máy</button>
+            <button type="button" className="btn-glass-secondary min-h-[44px] px-4 text-sm font-bold text-red-600" onClick={() => { setDeleteConfirmItem(actionItem); setActionItem(null); }}>Xóa máy</button>
+          </div>
+        </div>
+      )}
+      {deleteConfirmItem && (
+        <div className="fixed inset-0 z-[140] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Xác nhận xóa máy" onClick={() => setDeleteConfirmItem(null)}>
+          <div className="app-card w-full max-w-sm p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-base font-extrabold">Xác nhận xóa máy</h3>
+            <p className="text-sm app-text-muted">Anh có chắc muốn xóa “{deleteConfirmItem.name}” khỏi kho không?</p>
+            <div className="flex justify-end gap-2"><button type="button" className="btn-glass-secondary min-h-[42px] px-4" onClick={() => setDeleteConfirmItem(null)}>Hủy</button><button type="button" className="btn-glass-3d min-h-[42px] px-4 font-bold text-red-600" onClick={() => { onDeleteItem(deleteConfirmItem.id); setDeleteConfirmItem(null); }}>Xác nhận xóa</button></div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
+import android.view.Display;
 import android.view.Window;
 import android.view.WindowManager;
 import androidx.core.graphics.Insets;
@@ -342,6 +343,31 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /** Requests the highest supported display mode up to 120Hz. The OS may ignore this
+     * preference (battery saver / MagicOS policy); the app remains fully functional at fallback rates. */
+    private void requestHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            Display display = getWindowManager().getDefaultDisplay();
+            if (display == null) return;
+            Display.Mode[] modes = display.getSupportedModes();
+            Display.Mode selected = null;
+            for (Display.Mode mode : modes) {
+                float rate = mode.getRefreshRate();
+                if (rate <= 120.5f && rate > 60f && (selected == null || rate > selected.getRefreshRate())) {
+                    selected = mode;
+                }
+            }
+            if (selected != null) {
+                WindowManager.LayoutParams attrs = getWindow().getAttributes();
+                attrs.preferredDisplayModeId = selected.getModeId();
+                getWindow().setAttributes(attrs);
+            }
+        } catch (Throwable ignored) {
+            // Refresh-rate preference is best-effort; system default is the fallback.
+        }
+    }
+
     @Override
     public void onCreate(Bundle savedInstanceState) {
         try {
@@ -374,6 +400,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        requestHighRefreshRate();
         reapplySavedSystemBarAppearance();
         ViLuongBridgePlugin.setAppInForeground(true);
         boolean lockedNow = isKeyguardCurrentlyLocked();

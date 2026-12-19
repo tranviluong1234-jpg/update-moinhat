@@ -129,26 +129,6 @@ const commandListeners = new Set<(cmd: MediaPlayerCommand) => void>();
 
 let lastMediaSessionKey = '';
 let lastMediaSessionSentAtMs = 0;
-// Monotonic token prevents a slow media search from replacing a newer user command.
-let latestMediaRequestId = 0;
-
-function beginMediaRequest(): number {
-  latestMediaRequestId += 1;
-  return latestMediaRequestId;
-}
-
-function isCurrentMediaRequest(requestId: number): boolean {
-  return requestId === latestMediaRequestId;
-}
-
-/** Stop both in-app players and detach the old Android media-session projection. */
-function stopCurrentMediaEngines(): void {
-  emitCommand({ target: 'music', type: 'stop' });
-  emitCommand({ target: 'video', type: 'stop' });
-  nativePauseEmbeddedBrowserMedia();
-  audioTaskManager.notifyMediaPlaybackState(false, false);
-  setGlobalSelfAudioState({ isMusicPlaying: false });
-}
 
 function syncNativeMediaSessionSnapshot(snap: MediaPlayerState): void {
   const ch = snap.activeChannel === 'video' ? snap.video : snap.music;
@@ -297,7 +277,6 @@ function firstSourceNotice(track: MediaTrackItem): string | null {
  * Pass clearTrack = true to completely hide the Music Player (e.g. after 10s idle post-playback).
  */
 export function stopMusic(clearTrack = false): void {
-  beginMediaRequest();
   emitCommand({ target: 'music', type: 'stop' });
   const pausedMusic: MediaChannelState = clearTrack
     ? emptyChannel()
@@ -323,7 +302,6 @@ export function stopMusic(clearTrack = false): void {
  * Stop Video immediately (without wiping Music) — called before starting Music.
  */
 export function stopVideo(clearTrack = false): void {
-  beginMediaRequest();
   emitCommand({ target: 'video', type: 'stop' });
   const nextVideo: MediaChannelState = clearTrack
     ? emptyChannel()
@@ -352,12 +330,21 @@ export function stopVideo(clearTrack = false): void {
  * guaranteeing background music or video player stops cleanly.
  */
 export function pauseMusicForExternalWebMedia(): void {
-  // A Web media navigation is a new session: cancel in-flight searches, stop both
-  // in-app engines, pause any previous embedded page media, and clear stale cards.
-  beginMediaRequest();
-  stopCurrentMediaEngines();
-  state = withProjection(emptyChannel(), emptyChannel(), null, 'closed', false);
-  audioTaskManager.unregisterMediaController();
+  if (state.music.isPlaying || state.music.currentTrack) {
+    emitCommand({ target: 'music', type: 'stop' });
+  }
+  if (state.video.isPlaying) {
+    emitCommand({ target: 'video', type: 'pause', byUser: false });
+  }
+  setGlobalSelfAudioState({ isMusicPlaying: false });
+  audioTaskManager.notifyMediaPlaybackState(false, false);
+  state = withProjection(
+    { ...state.music, isPlaying: false, isLoading: false },
+    { ...state.video, isPlaying: false, isLoading: false },
+    state.activeChannel,
+    'closed',
+    state.videoExpanded
+  );
   emitState();
 }
 
@@ -369,12 +356,14 @@ export function playMusicTrackList(
   const playable = items.filter((item) => item.playableInApp && !item.isSearchOnly);
   if (playable.length === 0) return null;
 
-  beginMediaRequest();
   const safeIdx = Math.max(0, Math.min(playable.length - 1, startIndex));
   const track: MediaTrackItem = { ...playable[safeIdx], kind: 'music' };
 
-  // Replace the previous media session atomically before mounting the new track.
-  stopCurrentMediaEngines();
+  // Strict mutual exclusion: starting Music immediately stops Video Player and embedded WebView video
+  if (state.video.isPlaying || state.video.currentTrack) {
+    emitCommand({ target: 'video', type: 'stop' });
+  }
+  nativePauseEmbeddedBrowserMedia();
 
   const nextMusic: MediaChannelState = {
     queue: playable.map((p) => ({ ...p, kind: 'music' })),
@@ -388,8 +377,7 @@ export function playMusicTrackList(
     searchNotice: options?.searchNotice !== undefined ? options.searchNotice : firstSourceNotice(track),
     endedAtMs: null,
   };
-  // Do not retain a paused video track: it leaves a stale video card/frame visible
-  // while the replacement music track is loading.
+  // Release the previous video queue/track so a new music command cannot leave stale UI or an old player mounted.
   const nextVideo: MediaChannelState = emptyChannel();
 
   setGlobalSelfAudioState({
@@ -403,7 +391,7 @@ export function playMusicTrackList(
     nextVideo,
     'music',
     options?.viewMode || 'mini',
-    false
+    state.videoExpanded
   );
   emitState();
   return track;
@@ -417,15 +405,16 @@ export function playVideoTrackList(
   const playable = items.filter((item) => item.playableInApp && !item.isSearchOnly);
   if (playable.length === 0) return null;
 
-  beginMediaRequest();
   const safeIdx = Math.max(0, Math.min(playable.length - 1, startIndex));
   const track: MediaTrackItem = { ...playable[safeIdx], kind: 'movie' };
 
-  // Replace the previous media session atomically before mounting the new track.
-  stopCurrentMediaEngines();
+  // Strict mutual exclusion: starting Video immediately stops Music Player and pauses WebView media
+  if (state.music.isPlaying || state.music.currentTrack) {
+    emitCommand({ target: 'music', type: 'stop' });
+  }
+  nativePauseEmbeddedBrowserMedia();
 
-  // Clear the previous music queue/track so its mini-player cannot reappear
-  // over the new video session after a tab or app-state transition.
+  // Release the previous music queue/track before mounting the new movie player.
   const nextMusic: MediaChannelState = emptyChannel();
   const nextVideo: MediaChannelState = {
     queue: playable.map((p) => ({ ...p, kind: 'movie' })),
@@ -451,7 +440,7 @@ export function playVideoTrackList(
     nextVideo,
     'video',
     'closed',
-    false
+    state.videoExpanded
   );
   emitState();
   return track;
@@ -488,19 +477,7 @@ export async function playOrSearchMedia(
   options?: { openSearchAutomatically?: boolean; searchOnlyMode?: boolean; openFull?: boolean }
 ): Promise<PlayOrSearchOutcome> {
   const trimmed = query.trim();
-  const requestId = beginMediaRequest();
   const result = await searchLegalMedia(trimmed, kind, 6);
-
-  // Ignore a late result if the user has since stopped playback, switched to Web,
-  // or issued another media request.
-  if (!isCurrentMediaRequest(requestId)) {
-    return {
-      status: 'empty',
-      spokenReply: 'Đã bỏ qua kết quả media cũ vì có lệnh mới hơn.',
-      chatReply: 'Đã bỏ qua kết quả media cũ vì có lệnh mới hơn.',
-      searchResult: result,
-    };
-  }
 
   if (!trimmed) {
     return {
@@ -516,9 +493,6 @@ export async function playOrSearchMedia(
     if (options.openSearchAutomatically !== false && firstOpt) {
       audioTaskManager.markExternalAppOpened();
       await openMediaExternalOption(firstOpt);
-      if (!isCurrentMediaRequest(requestId)) {
-        return { status: 'empty', spokenReply: 'Đã có lệnh media mới hơn.', chatReply: 'Đã có lệnh media mới hơn.', searchResult: result };
-      }
     }
     const msg = `Đang mở kết quả tìm kiếm ${kind === 'movie' ? 'phim' : 'nhạc'} "${trimmed}" trên ${firstOpt?.label || 'YouTube'}.`;
     showFloatingToast({ severity: 'info', title: 'Mở kết quả tìm kiếm', message: msg });
@@ -562,9 +536,6 @@ export async function playOrSearchMedia(
   if (options?.openSearchAutomatically !== false && targetOpt) {
     audioTaskManager.markExternalAppOpened();
     await openMediaExternalOption(targetOpt);
-    if (!isCurrentMediaRequest(requestId)) {
-      return { status: 'empty', spokenReply: 'Đã có lệnh media mới hơn.', chatReply: 'Đã có lệnh media mới hơn.', searchResult: result };
-    }
   }
   const honestMsg = `Đang mở kết quả tìm kiếm "${trimmed}" trên ${targetOpt?.label || 'YouTube'} vì chưa lấy được luồng phát trực tiếp trong ứng dụng.`;
   showFloatingToast({
