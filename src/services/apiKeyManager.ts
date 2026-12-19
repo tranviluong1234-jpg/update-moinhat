@@ -1232,6 +1232,8 @@ export async function executeUnifiedAssistantTurn(params: {
     productQuery?: string;
     songTitle?: string;
     artist?: string;
+    mediaKind?: 'music' | 'movie';
+    searchOnly?: boolean;
     contactName?: string;
     phone?: string;
     messageText?: string;
@@ -1257,7 +1259,7 @@ Nguyên tắc trả lời:
 CHỈ trả về 1 JSON object hợp lệ (không markdown) với các khóa:
 - "reply": câu trả lời tiếng Việt tự nhiên, đầy đủ ý.
 - "actionType": một trong "weather_query" | "shopping" | "play_music" | "call_contact" | "send_message" | "open_app" | "read_notifications" | "create_order" | "search_web" | "chat".
-- Các khóa tùy chọn khi cần: cityName, askTonight, productQuery, songTitle, artist, contactName, phone, messageText, appName, searchQuery.`;
+- Các khóa tùy chọn khi cần: cityName, askTonight, productQuery, songTitle, artist, mediaKind ("music" hoặc "movie"), searchOnly (true/false), contactName, phone, messageText, appName, searchQuery.`;
 
   const res = await executeWithKeyRotation({
     systemPrompt,
@@ -1290,6 +1292,8 @@ CHỈ trả về 1 JSON object hợp lệ (không markdown) với các khóa:
       productQuery: parsed.productQuery ? String(parsed.productQuery) : undefined,
       songTitle: parsed.songTitle ? String(parsed.songTitle) : undefined,
       artist: parsed.artist ? String(parsed.artist) : undefined,
+      mediaKind: parsed.mediaKind === 'movie' ? 'movie' : parsed.mediaKind === 'music' ? 'music' : undefined,
+      searchOnly: typeof parsed.searchOnly === 'boolean' ? parsed.searchOnly : undefined,
       contactName: parsed.contactName ? String(parsed.contactName) : undefined,
       phone: parsed.phone ? String(parsed.phone) : undefined,
       messageText: parsed.messageText ? String(parsed.messageText) : undefined,
