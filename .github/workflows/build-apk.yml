@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -74,7 +75,7 @@ jobs:
               --sdk_root="$SDK_ROOT" \
               --channel=3 \
               "platform-tools" \
-              "platforms;android-37" \
+              "platforms;android-37.0" \
               "build-tools;36.0.0"; then
               INSTALLED=true
               break
@@ -88,7 +89,6 @@ jobs:
 
           if [ "$INSTALLED" != "true" ]; then
             echo "::error::Could not install platforms;android-37.0."
-            echo "Available Android platform packages:"
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 | grep -E 'platforms;android-' || true
             exit 1
           fi
@@ -104,14 +104,36 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
-            echo "::error::Android SDK Platform 37.0 android.jar is missing."
-            find "$SDK_ROOT/platforms" -maxdepth 2 -type f -name android.jar -print || true
+          PLATFORM_DIR="$SDK_ROOT/platforms/android-37"
+
+          if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
+            SOURCE_PLATFORM=""
+
+            for candidate in "$SDK_ROOT"/platforms/android-37*; do
+              if [ -f "$candidate/android.jar" ]; then
+                SOURCE_PLATFORM="$candidate"
+                break
+              fi
+            done
+
+            if [ -z "$SOURCE_PLATFORM" ]; then
+              echo "::error::Cannot locate Android 37 android.jar."
+              find "$SDK_ROOT/platforms" -maxdepth 3 -name android.jar -print || true
+              exit 1
+            fi
+
+            if [ ! -e "$PLATFORM_DIR" ]; then
+              ln -s "$SOURCE_PLATFORM" "$PLATFORM_DIR"
+            fi
+          fi
+
+          if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
+            echo "::error::Android SDK Platform 37 android.jar is missing."
             exit 1
           fi
 
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "Android SDK Platform 37.0 installed successfully."
+          echo "Android SDK Platform 37 installed and verified successfully."
 
       - name: Prepare Firebase Android config
         env:
@@ -264,3 +286,4 @@ jobs:
           path: artifacts/vi-luong-business-source.zip
           if-no-files-found: error
           retention-days: 30
+          
