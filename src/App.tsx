@@ -548,6 +548,18 @@ export default function App() {
     globalAlert: Boolean(globalAlert),
   };
 
+  const tabs: Array<{ id: TabId; label: string; icon: Icon3DName }> = [
+    { id: 'overview', label: 'Tổng quan', icon: 'overview' },
+    { id: 'orders', label: 'Đơn hàng', icon: 'orders' },
+    { id: 'customers', label: 'Khách hàng', icon: 'customers' },
+    { id: 'inventory', label: 'Kho hàng', icon: 'inventory' },
+    { id: 'assistant', label: 'Trợ lý AI', icon: 'assistant' },
+    { id: 'web', label: 'Web', icon: 'web' },
+    { id: 'notifications', label: 'Đọc Thông báo', icon: 'notifications' },
+    { id: 'history', label: 'Lịch sử', icon: 'history' },
+    { id: 'settings', label: 'Cài đặt', icon: 'settings' },
+  ];
+
   const [tabSlideDir, setTabSlideDir] = useState<'left' | 'right' | null>(null);
   const swipeTouchRef = useRef<{
     active: boolean;
@@ -3800,17 +3812,7 @@ export default function App() {
     handleReadNotification(list[0]);
   };
 
-  const tabs: Array<{ id: TabId; label: string; icon: Icon3DName }> = [
-    { id: 'overview', label: 'Tổng quan', icon: 'overview' },
-    { id: 'orders', label: 'Đơn hàng', icon: 'orders' },
-    { id: 'customers', label: 'Khách hàng', icon: 'customers' },
-    { id: 'inventory', label: 'Kho hàng', icon: 'inventory' },
-    { id: 'assistant', label: 'Trợ lý AI', icon: 'assistant' },
-    { id: 'web', label: 'Web', icon: 'web' },
-    { id: 'notifications', label: 'Đọc Thông báo', icon: 'notifications' },
-    { id: 'history', label: 'Lịch sử', icon: 'history' },
-    { id: 'settings', label: 'Cài đặt', icon: 'settings' },
-  ];
+
 
   return (
     <div
@@ -4354,7 +4356,7 @@ export default function App() {
               onSetWebMediaPlayerVisible={setShowWebMediaPlayer}
               onAddMessage={(msg) => setMessages((prev) => [...prev, msg])}
               onClearChat={() => setMessages([])}
-              onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
               onSpeakText={(t, onEnd) => speak(t, undefined, onEnd)}
               onReadNotifications={handleReadAllUnreadNotifications}
               onSaveVoiceOrder={(payload) => {
@@ -4422,7 +4424,7 @@ export default function App() {
               notifications={notifications}
               notificationLogs={notificationLogs}
               weather={weather}
-              onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
               onUpdateApps={setApps}
               onReadNotification={handleReadNotification}
               onAddTestNotification={(item) => handleIncomingNotification(item)}
@@ -4452,7 +4454,7 @@ export default function App() {
               onReplayLog={handleReplayHistoryLog}
               onOpenNotificationsTab={() => handleSelectTab('notifications')}
               settings={settings}
-              onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
               proactiveSuggestions={proactiveSuggestions}
               onCreateOrderFromSuggestion={handleCreateOrderFromProactiveSuggestion}
               onSaveReminderFromSuggestion={handleSaveCustomerReminderFromSuggestion}
@@ -4487,9 +4489,9 @@ export default function App() {
               if (diag) setAdaptiveVoiceDiagnostics(diag);
               return diag;
             }}
-            onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+            onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
             onRestoreBackup={handleApplyFullRestoreSnapshot}
-            onSpeakText={(t, persona) => speak(t, persona)}
+            onSpeakText={(t: string, persona?: AppSettings['voicePersona']) => speak(t, persona)}
             onDeleteHabit={(key: HabitKey) => {
               clearSingleHabitKey(key);
               setLearnedHabits(computeAndSaveHabits(orders, customers));
@@ -4514,10 +4516,10 @@ export default function App() {
                 message: 'Đã phân tích và học lại thói quen từ đơn hàng hiện có',
               });
             }}
-            onSignedInProfile={(profile) => {
+            onSignedInProfile={(profile: GoogleUserProfile) => {
               setGoogleProfile(profile);
               setGoogleAccessReady(Boolean(getGoogleAccessToken()));
-              setSettings((prev) => ({
+              setSettings((prev: AppSettings) => ({
                 ...prev,
                 ownerName: profile.displayName || prev.ownerName,
                 googleEmail: profile.email || prev.googleEmail,
@@ -4531,7 +4533,7 @@ export default function App() {
               setGoogleAccessReady(false);
             }}
             onRunSmartBackupNow={() => handleRunSmartBackup(true)}
-            onOpenRestoreModal={(step) => setLoginRestoreModal({ step })}
+            onOpenRestoreModal={(step: OnboardingRestoreStep) => setLoginRestoreModal({ step })}
             onOpenLockPermissionsWizard={() => setShowLockPermissionsModal(true)}
             onTestLockScreenMode={() => setIsScreenLocked(true)}
             onOpenAssistantTab={() => handleSelectTab('assistant')}
@@ -5087,10 +5089,10 @@ export default function App() {
             setLoginRestoreModal(null);
             speakAction('Anh đang dùng chế độ Offline, lần sau mở app em hỏi lại nhé.');
           }}
-          onSignedIn={(profile) => {
+          onSignedIn={(profile: GoogleUserProfile) => {
             setGoogleProfile(profile);
             setGoogleAccessReady(Boolean(getGoogleAccessToken()));
-            setSettings((prev) => ({
+            setSettings((prev: AppSettings) => ({
               ...prev,
               ownerName: profile.displayName || prev.ownerName,
               googleEmail: profile.email || prev.googleEmail,
@@ -5120,7 +5122,7 @@ export default function App() {
                 type="button"
                 data-voice-unlock-btn="true"
                 onClick={() => {
-                  setSettings((prev) => ({
+                  setSettings((prev: AppSettings) => ({
                     ...prev,
                     assistantEnabled: true,
                     assistantReadAloud: true,
@@ -5153,7 +5155,7 @@ export default function App() {
       {showLockPermissionsModal && (
         <LockScreenPermissionsModal
           settings={settings}
-          onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+          onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
           onClose={() => setShowLockPermissionsModal(false)}
           onSpeakText={(t) => speak(t)}
         />
@@ -5242,7 +5244,7 @@ export default function App() {
           }
           setRainAlertMessage(null);
         }}
-        onCommandDetected={(cmd) => {
+        onCommandDetected={(cmd: string) => {
           if (proactiveReplyHandlerRef.current?.(cmd)) return;
           setPendingAssistantCommand(cmd);
           handleSelectTab('assistant');
@@ -5256,19 +5258,19 @@ export default function App() {
           } else {
             void getBridge()
               ?.isDeviceLocked?.()
-              .then((res) => {
+              .then((res: { locked: boolean } | undefined) => {
                 if (res && !res.locked) setIsScreenLocked(false);
               })
               .catch(() => {});
           }
         }}
-        onSensitivityChanged={(nextPercent, reason) => {
-          setSettings((prev) => ({ ...prev, micSensitivityBoostPercent: nextPercent }));
+        onSensitivityChanged={(nextPercent: number, reason: 'false_trigger' | 'miss_boost') => {
+          setSettings((prev: AppSettings) => ({ ...prev, micSensitivityBoostPercent: nextPercent }));
           if (reason === 'false_trigger') {
             speakUrgent('Em nghe nhầm nhiều quá, em giảm độ nhạy xuống rồi anh');
           }
         }}
-        onSpeakLockMessage={(msg) => speakUrgent(msg)}
+        onSpeakLockMessage={(msg: string) => speakUrgent(msg)}
         onMicDenied={() => reportAppError('mic_permission')}
         triggerWakeTestSignal={wakeTestSignal}
         triggerWakeRemainder={wakeTestRemainder}
