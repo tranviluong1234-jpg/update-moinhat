@@ -555,7 +555,6 @@ export interface ViLuongBridgePlugin {
       | 'nativeTtsState'
       | 'permissionsMayHaveChanged'
       | 'embeddedBrowserEvent'
-      | 'embeddedBrowserSwipe'
       | 'lockScreenWake'
       | 'deviceLockState'
       | 'ambientNoiseDb'

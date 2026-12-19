@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarReminderRecord, Customer, GoogleUserProfile, Order } from '../types/app';
 import { stripAccentsLower } from '../utils/assistantEngine';
@@ -30,8 +30,6 @@ interface TabCustomersProps {
   shopAddressConfigured?: boolean;
   onOpenShopSettings?: () => void;
   onOrderForCustomer: (customer: Customer) => void;
-  onUpdateCustomer: (customerId: string, patch: Pick<Customer, 'name' | 'phone' | 'address'>) => void;
-  onDeleteCustomer: (customerId: string) => void;
   onEditOrder?: (order: Order) => void;
   onSpeakAction: (text: string) => void;
   onSyncCustomerCalendar: (
@@ -88,8 +86,6 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
   shopAddressConfigured = false,
   onOpenShopSettings,
   onOrderForCustomer,
-  onUpdateCustomer,
-  onDeleteCustomer,
   onEditOrder,
   onSpeakAction,
   onSyncCustomerCalendar,
@@ -102,14 +98,6 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string>('');
   const [confirmPatchPending, setConfirmPatchPending] = useState(false);
-  const [actionCustomer, setActionCustomer] = useState<Customer | null>(null);
-  const [deleteConfirmCustomer, setDeleteConfirmCustomer] = useState<Customer | null>(null);
-  const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
-  const [editName, setEditName] = useState('');
-  const [editPhone, setEditPhone] = useState('');
-  const [editAddress, setEditAddress] = useState('');
-  const longPressTimer = useRef<number | null>(null);
-  const longPressOrigin = useRef({ x: 0, y: 0 });
 
   useEffect(() => {
     if (!calendarTarget) return;
@@ -118,24 +106,6 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
       return true;
     });
   }, [calendarTarget]);
-
-
-  const clearCustomerLongPress = () => { if (longPressTimer.current !== null) window.clearTimeout(longPressTimer.current); longPressTimer.current = null; };
-  const startCustomerLongPress = (customer: Customer, x: number, y: number) => {
-    clearCustomerLongPress(); longPressOrigin.current = { x, y };
-    longPressTimer.current = window.setTimeout(() => setActionCustomer(customer), 520);
-  };
-  const moveCustomerLongPress = (x: number, y: number) => {
-    if (Math.abs(x - longPressOrigin.current.x) > 12 || Math.abs(y - longPressOrigin.current.y) > 12) clearCustomerLongPress();
-  };
-  const openCustomerEdit = (customer: Customer) => {
-    setEditingCustomer(customer); setEditName(customer.name); setEditPhone(customer.phone); setEditAddress(customer.address || ''); setActionCustomer(null);
-  };
-  const saveCustomerEdit = (event: React.FormEvent) => {
-    event.preventDefault(); if (!editingCustomer || !editName.trim()) return;
-    onUpdateCustomer(editingCustomer.id, { name: editName.trim(), phone: editPhone.trim(), address: editAddress.trim() });
-    setEditingCustomer(null);
-  };
 
   const filtered = customers.filter(
     (c) =>
@@ -273,7 +243,7 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
               : Math.max(0, customer.totalDebt || 0);
 
             return (
-              <div key={customer.id} className={`app-card app-card-interactive p-5 space-y-4 border select-none ${currentDebt > 0 ? 'border-red-500/90 ring-1 ring-red-400/35' : 'border-transparent'}`} onContextMenu={(e) => { e.preventDefault(); setActionCustomer(customer); }} onPointerDown={(e) => { if (e.pointerType === 'mouse' && e.button !== 0) return; if ((e.target as HTMLElement).closest('button, a, input, textarea, select, video, [data-no-tab-swipe=\"true\"]')) return; startCustomerLongPress(customer, e.clientX, e.clientY); }} onPointerMove={(e) => moveCustomerLongPress(e.clientX, e.clientY)} onPointerUp={clearCustomerLongPress} onPointerCancel={clearCustomerLongPress} onPointerLeave={clearCustomerLongPress}>
+              <div key={customer.id} className={`app-card app-card-interactive p-5 space-y-4 border ${currentDebt > 0 ? 'border-red-500/90 ring-1 ring-red-400/35' : 'border-transparent'}`}>
                 {currentDebt > 0 && (
                   <div className="flex items-center gap-2 rounded-xl bg-red-500/10 border border-red-500/35 px-3 py-2 text-red-700 dark:text-red-300">
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-white font-black">!</span>
@@ -404,35 +374,6 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
               </div>
             );
           })}
-        </div>
-      )}
-
-      {actionCustomer && (
-        <div className="fixed inset-0 z-[130]" onClick={() => setActionCustomer(null)}>
-          <div className="absolute left-1/2 bottom-24 -translate-x-1/2 app-card p-2 flex gap-2 shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <button type="button" className="btn-glass-3d min-h-[44px] px-4 text-sm font-bold" onClick={() => openCustomerEdit(actionCustomer)}>Sửa</button>
-            <button type="button" className="btn-glass-secondary min-h-[44px] px-4 text-sm font-bold text-red-600" onClick={() => { setDeleteConfirmCustomer(actionCustomer); setActionCustomer(null); }}>Xóa</button>
-          </div>
-        </div>
-      )}
-      {deleteConfirmCustomer && (
-        <div className="fixed inset-0 z-[140] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Xác nhận xóa khách hàng" onClick={() => setDeleteConfirmCustomer(null)}>
-          <div className="app-card w-full max-w-sm p-5 space-y-4" onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-base font-extrabold">Xác nhận xóa khách hàng</h3>
-            <p className="text-sm app-text-muted">Xóa hồ sơ “{deleteConfirmCustomer.name}”? Các đơn hàng đã lưu vẫn được giữ nguyên.</p>
-            <div className="flex justify-end gap-2"><button type="button" className="btn-glass-secondary min-h-[42px] px-4" onClick={() => setDeleteConfirmCustomer(null)}>Hủy</button><button type="button" className="btn-glass-3d min-h-[42px] px-4 font-bold text-red-600" onClick={() => { onDeleteCustomer(deleteConfirmCustomer.id); setDeleteConfirmCustomer(null); }}>Xác nhận xóa</button></div>
-          </div>
-        </div>
-      )}
-      {editingCustomer && (
-        <div className="fixed inset-0 z-[140] bg-slate-950/55 backdrop-blur-sm flex items-center justify-center p-4" onClick={() => setEditingCustomer(null)}>
-          <form className="app-card w-full max-w-md p-5 space-y-3" onSubmit={saveCustomerEdit} onClick={(e) => e.stopPropagation()}>
-            <h3 className="text-lg font-extrabold">Sửa khách hàng</h3>
-            <label className="block text-xs font-bold">Tên khách hàng<input autoFocus required value={editName} onChange={(e) => setEditName(e.target.value)} className="app-input w-full min-h-[44px] px-3 mt-1" /></label>
-            <label className="block text-xs font-bold">Số điện thoại<input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} className="app-input w-full min-h-[44px] px-3 mt-1" /></label>
-            <label className="block text-xs font-bold">Địa chỉ<textarea value={editAddress} onChange={(e) => setEditAddress(e.target.value)} className="app-input w-full min-h-[76px] px-3 py-2 mt-1" /></label>
-            <div className="flex gap-2 justify-end"><button type="button" className="btn-glass-secondary min-h-[42px] px-4" onClick={() => setEditingCustomer(null)}>Hủy</button><button type="submit" className="btn-glass-3d min-h-[42px] px-4 font-bold">Lưu thay đổi</button></div>
-          </form>
         </div>
       )}
 

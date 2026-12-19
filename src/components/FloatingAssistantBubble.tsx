@@ -53,8 +53,6 @@ interface FloatingAssistantBubbleProps {
   onMicDenied?: () => void;
   triggerWakeTestSignal?: number;
   triggerWakeRemainder?: string;
-  triggerWakeListenDurationMs?: number;
-  triggerStopWakeListenSignal?: number;
   hideBubbleVisual?: boolean;
 }
 
@@ -169,8 +167,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   onMicDenied,
   triggerWakeTestSignal,
   triggerWakeRemainder,
-  triggerWakeListenDurationMs,
-  triggerStopWakeListenSignal,
   hideBubbleVisual = false,
 }) => {
   const [pos, setPos] = useState<{ x: number; y: number }>(() => {
@@ -221,7 +217,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   const wakeRestartTimerRef = useRef<number | null>(null);
   const cmdRestartTimerRef = useRef<number | null>(null);
   const silenceTimerRef = useRef<number | null>(null);
-  const externalListenTimeoutRef = useRef<number | null>(null);
   const holdTimerRef = useRef<number | null>(null);
 
   const sessionActiveRef = useRef(false);
@@ -364,31 +359,16 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     if (!triggerWakeTestSignal || triggerWakeTestSignal <= 0) return;
     if (micPaused || pocketPaused) return;
     setBubbleHiddenByUser(false);
-    if (externalListenTimeoutRef.current !== null) window.clearTimeout(externalListenTimeoutRef.current);
     if (triggerWakeRemainder && triggerWakeRemainder.trim().length > 2) {
-      void startQuickListen({ prefilled: triggerWakeRemainder.trim(), wakeWordDetected: true });
+      startQuickListen({ prefilled: triggerWakeRemainder.trim(), wakeWordDetected: true });
     } else {
-      void startQuickListen({ wakeWordDetected: true });
-      if (triggerWakeListenDurationMs && triggerWakeListenDurationMs > 0) {
-        externalListenTimeoutRef.current = window.setTimeout(() => {
-          externalListenTimeoutRef.current = null;
-          if (isActivelyListeningRef.current) stopListening();
-        }, triggerWakeListenDurationMs);
-      }
+      startQuickListen({ wakeWordDetected: true });
     }
-  }, [triggerWakeTestSignal, triggerWakeRemainder, triggerWakeListenDurationMs, micPaused, pocketPaused]);
-
-  useEffect(() => {
-    if (triggerStopWakeListenSignal && triggerStopWakeListenSignal > 0) stopListening();
-  }, [triggerStopWakeListenSignal]);
+  }, [triggerWakeTestSignal, triggerWakeRemainder, micPaused, pocketPaused]);
 
   const getSpeechRecCtor = () => createUnifiedSpeechRecCtor();
 
   const stopListening = (preserveInactivityTimer = false) => {
-    if (externalListenTimeoutRef.current !== null) {
-      window.clearTimeout(externalListenTimeoutRef.current);
-      externalListenTimeoutRef.current = null;
-    }
     if (!preserveInactivityTimer && silenceTimerRef.current) {
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;

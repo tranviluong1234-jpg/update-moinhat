@@ -13,7 +13,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.HttpAuthHandler;
@@ -197,38 +196,9 @@ public final class EmbeddedBrowserManager {
         wv.setHorizontalScrollBarEnabled(false);
         wv.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        // Observe horizontal tab swipes from the native embedded WebView without consuming
-        // touch events. Interactive controls and horizontally-scrollable page regions are excluded.
-        final float[] swipeStart = new float[] { 0f, 0f };
-        final boolean[] swipeBlockedByPageControl = new boolean[] { false };
-        wv.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                swipeStart[0] = event.getX();
-                swipeStart[1] = event.getY();
-                swipeBlockedByPageControl[0] = false;
-                final float density = activity.getResources().getDisplayMetrics().density;
-                final float px = event.getX() / density;
-                final float py = event.getY() / density;
-                try {
-                    wv.evaluateJavascript("(function(){var e=document.elementFromPoint(" + px + "," + py + ");if(!e)return false;if(e.closest('a,button,input,textarea,select,video,audio,[contenteditable=\"true\"],[role=button]'))return true;for(var n=e;n&&n!==document.body;n=n.parentElement){var s=getComputedStyle(n);if((s.overflowX==='auto'||s.overflowX==='scroll')&&n.scrollWidth>n.clientWidth+4)return true;}return false;})()", value -> swipeBlockedByPageControl[0] = "true".equals(value));
-                } catch (Throwable ignored) { }
-            } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-                float dx = event.getX() - swipeStart[0];
-                float dy = event.getY() - swipeStart[1];
-                float density = activity.getResources().getDisplayMetrics().density;
-                if (!swipeBlockedByPageControl[0] && Math.abs(dx) >= 72f * density && Math.abs(dy) < 56f * density) {
-                    ViLuongBridgePlugin.emitEmbeddedBrowserSwipe(dx < 0 ? "left" : "right");
-                }
-            } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                swipeBlockedByPageControl[0] = true;
-            }
-            return false;
-        });
 
         WebSettings settings = wv.getSettings();
         settings.setJavaScriptEnabled(true);
-        settings.setLoadsImagesAutomatically(true);
-        settings.setBlockNetworkImage(false);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setSupportMultipleWindows(false);
@@ -565,7 +535,7 @@ public final class EmbeddedBrowserManager {
         if (webView == null) return;
         try {
             webView.evaluateJavascript(
-                "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();m.muted=true;}catch(e){}});}catch(e){}})();",
+                "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});}catch(e){}})();",
                 null
             );
         } catch (Throwable ignored) {
@@ -713,6 +683,12 @@ public final class EmbeddedBrowserManager {
                 pauseMediaInWebViewInternal();
                 if (webView != null) {
                     webView.onPause();
+                }
+                // Persist Shopee/Lazada session cookies before the activity is backgrounded.
+                // This flushes the existing cookie jar; it does not clear cookies or web storage.
+                CookieManager cookieManager = CookieManager.getInstance();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    cookieManager.flush();
                 }
             } catch (Throwable ignored) {
             }

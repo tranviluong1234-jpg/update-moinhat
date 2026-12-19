@@ -37,7 +37,6 @@ import {
   stripAccentsLower,
 } from '../utils/assistantEngine';
 import { getEffectiveGeminiKey } from '../services/serviceKeys';
-import { setMediaViewMode } from '../services/mediaPlayerStore';
 import {
   BackgroundAssistantStatusSnapshot,
   createUnifiedSpeechRecCtor,
@@ -2311,8 +2310,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
 
       // FIXED: Shopping / nơi bán -> mở tab Web + bật mini browser + tìm đa sàn theo productQuery
       if (localIntent?.kind === 'shopping') {
-        // Search results replace the Web content surface; keep background audio and OS media controls alive.
-        setMediaViewMode('hidden');
         const parsedShop = parseAssistantBrowserAction(text, {
           browserOpen: showMiniBrowser,
           currentQuery: browserCtxSnapshot.currentQuery,
@@ -2981,8 +2978,6 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           : undefined;
 
         if (isMapSearch) {
-          // Replace the Web content area with search/map results without stopping background music.
-          setMediaViewMode('hidden');
           const gps = await getQuickGpsForMaps(2200);
           const mapUrl = buildOsmEmbedUrl(gps.coords);
           setActiveEmbed({

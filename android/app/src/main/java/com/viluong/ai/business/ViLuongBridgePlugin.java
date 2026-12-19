@@ -271,17 +271,6 @@ public class ViLuongBridgePlugin extends Plugin {
         }
     }
 
-    public static void emitEmbeddedBrowserSwipe(String direction) {
-        ViLuongBridgePlugin inst = getLiveBridgeInstance();
-        if (inst == null || direction == null) return;
-        try {
-            JSObject data = new JSObject();
-            data.put("direction", direction);
-            inst.notifyListeners("embeddedBrowserSwipe", data, true);
-        } catch (Throwable ignored) {
-        }
-    }
-
     public static boolean emitNativeVoiceCommand(
         long sessionId,
         String text,
