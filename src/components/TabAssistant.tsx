@@ -2526,6 +2526,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           classifiedError?: ClassifiedAiError;
           action?: {
             type?: string;
+            mediaKind?: 'music' | 'movie';
+            searchOnly?: boolean;
             productQuery?: string;
             songTitle?: string;
             artist?: string;
@@ -2759,6 +2761,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   };
                   action?: {
                     type?: string;
+                    mediaKind?: 'music' | 'movie';
+                    searchOnly?: boolean;
                     productQuery?: string;
                     songTitle?: string;
                     artist?: string;
