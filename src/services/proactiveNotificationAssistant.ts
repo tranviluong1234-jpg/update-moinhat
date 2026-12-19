@@ -140,7 +140,7 @@ function extractProductHint(normText: string): string | undefined {
 function extractMoneyAmount(rawMessage: string): number | undefined {
   const cleaned = rawMessage || '';
   const mFull = cleaned.match(
-    /(?:\+\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:vnd|vnđ|đ|đồng|dong|trieu|triệu|tr|củ|cu|k|nghin|nghìn|ngan|ngàn)\b/i
+    /(?:\+\s*)?(\d{1,3}(?:[.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(?:vnd|vnđ|đ|đồng|dong|trieu|triệu|tr|củ|cu|k|nghin|nghìn|ngan|ngàn)(?![a-z0-9_])/i
   );
   if (!mFull) return undefined;
   const numToken = mFull[1];

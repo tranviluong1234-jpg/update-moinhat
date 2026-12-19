@@ -61,22 +61,21 @@ jobs:
 
           mkdir -p "$SDK_ROOT/licenses"
 
-          # Accept SDK licenses.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
           set -o pipefail
 
-          # Install the exact package ID shown in the SDK repository.
           INSTALLED=false
 
           for attempt in 1 2 3; do
-            echo "Installing Android SDK Platform 37 (attempt $attempt/3)..."
+            echo "Installing Android SDK Platform 37.0 (attempt $attempt/3)..."
 
             if "$SDKMANAGER" \
               --sdk_root="$SDK_ROOT" \
               --channel=3 \
               "platform-tools" \
-              "platforms;android-37"; then
+              "platforms;android-37.0" \
+              "build-tools;36.0.0"; then
               INSTALLED=true
               break
             fi
@@ -88,7 +87,7 @@ jobs:
           done
 
           if [ "$INSTALLED" != "true" ]; then
-            echo "::error::Could not install platforms;android-37."
+            echo "::error::Could not install platforms;android-37.0."
             echo "Available Android platform packages:"
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 | grep -E 'platforms;android-' || true
             exit 1
@@ -99,14 +98,26 @@ jobs:
             exit 1
           fi
 
-          if [ ! -d "$SDK_ROOT/platforms/android-37" ]; then
-            echo "::error::Android SDK Platform 37 directory is missing."
-            find "$SDK_ROOT/platforms" -maxdepth 1 -type d -print || true
+          if [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
+            echo "::error::Android Build Tools 36.0.0 are missing."
+            find "$SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 -type d -print 2>/dev/null || true
             exit 1
           fi
 
+          if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ]; then
+            echo "::error::Android SDK Platform 37.0 android.jar is missing."
+            find "$SDK_ROOT/platforms" -maxdepth 2 -type f -name android.jar -print || true
+            exit 1
+          fi
+
+          # Android 37.0 is installed in android-37.0, but AGP compileSdk 37
+          # may look for the conventional android-37 directory. Keep both paths.
+          if [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
+            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
+          fi
+
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "Android SDK Platform 37 installed successfully."
+          echo "Android SDK Platform 37.0 installed successfully."
 
       - name: Prepare Firebase Android config
         env:

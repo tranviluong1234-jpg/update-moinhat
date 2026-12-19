@@ -142,6 +142,27 @@ export interface AdaptiveVoiceDiagnosticsSnapshot {
   inPocketPaused: boolean;
   notificationListenerConnected: boolean;
   transitionHistory: AdaptiveVoiceTransitionEntry[];
+  audioRecordHealthy?: boolean;
+  audioRecordError?: string;
+  audioRecordReadSuccessCount?: number;
+  audioRecordZeroReadCount?: number;
+  audioRecordReadErrorCount?: number;
+  audioRecordOpenCount?: number;
+  audioRecordActiveSource?: string;
+  wakeAudioRecordActive?: boolean;
+  wakeLoopMonitoring?: boolean;
+  wakeListeningActuallyReady?: boolean;
+  offlineKwsDiagnostics?: {
+    available?: boolean;
+    engineDetail?: string;
+    statusReason?: string;
+    audioFramesFed?: number;
+    recognitionResults?: number;
+    wakeMatches?: number;
+    feedErrors?: number;
+    lastHypothesis?: string;
+    lastFeedError?: string;
+  };
   summaryNote: string;
   error?: string;
 }
@@ -266,7 +287,14 @@ export interface ViLuongBridgePlugin {
     serviceRunning: boolean;
     micFgsActive: boolean;
   }>;
-  openAppByPackage: (options: { packageName: string }) => Promise<{ opened: boolean }>;
+  openAppByPackage: (options: { packageName: string }) => Promise<{ opened: boolean; error?: string }>;
+  openAppByName: (options: { appName: string }) => Promise<{ opened: boolean; error?: string; packageName?: string }>;
+  setFlashlight: (options: { enabled: boolean }) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+  setRingerMode: (options: { mode: 'normal' | 'vibrate' | 'silent' }) => Promise<{ ok: boolean; mode?: string; permissionRequired?: boolean; error?: string }>;
+  requestRingerPolicyAccess: () => Promise<{ opened: boolean }>;
+  openWifiPanel: () => Promise<{ opened: boolean }>;
+  openBluetoothSettings: () => Promise<{ opened: boolean }>;
+  openSmsComposer: (options: { phone: string; message: string }) => Promise<{ opened: boolean; error?: string }>;
   openZaloChat: (options: { phone: string }) => Promise<{ opened: boolean }>;
   findAndCallContact: (options: {
     query: string;
@@ -929,6 +957,39 @@ export async function nativeOpenZalo(phone: string): Promise<boolean> {
   return true;
 }
 
+export async function nativeSetFlashlight(enabled: boolean): Promise<{ ok: boolean; enabled?: boolean; permissionRequired?: boolean; error?: string }> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setFlashlight) return { ok: false, error: 'Chức năng chỉ hỗ trợ trên Android.' };
+  try { return await ViLuongBridge.setFlashlight({ enabled }); }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : 'Không điều khiển được đèn pin.' }; }
+}
+
+export async function nativeSetRingerMode(mode: 'normal' | 'vibrate' | 'silent'): Promise<{ ok: boolean; mode?: string; permissionRequired?: boolean; error?: string }> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setRingerMode) return { ok: false, error: 'Chức năng chỉ hỗ trợ trên Android.' };
+  try { return await ViLuongBridge.setRingerMode({ mode }); }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : 'Không đổi được chế độ chuông.' }; }
+}
+
+export async function nativeRequestRingerPolicyAccess() {
+  if (!isNativeAndroid() || !ViLuongBridge?.requestRingerPolicyAccess) return false;
+  try { return (await ViLuongBridge.requestRingerPolicyAccess()).opened; } catch { return false; }
+}
+
+export async function nativeOpenWifiPanel() {
+  if (!isNativeAndroid() || !ViLuongBridge?.openWifiPanel) return false;
+  try { return (await ViLuongBridge.openWifiPanel()).opened; } catch { return false; }
+}
+
+export async function nativeOpenBluetoothSettings() {
+  if (!isNativeAndroid() || !ViLuongBridge?.openBluetoothSettings) return false;
+  try { return (await ViLuongBridge.openBluetoothSettings()).opened; } catch { return false; }
+}
+
+export async function nativeOpenSmsComposer(phone: string, message: string) {
+  if (!isNativeAndroid() || !ViLuongBridge?.openSmsComposer) return { opened: false, error: 'Chức năng chỉ hỗ trợ trên Android.' };
+  try { return await ViLuongBridge.openSmsComposer({ phone, message }); }
+  catch (e) { return { opened: false, error: e instanceof Error ? e.message : 'Không mở được trình soạn SMS.' }; }
+}
+
 export async function nativeOpenApp(
   appName: string
 ): Promise<{ opened: boolean; note: string }> {
@@ -959,6 +1020,15 @@ export async function nativeOpenApp(
     }
   }
 
+  if (isNativeAndroid() && ViLuongBridge?.openAppByName && clean) {
+    try {
+      const result = await ViLuongBridge.openAppByName({ appName: clean });
+      if (result?.opened) return { opened: true, note: `Đã mở ứng dụng ${clean}.` };
+      if (result?.error) return { opened: false, note: `Không mở được ${clean}: ${result.error}` };
+    } catch (e) {
+      return { opened: false, note: `Không mở được ${clean}: ${e instanceof Error ? e.message : 'Android từ chối thao tác.'}` };
+    }
+  }
   if (matched) {
     await nativeOpenExternalUrl(matched.web);
     return { opened: true, note: `Đang mở ${matched.label}` };
@@ -1603,7 +1673,8 @@ export interface EmbeddedBrowserEventPayload {
     | 'app_link'
     | 'fullscreen_enter'
     | 'fullscreen_exit'
-    | 'scroll';
+    | 'scroll'
+    | 'tab_swipe';
   url?: string;
   title?: string;
   progress?: number;
@@ -1613,6 +1684,7 @@ export interface EmbeddedBrowserEventPayload {
   errorCode?: number;
   description?: string;
   packageHint?: string;
+  direction?: 'next' | 'previous';
 }
 
 export function supportsNativeEmbeddedBrowser(): boolean {

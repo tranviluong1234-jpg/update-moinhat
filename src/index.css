@@ -335,23 +335,23 @@
 
 @keyframes tabSlideFromRight {
   0% {
-    opacity: 0.72;
-    transform: translateX(22px);
+    opacity: 0.86;
+    transform: translate3d(14px, 0, 0);
   }
   100% {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 @keyframes tabSlideFromLeft {
   0% {
-    opacity: 0.72;
-    transform: translateX(-22px);
+    opacity: 0.86;
+    transform: translate3d(-14px, 0, 0);
   }
   100% {
     opacity: 1;
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -360,11 +360,13 @@
 }
 
 .tab-slide-left {
-  animation: tabSlideFromRight 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: tabSlideFromRight 180ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  backface-visibility: hidden;
 }
 
 .tab-slide-right {
-  animation: tabSlideFromLeft 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: tabSlideFromLeft 180ms cubic-bezier(0.2, 0.75, 0.25, 1);
+  backface-visibility: hidden;
 }
 
 @keyframes islandNudge {

@@ -306,6 +306,12 @@ public final class AdaptiveVoiceDiagnosticProbe {
 
             root.put("audioRecordHealthy", AiForegroundService.isAudioRecordHealthy());
             root.put("audioRecordError", AiForegroundService.getLastAudioRecordError());
+            root.put("audioRecordReadSuccessCount", AiForegroundService.getAudioRecordReadSuccessCount());
+            root.put("audioRecordZeroReadCount", AiForegroundService.getAudioRecordZeroReadCount());
+            root.put("audioRecordReadErrorCount", AiForegroundService.getAudioRecordReadErrorCount());
+            root.put("audioRecordOpenCount", AiForegroundService.getAudioRecordOpenCount());
+            root.put("audioRecordActiveSource", AiForegroundService.getAudioRecordActiveSource());
+            root.put("offlineKwsDiagnostics", kws.getDiagnosticsJson());
             root.put("wakeAudioRecordActive", coord.isWakeAudioRecordActive());
             root.put("wakeLoopMonitoring", AiForegroundService.isMonitoringAudioActive());
             root.put("wakeListeningActuallyReady", AiForegroundService.isWaitingForWakeWordNow(appCtx));

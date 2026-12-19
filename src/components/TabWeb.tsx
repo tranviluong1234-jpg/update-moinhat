@@ -75,6 +75,7 @@ interface TabWebProps {
   miniBrowserRef: React.RefObject<AssistantMiniBrowserHandle | null>;
   activeEmbed: ActiveEmbedState | null;
   onSetActiveEmbed: React.Dispatch<React.SetStateAction<ActiveEmbedState | null>>;
+  showMediaPlayer?: boolean;
   bottomNavHidden?: boolean;
   onUserScroll?: () => void;
 }
@@ -89,6 +90,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
   miniBrowserRef,
   activeEmbed,
   onSetActiveEmbed,
+  showMediaPlayer = true,
   bottomNavHidden = false,
   onUserScroll,
 }) => {
@@ -445,7 +447,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
   return (
     <div className="space-y-4 pb-3">
       {/* ======================== 1. TRÌNH PHÁT NHẠC (CHỈ HIỆN KHI ĐANG PHÁT / ĐƯỢC MỞ) ======================== */}
-      {musicTrack && (
+      {showMediaPlayer && musicTrack && (
         <section
           aria-label="Trình phát nhạc"
           className="app-card p-4 space-y-3.5 border border-sky-300/60"
@@ -665,7 +667,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
       )}
 
       {/* ======================== 2. TRÌNH XEM VIDEO (RIÊNG BIỆT, CHỈ HIỆN KHI ĐANG XEM) ======================== */}
-      {videoTrack && (
+      {showMediaPlayer && videoTrack && (
         <section
           aria-label="Trình xem video"
           className="app-card p-4 space-y-3.5 border border-purple-300/60"

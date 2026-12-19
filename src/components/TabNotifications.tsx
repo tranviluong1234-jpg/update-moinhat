@@ -644,7 +644,7 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
               const checked = !settings.readNotificationsDuringDnd;
               onUpdateSettings({ readNotificationsDuringDnd: checked });
               void nativeSyncNotificationTtsConfig({
-                enabled: settings.assistantEnabled && (settings.notificationReadMode || 'selected') !== 'off',
+                enabled: settings.notificationReadingEnabled !== false && (settings.notificationReadMode || 'selected') !== 'off',
                 volume: settings.assistantVolume,
                 persona: settings.voicePersona,
                 speechRate: settings.speechRate ?? 1.0,

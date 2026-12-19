@@ -4,6 +4,7 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.KeyguardManager;
+import android.app.NotificationManager;
 import android.app.SearchManager;
 import android.app.role.RoleManager;
 import android.bluetooth.BluetoothAdapter;
@@ -28,6 +29,8 @@ import android.location.Location;
 import android.location.LocationListener;
 import android.location.LocationManager;
 import android.os.SystemClock;
+import android.media.AudioManager;
+import android.hardware.camera2.CameraManager;
 import android.media.MediaRecorder;
 import android.media.AudioRecord;
 import android.media.AudioFormat;
@@ -124,6 +127,12 @@ import org.json.JSONObject;
             alias = "microphone",
             strings = {
                 Manifest.permission.RECORD_AUDIO
+            }
+        ),
+        @Permission(
+            alias = "camera",
+            strings = {
+                Manifest.permission.CAMERA
             }
         ),
         @Permission(
@@ -1501,18 +1510,271 @@ public class ViLuongBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setFlashlight(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            && getContext().checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissionForAlias("camera", call, "cameraPermissionCallback");
+            return;
+        }
+        resolveFlashlightCall(call);
+    }
+
+    @PermissionCallback
+    private void cameraPermissionCallback(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+            && getContext().checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            JSObject denied = new JSObject();
+            denied.put("ok", false);
+            denied.put("enabled", false);
+            denied.put("permissionRequired", true);
+            denied.put("error", "Chưa được cấp quyền Camera nên chưa thể bật đèn pin.");
+            call.resolve(denied);
+            return;
+        }
+        resolveFlashlightCall(call);
+    }
+
+    private void resolveFlashlightCall(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", false);
+        String error = setFlashlightDirect(getContext(), enabled);
+        JSObject ret = new JSObject();
+        ret.put("ok", error == null);
+        ret.put("enabled", error == null && enabled);
+        if ("CAMERA_PERMISSION_REQUIRED".equals(error)) ret.put("permissionRequired", true);
+        if (error != null) ret.put("error", "CAMERA_PERMISSION_REQUIRED".equals(error)
+            ? "Cần cấp quyền Camera để điều khiển đèn pin, sau đó ra lệnh lại." : error);
+        call.resolve(ret);
+    }
+
+    private static String setFlashlightDirect(Context context, boolean enabled) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+                && context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                return "CAMERA_PERMISSION_REQUIRED";
+            }
+            CameraManager manager = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
+            String[] ids = manager != null ? manager.getCameraIdList() : new String[0];
+            String torchCameraId = null;
+            if (manager != null) {
+                for (String id : ids) {
+                    android.hardware.camera2.CameraCharacteristics c = manager.getCameraCharacteristics(id);
+                    Boolean hasFlash = c.get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                    Integer facing = c.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING);
+                    if (Boolean.TRUE.equals(hasFlash) && (facing == null || facing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK)) {
+                        torchCameraId = id;
+                        break;
+                    }
+                }
+            }
+            if (manager == null || torchCameraId == null) return "Thiết bị không có đèn flash điều khiển được.";
+            manager.setTorchMode(torchCameraId, enabled);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage() != null ? e.getMessage() : "Không điều khiển được đèn pin.";
+        }
+    }
+
+    @PluginMethod
+    public void setRingerMode(PluginCall call) {
+        String mode = call.getString("mode", "normal");
+        String error = setRingerModeDirect(getContext(), mode);
+        boolean permissionRequired = "RINGER_POLICY_PERMISSION_REQUIRED".equals(error);
+        JSObject ret = new JSObject();
+        ret.put("ok", error == null);
+        if (error == null) ret.put("mode", mode);
+        if (permissionRequired) ret.put("permissionRequired", true);
+        if (error != null) ret.put("error", permissionRequired
+            ? "Cần cấp quyền Không làm phiền cho Vĩ Lương Business." : error);
+        call.resolve(ret);
+    }
+
+    private static String setRingerModeDirect(Context context, String mode) {
+        try {
+            AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+            NotificationManager notifications = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (audio == null) return "Không truy cập được bộ điều khiển âm thanh.";
+            int target = "silent".equals(mode) ? AudioManager.RINGER_MODE_SILENT
+                : "vibrate".equals(mode) ? AudioManager.RINGER_MODE_VIBRATE : AudioManager.RINGER_MODE_NORMAL;
+            if (target != AudioManager.RINGER_MODE_NORMAL && Build.VERSION.SDK_INT >= 23
+                && notifications != null && !notifications.isNotificationPolicyAccessGranted()) {
+                return "RINGER_POLICY_PERMISSION_REQUIRED";
+            }
+            audio.setRingerMode(target);
+            return null;
+        } catch (Exception e) {
+            return e.getMessage() != null ? e.getMessage() : "Không đổi được chế độ chuông.";
+        }
+    }
+
+    /**
+     * Last-resort native route for basic torch/ringer commands when the WebView
+     * is not available to receive a voice transcript. Returns null when the
+     * command is not one of these exact, unambiguous controls.
+     */
+    public static String tryExecuteNativeLockSafeDeviceCommand(Context context, String rawCommand) {
+        if (context == null || rawCommand == null) return null;
+        String norm = Normalizer.normalize(rawCommand, Normalizer.Form.NFD)
+            .replaceAll("[\\p{InCombiningDiacriticalMarks}]", "")
+            .replace('đ', 'd').replace('Đ', 'D')
+            .toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+        norm = norm.replaceFirst("^(?:ok tro ly|hey vi luong|vi luong)\\s+", "");
+
+        boolean flashlightOn = norm.matches("^(?:hay\\s+)?(?:bat|mo) den pin(?: len)?$") || norm.equals("bat den flash");
+        boolean flashlightOff = norm.matches("^(?:hay\\s+)?(?:tat|ngung) den pin$") || norm.equals("tat den flash");
+        if (flashlightOn || flashlightOff) {
+            String error = setFlashlightDirect(context, flashlightOn);
+            if (error == null) return flashlightOn ? "Đã bật đèn pin." : "Đã tắt đèn pin.";
+            if ("CAMERA_PERMISSION_REQUIRED".equals(error)) return "Cần mở khóa điện thoại và cấp quyền Camera cho Vĩ Lương Business một lần để điều khiển đèn pin.";
+            return "Không điều khiển được đèn pin: " + error;
+        }
+
+        String ringerMode = null;
+        if (norm.matches("^(?:hay\\s+)?(?:tat chuong|im lang|che do im lang|khong lam phien)$")) ringerMode = "silent";
+        else if (norm.matches("^(?:hay\\s+)?(?:bat rung|che do rung|chuyen sang rung)$")) ringerMode = "vibrate";
+        else if (norm.matches("^(?:hay\\s+)?(?:bat chuong|mo chuong|che do binh thuong)$")) ringerMode = "normal";
+        if (ringerMode != null) {
+            String error = setRingerModeDirect(context, ringerMode);
+            if (error == null) return "silent".equals(ringerMode) ? "Đã chuyển sang im lặng."
+                : "vibrate".equals(ringerMode) ? "Đã chuyển sang chế độ rung." : "Đã bật chuông bình thường.";
+            if ("RINGER_POLICY_PERMISSION_REQUIRED".equals(error)) return "Cần mở khóa điện thoại và cấp quyền Không làm phiền cho Vĩ Lương Business trước khi đổi sang im lặng hoặc rung.";
+            return "Không đổi được chế độ chuông: " + error;
+        }
+        return null;
+    }
+
+    @PluginMethod
+    public void requestRingerPolicyAccess(PluginCall call) {
+        boolean opened = false;
+        try {
+            Intent intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            opened = true;
+        } catch (Exception ignored) { }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openWifiPanel(PluginCall call) {
+        boolean opened = false;
+        try {
+            Intent intent = Build.VERSION.SDK_INT >= 29
+                ? new Intent(Settings.Panel.ACTION_WIFI)
+                : new Intent(Settings.ACTION_WIFI_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            opened = true;
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(Settings.ACTION_WIFI_SETTINGS);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(fallback);
+                opened = true;
+            } catch (Exception ignored) { }
+        }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openBluetoothSettings(PluginCall call) {
+        boolean opened = false;
+        try {
+            Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            opened = true;
+        } catch (Exception ignored) { }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openSmsComposer(PluginCall call) {
+        String phone = call.getString("phone", "");
+        String message = call.getString("message", "");
+        JSObject ret = new JSObject();
+        try {
+            Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(phone)));
+            intent.putExtra("sms_body", message);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(intent);
+            ret.put("opened", true);
+        } catch (Exception e) {
+            ret.put("opened", false);
+            ret.put("error", e.getMessage() != null ? e.getMessage() : "Không mở được trình soạn SMS.");
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void openAppByPackage(PluginCall call) {
         String pkg = call.getString("packageName", "");
         PackageManager pm = getContext().getPackageManager();
         Intent launchIntent = pm.getLaunchIntentForPackage(pkg);
         boolean opened = false;
+        String error = null;
         if (launchIntent != null) {
-            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(launchIntent);
-            opened = true;
+            try {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(launchIntent);
+                opened = true;
+            } catch (Exception e) {
+                error = e.getMessage() != null ? e.getMessage() : "Android chặn mở ứng dụng lúc này.";
+            }
+        } else {
+            error = "Không tìm thấy ứng dụng đã cài đặt.";
         }
         JSObject ret = new JSObject();
         ret.put("opened", opened);
+        if (error != null) ret.put("error", error);
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void openAppByName(PluginCall call) {
+        String requested = call.getString("appName", "").trim().toLowerCase(Locale.ROOT);
+        boolean opened = false;
+        String matchedPackage = "";
+        String error = null;
+        try {
+            PackageManager pm = getContext().getPackageManager();
+            List<ApplicationInfo> apps = pm.getInstalledApplications(PackageManager.GET_META_DATA);
+            ApplicationInfo best = null;
+            int bestScore = 0;
+            for (ApplicationInfo app : apps) {
+                if (app.packageName.equals(getContext().getPackageName())) continue;
+                CharSequence labelCs = pm.getApplicationLabel(app);
+                String label = labelCs != null ? labelCs.toString().toLowerCase(Locale.ROOT) : "";
+                String normalizedLabel = Normalizer.normalize(label, Normalizer.Form.NFD).replaceAll("[\\p{InCombiningDiacriticalMarks}]", "");
+                String normalizedRequest = Normalizer.normalize(requested, Normalizer.Form.NFD).replaceAll("[\\p{InCombiningDiacriticalMarks}]", "");
+                int score = normalizedLabel.equals(normalizedRequest) ? 3
+                    : normalizedLabel.contains(normalizedRequest) || normalizedRequest.contains(normalizedLabel) ? 1 : 0;
+                if (score > bestScore && pm.getLaunchIntentForPackage(app.packageName) != null) {
+                    best = app;
+                    bestScore = score;
+                }
+            }
+            if (best != null) {
+                Intent launch = pm.getLaunchIntentForPackage(best.packageName);
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(launch);
+                opened = true;
+                matchedPackage = best.packageName;
+            } else {
+                error = "Không tìm thấy ứng dụng có tên phù hợp trong máy.";
+            }
+        } catch (Exception e) {
+            error = e.getMessage() != null ? e.getMessage() : "Android không cho phép mở ứng dụng lúc này.";
+        }
+        JSObject ret = new JSObject();
+        ret.put("opened", opened);
+        ret.put("packageName", matchedPackage);
+        if (error != null) ret.put("error", error);
         call.resolve(ret);
     }
 

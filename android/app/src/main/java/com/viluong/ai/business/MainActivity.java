@@ -362,6 +362,11 @@ public class MainActivity extends BridgeActivity {
         }
         super.onCreate(savedInstanceState);
         try {
+            configurePreferredRefreshRate();
+        } catch (Exception e) {
+            android.util.Log.d("ViLuongMainActivity", "Refresh-rate preference unavailable: " + e.getMessage());
+        }
+        try {
             configureRealSystemBars();
         } catch (Exception ignored) {
         }
@@ -371,9 +376,58 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    /**
+     * Prefer a high refresh rate for gesture/transition smoothness without forcing
+     * a display mode or resolution. Android/MagicOS may ignore this hint; in that
+     * case the system-selected refresh rate remains in control.
+     */
+    private void configurePreferredRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            android.view.Display display = getWindowManager().getDefaultDisplay();
+            if (display == null) return;
+
+            float maxSupported = 0f;
+            android.view.Display.Mode[] modes = display.getSupportedModes();
+            if (modes != null) {
+                for (android.view.Display.Mode mode : modes) {
+                    float rate = mode.getRefreshRate();
+                    if (rate > maxSupported && rate <= 120.5f) {
+                        maxSupported = rate;
+                    }
+                }
+            }
+            if (maxSupported <= 0f) {
+                maxSupported = Math.min(120f, display.getRefreshRate());
+            }
+
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.preferredRefreshRate = maxSupported;
+            window.setAttributes(attributes);
+            android.util.Log.i(
+                "ViLuongMainActivity",
+                "Preferred refresh rate requested: " + maxSupported
+                    + " Hz (system may apply its own MagicOS policy)"
+            );
+        } catch (Throwable error) {
+            android.util.Log.w(
+                "ViLuongMainActivity",
+                "Could not request preferred refresh rate; using system default",
+                error
+            );
+        }
+    }
+
     @Override
     public void onResume() {
         super.onResume();
+        try {
+            configurePreferredRefreshRate();
+        } catch (Exception e) {
+            android.util.Log.d("ViLuongMainActivity", "Refresh-rate preference unavailable: " + e.getMessage());
+        }
         reapplySavedSystemBarAppearance();
         ViLuongBridgePlugin.setAppInForeground(true);
         boolean lockedNow = isKeyguardCurrentlyLocked();

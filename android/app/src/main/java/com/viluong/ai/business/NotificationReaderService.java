@@ -838,13 +838,16 @@ public class NotificationReaderService extends NotificationListenerService {
         boolean proactiveWork = isWorkOrCustomerNotification(cleanApp, cleanSender, cleanMsg);
         boolean proactiveAssistantEnabled = prefs.getBoolean(KEY_PROACTIVE_ASSISTANT_ENABLED, true);
         boolean proactiveVoiceEnabled = prefs.getBoolean(KEY_PROACTIVE_VOICE_ENABLED, true);
-        boolean appForeground = ViLuongBridgePlugin.isAppInForeground();
-        boolean nativeProactivePrompt = proactiveWork && proactiveAssistantEnabled && proactiveVoiceEnabled && !isInProactiveQuietHours(prefs) && !appForeground && !shouldSuppressSpeechForDnd(this);
+        boolean nativeProactivePrompt = proactiveWork && proactiveAssistantEnabled && proactiveVoiceEnabled && !isInProactiveQuietHours(prefs) && !shouldSuppressSpeechForDnd(this);
         String nativeSpeechText = nativeProactivePrompt
             ? ("Anh Lương, có thông báo công việc mới từ " + cleanApp + ". " + spoken + ". Anh có muốn tạo đơn không ạ?")
             : spoken;
         boolean suppressRegularReadForProactive = proactiveWork && proactiveAssistantEnabled;
         boolean willSpeakNative = nativeProactivePrompt || (!proactiveOnly && !suppressRegularReadForProactive && ttsEnabled && !shouldSuppressSpeechForDnd(this));
+        Log.i(TAG, "Notification TTS route: proactive=" + proactiveWork
+            + ", nativePrompt=" + nativeProactivePrompt
+            + ", ttsEnabled=" + ttsEnabled
+            + ", willSpeakNative=" + willSpeakNative);
 
         // Emit to WebView/JS immediately in parallel whether app is foreground, background, or locked
         ViLuongBridgePlugin.emitNotificationEvent(

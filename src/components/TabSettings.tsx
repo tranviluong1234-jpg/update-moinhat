@@ -533,6 +533,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   const [localVoiceDiag, setLocalVoiceDiag] =
     useState<AdaptiveVoiceDiagnosticsSnapshot | null>(null);
   const [refreshingVoiceDiag, setRefreshingVoiceDiag] = useState(false);
+  const [voiceDiagCopyStatus, setVoiceDiagCopyStatus] = useState('');
   const [testingOfflineKws, setTestingOfflineKws] = useState(false);
   const [offlineKwsTestResult, setOfflineKwsTestResult] = useState<OfflineKwsTestResult | null>(null);
   const [togglingBgAssistant, setTogglingBgAssistant] = useState(false);
@@ -588,6 +589,43 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       if (next) setLocalVoiceDiag(next);
     } finally {
       setRefreshingVoiceDiag(false);
+    }
+  };
+
+  const handleCopyVoiceDiagnostics = async () => {
+    if (!effectiveVoiceDiag) return;
+    const report = [
+      '=== VĨ LƯƠNG KWS DIAGNOSTIC ===',
+      `Thiết bị: ${effectiveVoiceDiag.manufacturer} ${effectiveVoiceDiag.model} / SDK ${effectiveVoiceDiag.sdkInt}`,
+      `Engine: ${effectiveVoiceDiag.activeEngineMode} — ${effectiveVoiceDiag.activeEngineDetail}`,
+      `AudioRecord đang thu: ${effectiveVoiceDiag.wakeAudioRecordActive ? 'Có' : 'Không'}`,
+      `AudioRecord khỏe: ${effectiveVoiceDiag.audioRecordHealthy ? 'Có' : 'Không'}`,
+      `Lỗi AudioRecord: ${effectiveVoiceDiag.audioRecordError || effectiveVoiceDiag.audioRecordProbeError || 'Không có'}`,
+      `Mở recorder: ${effectiveVoiceDiag.audioRecordOpenCount ?? 0}`,
+      `Nguồn mic: ${effectiveVoiceDiag.audioRecordActiveSource || 'Chưa xác định'}`,
+      `Read thành công: ${effectiveVoiceDiag.audioRecordReadSuccessCount ?? 0}`,
+      `Read trả 0: ${effectiveVoiceDiag.audioRecordZeroReadCount ?? 0}`,
+      `Read lỗi: ${effectiveVoiceDiag.audioRecordReadErrorCount ?? 0}`,
+      `KWS sẵn sàng: ${effectiveVoiceDiag.kwsAvailable ? 'Có' : 'Không'}`,
+      `KWS frames: ${effectiveVoiceDiag.offlineKwsDiagnostics?.audioFramesFed ?? 0}`,
+      `KWS kết quả: ${effectiveVoiceDiag.offlineKwsDiagnostics?.recognitionResults ?? 0}`,
+      `KWS khớp: ${effectiveVoiceDiag.offlineKwsDiagnostics?.wakeMatches ?? 0}`,
+      `KWS lỗi: ${effectiveVoiceDiag.offlineKwsDiagnostics?.feedErrors ?? 0}`,
+      `Transcript cuối: ${effectiveVoiceDiag.offlineKwsDiagnostics?.lastHypothesis || ''}`,
+      `Lỗi Vosk cuối: ${effectiveVoiceDiag.offlineKwsDiagnostics?.lastFeedError || ''}`,
+      `Lý do KWS: ${effectiveVoiceDiag.kwsStatusReason || ''}`,
+      `Listening ready: ${effectiveVoiceDiag.wakeListeningActuallyReady ? 'Có' : 'Không'}`,
+      `Service running: ${effectiveVoiceDiag.serviceRunning ? 'Có' : 'Không'}`,
+      `Mic FGS: ${effectiveVoiceDiag.micFgsActive ? 'Có' : 'Không'}`,
+      `Summary: ${effectiveVoiceDiag.summaryNote || ''}`,
+      '=== TRANSITIONS ===',
+      ...(effectiveVoiceDiag.transitionHistory || []).map((x) => `${new Date(x.ts).toISOString()} [${x.mode}] ${x.reason}`),
+    ].join('\\n');
+    try {
+      await navigator.clipboard.writeText(report);
+      setVoiceDiagCopyStatus('Đã sao chép nhật ký KWS.');
+    } catch {
+      setVoiceDiagCopyStatus('Không sao chép được. Hãy chụp màn hình phần chẩn đoán.');
     }
   };
 
@@ -2833,6 +2871,55 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                   </p>
                 )}
 
+                <div className="rounded-xl border border-sky-300/60 bg-sky-500/5 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-extrabold">KWS Diagnostic · Theo dõi thu âm thực tế</p>
+                    <button type="button" onClick={() => void handleCopyVoiceDiagnostics()} className="btn-glass-secondary min-h-[32px] px-2.5 text-[10px] font-bold">
+                      Sao chép nhật ký
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-lg bg-white/60 dark:bg-slate-900/40 p-2">
+                      <p className="app-text-muted">AudioRecord</p>
+                      <p className={`font-extrabold ${effectiveVoiceDiag.audioRecordHealthy ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                        {effectiveVoiceDiag.audioRecordHealthy ? 'Đang thu ổn' : 'Chưa xác nhận thu ổn'}
+                      </p>
+                      <p className="app-text-muted">Recorder mở: {effectiveVoiceDiag.audioRecordOpenCount ?? 0}</p>
+                      <p className="app-text-muted">Nguồn: {effectiveVoiceDiag.audioRecordActiveSource || 'Chưa xác định'}</p>
+                      <p className="app-text-muted">Read OK: {effectiveVoiceDiag.audioRecordReadSuccessCount ?? 0}</p>
+                      <p className="app-text-muted">Read = 0: {effectiveVoiceDiag.audioRecordZeroReadCount ?? 0}</p>
+                      <p className="app-text-muted">Read lỗi: {effectiveVoiceDiag.audioRecordReadErrorCount ?? 0}</p>
+                    </div>
+                    <div className="rounded-lg bg-white/60 dark:bg-slate-900/40 p-2">
+                      <p className="app-text-muted">Vosk Local KWS</p>
+                      <p className={`font-extrabold ${effectiveVoiceDiag.kwsAvailable ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
+                        {effectiveVoiceDiag.kwsAvailable ? 'Model đã nạp' : 'Model chưa sẵn sàng'}
+                      </p>
+                      <p className="app-text-muted">Frames: {effectiveVoiceDiag.offlineKwsDiagnostics?.audioFramesFed ?? 0}</p>
+                      <p className="app-text-muted">Kết quả: {effectiveVoiceDiag.offlineKwsDiagnostics?.recognitionResults ?? 0}</p>
+                      <p className="app-text-muted">Khớp từ khóa: {effectiveVoiceDiag.offlineKwsDiagnostics?.wakeMatches ?? 0}</p>
+                      <p className="app-text-muted">Lỗi Vosk: {effectiveVoiceDiag.offlineKwsDiagnostics?.feedErrors ?? 0}</p>
+                    </div>
+                  </div>
+                  <p className="text-[10px] app-text-muted">
+                    Micro nền: {effectiveVoiceDiag.wakeAudioRecordActive ? 'đang giữ AudioRecord' : 'không giữ AudioRecord'} ·
+                    Vòng nghe: {effectiveVoiceDiag.wakeLoopMonitoring ? 'đang chạy' : 'đã dừng'} ·
+                    Sẵn sàng gọi: {effectiveVoiceDiag.wakeListeningActuallyReady ? 'có' : 'chưa'}
+                  </p>
+                  {(effectiveVoiceDiag.audioRecordError || effectiveVoiceDiag.audioRecordProbeError) && (
+                    <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 break-words">
+                      Lỗi micro: {effectiveVoiceDiag.audioRecordError || effectiveVoiceDiag.audioRecordProbeError}
+                    </p>
+                  )}
+                  {effectiveVoiceDiag.offlineKwsDiagnostics?.lastHypothesis && (
+                    <p className="text-[10px] app-text-muted break-words">Nhận diện gần nhất: “{effectiveVoiceDiag.offlineKwsDiagnostics.lastHypothesis}”</p>
+                  )}
+                  {effectiveVoiceDiag.offlineKwsDiagnostics?.lastFeedError && (
+                    <p className="text-[10px] text-amber-700 dark:text-amber-300 break-words">Lỗi Vosk: {effectiveVoiceDiag.offlineKwsDiagnostics.lastFeedError}</p>
+                  )}
+                  {voiceDiagCopyStatus && <p className="text-[10px] font-bold text-emerald-700 dark:text-emerald-300">{voiceDiagCopyStatus}</p>}
+                </div>
+
                 <div className="rounded-xl border border-violet-300/60 bg-violet-500/5 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
@@ -2898,7 +2985,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
               onChange={(e) => {
                 setGlobalTtsMeta({
                   enabled:
-                    settings.assistantEnabled &&
+                    settings.notificationReadingEnabled !== false &&
                     (settings.notificationReadMode || 'selected') !== 'off',
                   persona: settings.voicePersona,
                   speechRate: settings.speechRate ?? 1.0,

@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.MotionEvent;
 import android.webkit.CookieManager;
 import android.webkit.HttpAuthHandler;
 import android.webkit.SslErrorHandler;
@@ -91,6 +92,10 @@ public final class EmbeddedBrowserManager {
     private int boundWidth = 0;
     private int boundHeight = 0;
     private long lastScrollEventAt = 0L;
+    private float tabSwipeStartX = 0f;
+    private float tabSwipeStartY = 0f;
+    private boolean tabSwipeTracking = false;
+    private boolean tabSwipeDispatched = false;
 
     private EmbeddedBrowserManager() {
     }
@@ -148,6 +153,10 @@ public final class EmbeddedBrowserManager {
         return false;
     }
 
+    private void emitEventPayload(JSObject payload) {
+        ViLuongBridgePlugin.emitEmbeddedBrowserEvent(payload);
+    }
+
     private void emitEvent(String eventType, String url, String title, int progress, int errorCode, String description, String packageHint) {
         JSObject payload = new JSObject();
         payload.put("event", eventType);
@@ -172,6 +181,48 @@ public final class EmbeddedBrowserManager {
 
     @SuppressLint("SetJavaScriptEnabled")
     @SuppressWarnings("deprecation")
+    /**
+     * Shopee still serves a small number of legacy image/resource URLs through
+     * HTTP on some pages. Keep strict mixed-content blocking for every other
+     * site, and use WebView's compatibility policy only while the top-level
+     * document is on an official Shopee domain. SSL certificate errors remain
+     * strictly cancelled in onReceivedSslError().
+     */
+    private boolean isShopeeHost(String rawUrl) {
+        try {
+            String host = Uri.parse(rawUrl).getHost();
+            if (host == null) return false;
+            host = host.toLowerCase(Locale.ROOT);
+            return host.equals("shopee.vn")
+                || host.endsWith(".shopee.vn")
+                || host.equals("shopee.com")
+                || host.endsWith(".shopee.com")
+                || host.equals("shopeemobile.com")
+                || host.endsWith(".shopeemobile.com")
+                || host.equals("susercontent.com")
+                || host.endsWith(".susercontent.com");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void applySiteWebSettings(WebView view, String rawUrl) {
+        if (view == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return;
+        try {
+            WebSettings settings = view.getSettings();
+            settings.setLoadsImagesAutomatically(true);
+            settings.setBlockNetworkImage(false);
+            settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+            settings.setMixedContentMode(
+                isShopeeHost(rawUrl)
+                    ? WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    : WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            );
+        } catch (Throwable error) {
+            android.util.Log.w("ViLuongWebView", "Could not apply site WebView settings", error);
+        }
+    }
+
     private WebView ensureWebView(Activity activity) {
         Activity prev = activityRef.get();
         if (webView != null && prev == activity && webView.getParent() != null) {
@@ -181,6 +232,47 @@ public final class EmbeddedBrowserManager {
         activityRef = new WeakReference<>(activity);
 
         WebView wv = new WebView(activity) {
+            @Override
+            public boolean dispatchTouchEvent(MotionEvent event) {
+                final int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    tabSwipeStartX = event.getX();
+                    tabSwipeStartY = event.getY();
+                    tabSwipeTracking = true;
+                    tabSwipeDispatched = false;
+                    // Reset before the page receives ACTION_DOWN. Top-document touchstart may re-enable;
+                    // touches originating inside cross-origin iframes remain blocked by default.
+                    evaluateJavascript("window.__vlTabSwipeAllowed=false", null);
+                } else if (action == MotionEvent.ACTION_UP && tabSwipeTracking && !tabSwipeDispatched) {
+                    final float dx = event.getX() - tabSwipeStartX;
+                    final float dy = event.getY() - tabSwipeStartY;
+                    final int width = Math.max(1, getWidth());
+                    final float density = getResources().getDisplayMetrics().density;
+                    final float edgeGuard = 24f * density;
+                    if (Math.abs(dx) >= 72f * density && Math.abs(dx) > Math.abs(dy) * 1.35f
+                        && tabSwipeStartX > edgeGuard && tabSwipeStartX < width - edgeGuard) {
+                        // Do not steal gestures from horizontally scrollable website content.
+                        // The page-level capture listener marks whether the touch began on such content.
+                        evaluateJavascript("window.__vlTabSwipeAllowed === true", value -> {
+                            if (Boolean.TRUE.toString().equals(value)) {
+                                JSObject payload = new JSObject();
+                                payload.put("event", "tab_swipe");
+                                payload.put("direction", dx < 0 ? "next" : "previous");
+                                payload.put("visible", isVisible);
+                                emitEventPayload(payload);
+                            }
+                        });
+                        tabSwipeDispatched = true;
+                    }
+                } else if (action == MotionEvent.ACTION_CANCEL) {
+                    tabSwipeTracking = false;
+                    tabSwipeDispatched = false;
+                }
+                if (action == MotionEvent.ACTION_UP) tabSwipeTracking = false;
+                // Always let WebView receive the original stream: scrolling, links, forms and taps remain native.
+                return super.dispatchTouchEvent(event);
+            }
+
             @Override
             protected void onScrollChanged(int left, int top, int oldLeft, int oldTop) {
                 super.onScrollChanged(left, top, oldLeft, oldTop);
@@ -213,6 +305,10 @@ public final class EmbeddedBrowserManager {
         settings.setAllowUniversalAccessFromFileURLs(false);
         settings.setGeolocationEnabled(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        // Do not let an image-loading flag inherited from a previous page leave
+        // product images blank when the WebView is reused for another website.
+        settings.setLoadsImagesAutomatically(true);
+        settings.setBlockNetworkImage(false);
         settings.setMediaPlaybackRequiresUserGesture(true);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -305,6 +401,7 @@ public final class EmbeddedBrowserManager {
                 if (rawUrl == null || rawUrl.trim().isEmpty()) return true;
                 String lower = rawUrl.trim().toLowerCase(Locale.ROOT);
                 if (lower.startsWith("https://") || lower.startsWith("http://")) {
+                    applySiteWebSettings(webView, rawUrl);
                     if (containsAnyMarker(rawUrl, BLOCK_OR_CAPTCHA_MARKERS)) {
                         currentUrl = rawUrl;
                         emitEvent(
@@ -365,6 +462,7 @@ public final class EmbeddedBrowserManager {
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 if (url != null && !"about:blank".equals(url)) {
                     currentUrl = url;
+                    applySiteWebSettings(view, url);
                     emitEvent("started", url, currentTitle, 10, 0, null, null);
                 }
             }
@@ -397,6 +495,7 @@ public final class EmbeddedBrowserManager {
                         inferPackageHint(url)
                     );
                 }
+                view.evaluateJavascript("(function(){if(window.__vlTabSwipeHooked)return;window.__vlTabSwipeHooked=true;window.__vlTabSwipeAllowed=false;document.addEventListener('touchstart',function(e){var n=e.target;var blocked=!!(n&&n.closest&&n.closest('a,button,input,textarea,select,[role=button],[role=slider],[contenteditable=true],video,audio,iframe'));while(!blocked&&n&&n!==document.documentElement){var st=window.getComputedStyle(n);if((st.overflowX==='auto'||st.overflowX==='scroll')&&n.scrollWidth>n.clientWidth+4){blocked=true;break;}n=n.parentElement;}window.__vlTabSwipeAllowed=!blocked;},true);document.addEventListener('touchend',function(){setTimeout(function(){window.__vlTabSwipeAllowed=false;},350);},true);})();", null);
                 emitEvent("finished", url, currentTitle, 100, 0, null, null);
             }
 
@@ -414,8 +513,22 @@ public final class EmbeddedBrowserManager {
 
             @Override
             public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
-                if (request == null || !request.isForMainFrame() || errorResponse == null) return;
+                if (request == null || errorResponse == null) return;
                 int status = errorResponse.getStatusCode();
+                if (!request.isForMainFrame()) {
+                    String mime = errorResponse.getMimeType();
+                    if (mime != null && mime.toLowerCase(Locale.ROOT).startsWith("image/")) {
+                        try {
+                            String host = request.getUrl() != null ? request.getUrl().getHost() : "unknown";
+                            android.util.Log.w(
+                                "ViLuongWebView",
+                                "Product/image resource HTTP " + status + " from " + host
+                            );
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    return;
+                }
                 if (status == 403 || status == 429 || status == 503) {
                     String failingUrl = request.getUrl() != null ? request.getUrl().toString() : currentUrl;
                     emitEvent(
@@ -582,6 +695,7 @@ public final class EmbeddedBrowserManager {
                 setVisibilityInternal(true);
                 if (!safeUrl.equals(currentUrl)) {
                     currentUrl = safeUrl;
+                    applySiteWebSettings(wv, safeUrl);
                     wv.loadUrl(safeUrl);
                 } else {
                     emitEvent("shown", currentUrl, currentTitle, wv.getProgress(), 0, null, null);

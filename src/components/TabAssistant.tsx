@@ -47,6 +47,13 @@ import {
   nativeLookupContactPhone,
   nativeOpenApp,
   nativeOpenZalo,
+  nativeSetFlashlight,
+  nativeSetRingerMode,
+  nativeRequestRingerPolicyAccess,
+  nativeOpenWifiPanel,
+  nativeOpenBluetoothSettings,
+  nativeRequestEnableBluetooth,
+  nativeOpenSmsComposer,
 } from '../utils/capacitorBridge';
 import { formatVND } from '../utils/format';
 import {
@@ -108,6 +115,7 @@ import {
   playOrSearchMedia,
   prevTrack,
   resumeMedia,
+  setMediaViewMode,
   subscribeMediaPlayerState,
 } from '../services/mediaPlayerStore';
 import {
@@ -175,6 +183,7 @@ interface TabAssistantProps {
   miniBrowserRef: React.RefObject<AssistantMiniBrowserHandle | null>;
   activeEmbed: ActiveEmbedState | null;
   onSetActiveEmbed: React.Dispatch<React.SetStateAction<ActiveEmbedState | null>>;
+  onSetWebMediaPlayerVisible: (visible: boolean) => void;
 }
 
 interface BrowserSpeechRecognition {
@@ -326,6 +335,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
   miniBrowserRef,
   activeEmbed,
   onSetActiveEmbed: setActiveEmbed,
+  onSetWebMediaPlayerVisible,
 }) => {
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -334,6 +344,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
   const [speakingGlow, setSpeakingGlow] = useState(false);
   const [showQuickSettings, setShowQuickSettings] = useState(false);
   const [assistantControlsOpen, setAssistantControlsOpen] = useState(false);
+  const [backgroundToggleBusy, setBackgroundToggleBusy] = useState(false);
   const assistantControlsTimerRef = useRef<number | null>(null);
 
   const clearAssistantControlsTimer = useCallback(() => {
@@ -1439,6 +1450,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
               localIntent.kind === 'time_date_tet' ||
               localIntent.kind === 'weather_query' ||
               localIntent.kind === 'open_app' ||
+              localIntent.kind === 'device_control' ||
               localIntent.kind === 'read_today_notifications' ||
               localIntent.kind === 'stop_notification_reading' ||
               localIntent.kind === 'call_contact' ||
@@ -1963,6 +1975,9 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'play_movie' || localIntent?.kind === 'search_media') {
+        closeAndStopMedia();
+        setActiveEmbed(null);
+        onSetWebMediaPlayerVisible(true);
         setShowMiniBrowser(true);
         onNavigateTab('web');
         setLoading(true);
@@ -2144,6 +2159,38 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         return;
       }
 
+      if (localIntent?.kind === 'device_control') {
+        let reply = '';
+        const action = localIntent.action;
+        if (action === 'flashlight_on' || action === 'flashlight_off') {
+          const result = await nativeSetFlashlight(action === 'flashlight_on');
+          reply = result.ok
+            ? (result.enabled ? 'Đã bật đèn pin.' : 'Đã tắt đèn pin.')
+            : `Không điều khiển được đèn pin: ${result.error || 'Hệ thống từ chối thao tác.'}`;
+        } else if (action === 'ringer_normal' || action === 'ringer_vibrate' || action === 'ringer_silent') {
+          const mode = action === 'ringer_normal' ? 'normal' : action === 'ringer_vibrate' ? 'vibrate' : 'silent';
+          const result = await nativeSetRingerMode(mode);
+          if (result.permissionRequired) {
+            const opened = await nativeRequestRingerPolicyAccess();
+            reply = opened ? 'Android yêu cầu cấp quyền Không làm phiền. Em đã mở trang cấp quyền; anh cấp quyền rồi ra lệnh lại nhé.' : 'Cần cấp quyền Không làm phiền trong Cài đặt Android trước khi đổi chế độ chuông.';
+          } else {
+            reply = result.ok ? (mode === 'normal' ? 'Đã bật chuông bình thường.' : mode === 'vibrate' ? 'Đã chuyển sang chế độ rung.' : 'Đã chuyển sang im lặng.') : `Không đổi được chế độ chuông: ${result.error || 'Hệ thống từ chối.'}`;
+          }
+        } else if (action === 'wifi_panel') {
+          const opened = await nativeOpenWifiPanel();
+          reply = opened ? 'Đã mở bảng cài đặt Wi-Fi. Android yêu cầu anh xác nhận bật hoặc tắt tại đây.' : 'Không mở được bảng cài đặt Wi-Fi.';
+        } else if (action === 'bluetooth_on') {
+          const result = await nativeRequestEnableBluetooth();
+          reply = result?.enabled ? 'Bluetooth đang bật.' : result?.requested ? 'Đã yêu cầu Android bật Bluetooth; anh xác nhận trên hộp thoại hệ thống nhé.' : result?.permissionRequired ? 'Cần cấp quyền Thiết bị ở gần (Bluetooth), sau đó thử lại.' : `Chưa bật được Bluetooth${result?.error ? `: ${result.error}` : '.'}`;
+        } else {
+          const opened = await nativeOpenBluetoothSettings();
+          reply = opened ? 'Đã mở cài đặt Bluetooth để anh bật hoặc tắt.' : 'Không mở được cài đặt Bluetooth.';
+        }
+        onAddMessage({ id: `msg-${Date.now()}-device`, role: 'assistant', text: reply, timestamp: new Date().toISOString(), actionSummary: reply });
+        if (settings.assistantReadAloud) speakAndGlow(reply);
+        return;
+      }
+
       if (localIntent?.kind === 'open_app') {
         const appRes = await nativeOpenApp(localIntent.appName);
         const reply = appRes.note;
@@ -2159,6 +2206,13 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'send_message') {
+        if (localIntent.channel === 'sms' && localIntent.phone) {
+          const composer = await nativeOpenSmsComposer(localIntent.phone, localIntent.messageText);
+          const smsReply = composer.opened ? `Đã mở trình soạn SMS cho ${localIntent.contactName}. Tin chưa được gửi; anh kiểm tra và tự bấm Gửi nhé.` : `Không mở được trình soạn SMS: ${composer.error || 'Không rõ nguyên nhân.'}`;
+          onAddMessage({ id: `msg-${Date.now()}-sms`, role: 'assistant', text: smsReply, timestamp: new Date().toISOString(), actionSummary: smsReply });
+          if (settings.assistantReadAloud) speakAndGlow(smsReply);
+          return;
+        }
         const reply = `Em đã soạn tin nhắn cho ${localIntent.contactName}. Anh kiểm tra rồi bấm Gửi nhé:`;
         onAddMessage({
           id: `msg-${Date.now()}-a`,
@@ -2213,6 +2267,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'maps_directions') {
+        onSetWebMediaPlayerVisible(false);
+        setMediaViewMode('hidden');
         setShowMiniBrowser(true);
         onNavigateTab('web');
         setLoading(true);
@@ -2255,6 +2311,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'maps_search') {
+        onSetWebMediaPlayerVisible(false);
+        setMediaViewMode('hidden');
         setShowMiniBrowser(true);
         onNavigateTab('web');
         setLoading(true);
@@ -2310,6 +2368,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
 
       // FIXED: Shopping / nơi bán -> mở tab Web + bật mini browser + tìm đa sàn theo productQuery
       if (localIntent?.kind === 'shopping') {
+        onSetWebMediaPlayerVisible(false);
+        setMediaViewMode('hidden');
         const parsedShop = parseAssistantBrowserAction(text, {
           browserOpen: showMiniBrowser,
           currentQuery: browserCtxSnapshot.currentQuery,
@@ -2366,6 +2426,9 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
       }
 
       if (localIntent?.kind === 'play_music') {
+        closeAndStopMedia();
+        setActiveEmbed(null);
+        onSetWebMediaPlayerVisible(true);
         setShowMiniBrowser(true);
         onNavigateTab('web');
         setLoading(true);
@@ -2413,7 +2476,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         return;
       }
 
-      // Multi-platform product / website search & direct URL navigation inside embedded mini browser
+            // Multi-platform product / website search & direct URL navigation inside embedded mini browser
       const globalBrowserAction = parseAssistantBrowserAction(text, {
         browserOpen: showMiniBrowser,
         currentQuery: browserCtxSnapshot.currentQuery,
@@ -2421,6 +2484,8 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         customSources: browserCtxSnapshot.customSources,
       });
       if (globalBrowserAction) {
+        onSetWebMediaPlayerVisible(false);
+        setMediaViewMode('hidden');
         runAssistantBrowserAction(globalBrowserAction);
         return;
       }
@@ -2886,11 +2951,19 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         let musicPlaybackStarted = false;
         let musicSpokenReply = '';
 
-        if (action.type === 'play_music') {
+        if (action.type === 'play_music' || action.type === 'play_movie' ||
+            (action.type === 'search_media' && (action.mediaKind === 'music' || action.mediaKind === 'movie'))) {
+          const mediaKind = action.type === 'play_movie' ? 'movie' :
+            action.type === 'search_media' ? action.mediaKind : 'music';
           const title = action.songTitle || action.query || text;
+          closeAndStopMedia();
+          setActiveEmbed(null);
+          onSetWebMediaPlayerVisible(true);
+          setShowMiniBrowser(true);
+          onNavigateTab('web');
           const artist = action.artist || '';
-          const outcome = await triggerPlayMusic(title, artist, 'music', false);
-          musicPlaybackStarted = outcome.status === 'playing_in_app';
+          const outcome = await triggerPlayMusic(title, artist, mediaKind, Boolean(action.searchOnly));
+          musicPlaybackStarted = mediaKind === 'music' && outcome.status === 'playing_in_app';
           musicSpokenReply = outcome.spokenReply;
           aiMediaOptions = outcome.searchResult.externalOptions.slice(0, 4).map((o) => ({
             id: o.id,
@@ -2898,11 +2971,13 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
             url: o.url,
           }));
           if (outcome.track) {
-            musicObj = {
-              title: outcome.track.title,
-              artist: outcome.track.artist,
-              videoId: outcome.track.youtubeVideoId,
-            };
+            if (mediaKind === 'music') {
+              musicObj = {
+                title: outcome.track.title,
+                artist: outcome.track.artist,
+                videoId: outcome.track.youtubeVideoId,
+              };
+            }
             actionSummary = `${outcome.track.sourceLabel}: ${outcome.track.title}`;
           } else {
             actionSummary = `Đang mở kết quả tìm kiếm: ${title}`;
@@ -2969,6 +3044,18 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
           actionSummary = 'Đang đọc các thông báo mới nhất';
         }
 
+        const isMediaAction =
+          action.type === 'play_music' || action.type === 'play_movie' || action.type === 'search_media';
+        if (!isMediaAction) {
+          // Hide only the Web-tab player surface. Do not stop the audio engine or
+          // clear its native media-session projection: background music and capsule
+          // controls must continue while non-media search results are displayed.
+          onSetWebMediaPlayerVisible(false);
+          // Hide the in-app player surface without pausing/clearing the active
+          // music channel; Android MediaSession (HONOR Magic Capsule) stays live.
+          setMediaViewMode('hidden');
+        }
+
         const isMapSearch =
           action.type === 'web_embed' || action.type === 'search_web';
 
@@ -2997,7 +3084,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
 
         const rawReply = isMapSearch
           ? `OK, sau đây là kết quả cho "${searchQuery}":`
-          : action.type === 'play_music'
+          : (action.type === 'play_music' || action.type === 'play_movie' || action.type === 'search_media')
             ? String(data.reply || '').trim() || musicSpokenReply
             : String(data.reply || '').trim();
         const finalReply = rawReply || 'Dạ em đã xử lý xong.';
@@ -3622,15 +3709,23 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                   {onToggleBackgroundAssistant && (
                     <button
                       type="button"
-                      onClick={() => void onToggleBackgroundAssistant(!isBgEnabled)}
-                      disabled={!settings.assistantEnabled}
+                      onClick={async () => {
+                        if (backgroundToggleBusy) return;
+                        setBackgroundToggleBusy(true);
+                        try {
+                          await onToggleBackgroundAssistant(!isBgEnabled);
+                        } finally {
+                          setBackgroundToggleBusy(false);
+                        }
+                      }}
+                      disabled={!settings.assistantEnabled || backgroundToggleBusy}
                       className={`${
                         isBgEnabled && !micPaused
                           ? 'btn-glass-3d ring-1 ring-cyan-300/75'
                           : 'btn-glass-secondary'
                       } min-h-[32px] px-2.5 text-[11px] font-bold cursor-pointer disabled:opacity-50`}
                     >
-                      {isBgEnabled ? 'Chờ OK Trợ lý: BẬT' : 'Chờ OK Trợ lý: TẮT'}
+                      {backgroundToggleBusy ? 'Đang cập nhật...' : isBgEnabled ? 'Chờ OK Trợ lý: BẬT' : 'Chờ OK Trợ lý: TẮT'}
                     </button>
                   )}
 
@@ -3704,6 +3799,18 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                     onUpdateSettings({ assistantEnabled: !settings.assistantEnabled })
                   }
                   ariaLabel="Bật tắt trợ lý"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold">Đọc thông báo</span>
+                <LiquidToggle
+                  checked={settings.notificationReadingEnabled !== false}
+                  onChange={() =>
+                    onUpdateSettings({
+                      notificationReadingEnabled: settings.notificationReadingEnabled === false,
+                    })
+                  }
+                  ariaLabel="Bật tắt đọc thông báo độc lập"
                 />
               </div>
               <div className="flex items-center gap-2">

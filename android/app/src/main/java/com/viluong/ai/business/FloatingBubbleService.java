@@ -660,6 +660,16 @@ public class FloatingBubbleService extends Service {
             // Let "mở nhạc" work, not pure search questions
         }
 
+        // Basic device controls can run natively even when the WebView is paused
+        // or was not recreated from the lock-screen wake flow.
+        String deviceReply = ViLuongBridgePlugin.tryExecuteNativeLockSafeDeviceCommand(
+            getApplicationContext(), trimmed
+        );
+        if (deviceReply != null) {
+            speakNativeBubbleReplyOnMain(sessionId, deviceReply);
+            return true;
+        }
+
         // Check CALL intent: "gọi điện cho...", "gọi cho...", "gọi số...", "gọi tới..."
         Pattern callPattern = Pattern.compile(
             "^(?:hay\\s+)?(?:goi\\s+dien|goi\\s+ngay|goi)\\s*(?:thoai\\s*)?(?:cho|toi|den|so)?\\s+(.+)$",

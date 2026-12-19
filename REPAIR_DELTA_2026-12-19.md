@@ -40,3 +40,12 @@
 - Adaptive Voice hiện có luồng AudioRecord + Vosk offline KWS và chẩn đoán khả năng SoundTrigger. Ứng dụng bên thứ ba không mặc nhiên có quyền hệ thống `CAPTURE_AUDIO_HOTWORD`/`MANAGE_SOUND_TRIGGER`; vì vậy không thể khẳng định DSP hotword phần cứng hoạt động trên HONOR nếu ROM không cấp quyền.
 - Android MediaSession/notification đã được củng cố để hệ thống có thể hiển thị media controls. Việc Magic Capsule của HONOR có nhận và hiển thị app hay không vẫn do MagicOS quyết định; không có API công khai phổ quát để ép Capsule hiển thị.
 - Không tuyên bố TypeScript type-check, Java compile, APK build hoặc kiểm thử thiết bị đã thành công.
+
+## Bổ sung lượt KWS tiếp theo (19/12/2026)
+
+- Siết bộ lọc wake word: bỏ `contains()` dễ khớp vào đuôi của từ khác; chỉ chấp nhận câu gọi ở đầu transcript theo ranh giới từ.
+- Không xác nhận wake word từ Vosk partial; đợi kết quả final của lượt nói để tránh partial “OK trợ lý” bị kích hoạt trước khi người dùng nói tiếp “ơi”.
+- Bỏ grammar token độc lập “trợ lý” và “vĩ lương” nhằm giảm nhầm lẫn với lời nói thông thường.
+- Đồng bộ nhận diện và tách phần lệnh cho “Chào Vĩ Lương”, “Vĩ Lương ơi”, “ô ky trợ lý”; giữ ngoại lệ từ chối “OK trợ lý ơi”.
+- Kiểm tra cú pháp Java 15 file (0 lỗi), biên dịch độc lập `OfflineKwsEngine.java` bằng stub, 9 ca matcher và 8 ca phương thức wake/extract đều đạt; TS/TSX 61 file không lỗi cú pháp, JSON 6 file và XML 13 file parse hợp lệ.
+- Android APK vẫn chưa build được trong môi trường hiện tại: Gradle 9.8.2 không tải được do `UnknownHostException: services.gradle.org`; không có Android SDK. Chưa có kiểm thử HONOR WIN thực tế. Không coi các kiểm tra tĩnh là thay thế cho build hoặc test thiết bị.

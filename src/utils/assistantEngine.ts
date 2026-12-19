@@ -73,6 +73,10 @@ export type AssistantIntentResult =
       appName: string;
     }
   | {
+      kind: 'device_control';
+      action: 'flashlight_on' | 'flashlight_off' | 'ringer_normal' | 'ringer_vibrate' | 'ringer_silent' | 'wifi_panel' | 'bluetooth_on' | 'bluetooth_settings';
+    }
+  | {
       kind: 'send_message';
       contactName: string;
       phone?: string;
@@ -886,14 +890,14 @@ export function detectLocalIntent(
   }
 
   const msgMatch = text.match(
-    /(?:nhắn\s*(?:tin)?(?:\s*(?:zalo|messenger|sms))?\s*(?:cho|tới|đến)\s+)([^:,\n]+?)(?:\s+(?:là|rằng|nội dung|:)\s+(.+))?$/i
+    /(?:nhắn\s*(?:tin)?(?:\s*(?:zalo|messenger|sms))?\s*(?:cho|tới|đến)\s+|soạn\s*(?:tin nhắn|sms)\s*(?:cho|tới|đến)\s+)([^:,\n]+?)(?:\s+(?:là|rằng|nội dung|:)\s+(.+))?$/i
   );
-  if (msgMatch || lower.startsWith('nhan tin') || lower.startsWith('nhan zalo')) {
+  if (msgMatch || lower.startsWith('nhan tin') || lower.startsWith('nhan zalo') || lower.startsWith('soan tin nhan')) {
     const rawTarget = msgMatch?.[1]?.trim() || 'Anh Sơn';
     const content = msgMatch?.[2]?.trim() || 'Chào bạn, nhắn từ Vĩ Lương Business';
     const channel: 'zalo' | 'messenger' | 'sms' = lower.includes('messenger')
       ? 'messenger'
-      : lower.includes('sms')
+      : (lower.includes('sms') || lower.includes('soan tin nhan') || lower.includes('soan sms'))
         ? 'sms'
         : 'zalo';
     const matched = matchCustomerOrContact(rawTarget, customers);
@@ -1085,10 +1089,19 @@ export function detectLocalIntent(
     };
   }
 
-  const openAppMatch = lower.match(
-    /^(?:mo|bat)\s+(zalo|youtube music|youtube|facebook|tiktok|google maps|maps|zing mp3|zing|vietcombank|momo)\b/i
-  );
-  if (openAppMatch) return { kind: 'open_app', appName: openAppMatch[1] };
+  // Deterministic device commands are handled locally before the online AI route.
+  if (/^(bat|mo) den pin$/.test(lower) || lower.includes('bat den flash')) return { kind: 'device_control', action: 'flashlight_on' };
+  if (/^(tat|ngung) den pin$/.test(lower) || lower.includes('tat den flash')) return { kind: 'device_control', action: 'flashlight_off' };
+  if (/(tat chuong|im lang|che do im lang|khong lam phien)$/.test(lower)) return { kind: 'device_control', action: 'ringer_silent' };
+  if (/(bat rung|che do rung|chuyen sang rung)$/.test(lower)) return { kind: 'device_control', action: 'ringer_vibrate' };
+  if (/(bat chuong|mo chuong|che do binh thuong)$/.test(lower)) return { kind: 'device_control', action: 'ringer_normal' };
+  if (/(bat wifi|tat wifi|mo cai dat wifi|mo wifi)$/.test(lower)) return { kind: 'device_control', action: 'wifi_panel' };
+  if (/(bat bluetooth|mo bluetooth)$/.test(lower)) return { kind: 'device_control', action: 'bluetooth_on' };
+  if (/(tat bluetooth|cai dat bluetooth|mo cai dat bluetooth)$/.test(lower)) return { kind: 'device_control', action: 'bluetooth_settings' };
+
+  // Match both accented and accentless Vietnamese transcripts (e.g. 'mở Zalo' / 'mo zalo').
+  const openAppMatch = lower.match(/^(?:mo|bat)\s+(.+)$/i);
+  if (openAppMatch?.[1]?.trim()) return { kind: 'open_app', appName: openAppMatch[1].trim() };
 
   if (
     lower.includes('tin tuc') ||

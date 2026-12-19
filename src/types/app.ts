@@ -465,6 +465,7 @@ export interface AppSettings {
   assistantEnabled: boolean;
   assistantReadAloud: boolean;
   notificationReadMode?: NotificationReadMode;
+  notificationReadingEnabled?: boolean;
   actionVoiceFeedback: boolean;
   buttonVoicePromptsEnabled?: boolean;
   readOrderBackAfterSave?: boolean;

@@ -286,6 +286,10 @@ export const AssistantMiniBrowser = forwardRef<
     bridge
       .addListener('embeddedBrowserEvent', (payload: EmbeddedBrowserEventPayload) => {
         if (!payload?.event) return;
+        if (payload.event === 'tab_swipe' && (payload.direction === 'next' || payload.direction === 'previous')) {
+          window.dispatchEvent(new CustomEvent('vl-native-web-tab-swipe', { detail: { direction: payload.direction } }));
+          return;
+        }
         setNativeCanGoBack(Boolean(payload.canGoBack));
         setNativeCanGoForward(Boolean(payload.canGoForward));
         if (typeof payload.progress === 'number') {

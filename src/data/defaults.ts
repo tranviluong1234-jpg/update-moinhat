@@ -154,6 +154,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   assistantEnabled: true,
   assistantReadAloud: true,
   notificationReadMode: 'selected',
+  notificationReadingEnabled: true,
   actionVoiceFeedback: true,
   buttonVoicePromptsEnabled: true,
   readOrderBackAfterSave: true,

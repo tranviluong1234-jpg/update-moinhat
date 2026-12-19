@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarReminderRecord, Customer, GoogleUserProfile, Order } from '../types/app';
 import { stripAccentsLower } from '../utils/assistantEngine';
@@ -31,6 +31,7 @@ interface TabCustomersProps {
   onOpenShopSettings?: () => void;
   onOrderForCustomer: (customer: Customer) => void;
   onEditOrder?: (order: Order) => void;
+  onDeleteOrder?: (orderId: string) => void;
   onSpeakAction: (text: string) => void;
   onSyncCustomerCalendar: (
     customer: Customer,
@@ -87,6 +88,7 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
   onOpenShopSettings,
   onOrderForCustomer,
   onEditOrder,
+  onDeleteOrder,
   onSpeakAction,
   onSyncCustomerCalendar,
   onSignInAndSyncCustomer,
@@ -98,6 +100,38 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncFeedback, setSyncFeedback] = useState<string>('');
   const [confirmPatchPending, setConfirmPatchPending] = useState(false);
+  const [heldCustomerId, setHeldCustomerId] = useState<string | null>(null);
+  const [confirmDeleteOrderId, setConfirmDeleteOrderId] = useState<string | null>(null);
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  const clearCustomerHold = () => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+    holdStartRef.current = null;
+  };
+
+  const startCustomerHold = (event: React.PointerEvent<HTMLDivElement>, customerId: string) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('button, a, input, textarea, select, [role="button"]')) return;
+    clearCustomerHold();
+    holdStartRef.current = { x: event.clientX, y: event.clientY };
+    holdTimerRef.current = setTimeout(() => {
+      setHeldCustomerId(customerId);
+      setConfirmDeleteOrderId(null);
+      holdTimerRef.current = null;
+    }, 600);
+  };
+
+  const moveCustomerHold = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!holdTimerRef.current || !holdStartRef.current) return;
+    const dx = event.clientX - holdStartRef.current.x;
+    const dy = event.clientY - holdStartRef.current.y;
+    if (Math.hypot(dx, dy) > 12) clearCustomerHold();
+  };
 
   useEffect(() => {
     if (!calendarTarget) return;
@@ -243,7 +277,59 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
               : Math.max(0, customer.totalDebt || 0);
 
             return (
-              <div key={customer.id} className={`app-card app-card-interactive p-5 space-y-4 border ${currentDebt > 0 ? 'border-red-500/90 ring-1 ring-red-400/35' : 'border-transparent'}`}>
+              <div
+                key={customer.id}
+                onPointerDown={(event) => startCustomerHold(event, customer.id)}
+                onPointerMove={moveCustomerHold}
+                onPointerUp={clearCustomerHold}
+                onPointerCancel={clearCustomerHold}
+                onPointerLeave={clearCustomerHold}
+                onContextMenu={(event) => event.preventDefault()}
+                className={`app-card app-card-interactive p-5 space-y-4 border select-none touch-pan-y ${currentDebt > 0 ? 'border-red-500/90 ring-1 ring-red-400/35' : 'border-transparent'}`}
+              >
+                {heldCustomerId === customer.id && latestOrder && (
+                  <div className="rounded-xl border border-purple-400/50 bg-purple-500/10 p-3 space-y-2">
+                    <p className="text-xs font-extrabold">THAO TÁC ĐƠN GẦN NHẤT · #{latestOrder.orderCode}</p>
+                    {confirmDeleteOrderId === latestOrder.id ? (
+                      <>
+                        <p className="text-xs font-semibold text-red-700 dark:text-red-300">
+                          Xóa đơn này? Thao tác sẽ xóa đơn và các lịch giao máy/bảo hành liên quan.
+                        </p>
+                        <div className="flex gap-2">
+                          <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => {
+                            onDeleteOrder?.(latestOrder.id);
+                            setConfirmDeleteOrderId(null);
+                            setHeldCustomerId(null);
+                          }} className="min-h-[40px] rounded-xl bg-red-600 px-4 text-xs font-extrabold text-white">
+                            Xác nhận xóa
+                          </button>
+                          <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => setConfirmDeleteOrderId(null)} className="btn-glass-secondary min-h-[40px] px-4 text-xs font-bold">
+                            Hủy
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="flex flex-wrap gap-2">
+                        {onEditOrder && (
+                          <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => {
+                            setHeldCustomerId(null);
+                            onEditOrder(latestOrder);
+                          }} className="btn-glass-3d min-h-[40px] px-4 text-xs font-extrabold">
+                            Sửa đơn
+                          </button>
+                        )}
+                        {onDeleteOrder && (
+                          <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => setConfirmDeleteOrderId(latestOrder.id)} className="min-h-[40px] rounded-xl border border-red-500/50 bg-red-500/10 px-4 text-xs font-extrabold text-red-700 dark:text-red-300">
+                            Xóa đơn
+                          </button>
+                        )}
+                        <button type="button" onPointerDown={(e) => e.stopPropagation()} onClick={() => setHeldCustomerId(null)} className="btn-glass-secondary min-h-[40px] px-4 text-xs font-bold">
+                          Đóng
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {currentDebt > 0 && (
                   <div className="flex items-center gap-2 rounded-xl bg-red-500/10 border border-red-500/35 px-3 py-2 text-red-700 dark:text-red-300">
                     <span className="flex h-6 w-6 items-center justify-center rounded-full bg-red-600 text-white font-black">!</span>

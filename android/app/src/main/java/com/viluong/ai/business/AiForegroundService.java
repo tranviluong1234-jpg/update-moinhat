@@ -98,6 +98,11 @@ public class AiForegroundService extends Service implements SensorEventListener 
     private static volatile String lastAudioRecordError = "";
     private static volatile long lastWakeTriggerAtMs = 0L;
     private static volatile String lastWakeTranscript = "";
+    private static volatile long audioRecordReadSuccessCount = 0L;
+    private static volatile long audioRecordZeroReadCount = 0L;
+    private static volatile long audioRecordReadErrorCount = 0L;
+    private static volatile long audioRecordOpenCount = 0L;
+    private static volatile String audioRecordActiveSource = "Chưa mở";
 
     private PowerManager.WakeLock wakeLock;
     private Handler mainHandler;
@@ -131,6 +136,11 @@ public class AiForegroundService extends Service implements SensorEventListener 
     public static String getLastAudioRecordError() {
         return lastAudioRecordError != null ? lastAudioRecordError : "";
     }
+    public static long getAudioRecordReadSuccessCount() { return audioRecordReadSuccessCount; }
+    public static long getAudioRecordZeroReadCount() { return audioRecordZeroReadCount; }
+    public static long getAudioRecordReadErrorCount() { return audioRecordReadErrorCount; }
+    public static long getAudioRecordOpenCount() { return audioRecordOpenCount; }
+    public static String getAudioRecordActiveSource() { return audioRecordActiveSource; }
 
     public static boolean isMonitoringAudioActive() {
         AiForegroundService svc = activeService;
@@ -516,7 +526,13 @@ public class AiForegroundService extends Service implements SensorEventListener 
             obj.put("micFgsActive", isMicForegroundTypeActive());
             obj.put("audioRecordHealthy", audioRecordHealthy);
             obj.put("audioRecordError", getLastAudioRecordError());
+            obj.put("audioRecordReadSuccessCount", audioRecordReadSuccessCount);
+            obj.put("audioRecordZeroReadCount", audioRecordZeroReadCount);
+            obj.put("audioRecordReadErrorCount", audioRecordReadErrorCount);
+            obj.put("audioRecordOpenCount", audioRecordOpenCount);
+            obj.put("audioRecordActiveSource", audioRecordActiveSource);
             obj.put("wakeLoopMonitoring", isMonitoringAudioActive());
+            obj.put("offlineKwsDiagnostics", kws.getDiagnosticsJson());
             obj.put("waitingForWakeWord", waitingActually);
             obj.put("activeEngineMode", micGranted ? AdaptiveVoiceDiagnosticProbe.getCurrentMode() : AdaptiveVoiceDiagnosticProbe.MODE_PERMISSION_MISSING);
             obj.put("activeEngineReason", micGranted ? AdaptiveVoiceDiagnosticProbe.getCurrentModeReason() : "Ứng dụng chưa được cấp quyền sử dụng Micro (RECORD_AUDIO).");
@@ -718,6 +734,8 @@ public class AiForegroundService extends Service implements SensorEventListener 
             || noAccent.startsWith("ok tro ly ")
             || noAccent.equals("o ke tro ly")
             || noAccent.startsWith("o ke tro ly ")
+            || noAccent.equals("o ky tro ly")
+            || noAccent.startsWith("o ky tro ly ")
             || noAccent.equals("oke tro ly")
             || noAccent.startsWith("oke tro ly ")
             || noAccent.equals("okay tro ly")
@@ -733,7 +751,11 @@ public class AiForegroundService extends Service implements SensorEventListener 
             || noAccent.equals("hay vi luong")
             || noAccent.startsWith("hay vi luong ")
             || noAccent.equals("ay vi luong")
-            || noAccent.startsWith("ay vi luong ");
+            || noAccent.startsWith("ay vi luong ")
+            || noAccent.equals("chao vi luong")
+            || noAccent.startsWith("chao vi luong ")
+            || noAccent.equals("vi luong oi")
+            || noAccent.startsWith("vi luong oi ");
     }
 
     public static String extractAfterWakeWord(String transcript) {
@@ -767,7 +789,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
             }
         }
         return trimmed
-            .replaceFirst("(?i)^\\s*(?:(?:ok|okay|okie|oke|o\\s*kê|ô\\s*kê)\\s+(?:trợ\\s+lý|tro\\s+ly)|(?:hey|hây|hay|ây)\\s+(?:vĩ\\s+lương|vi\\s+luong))(?:[,\\.\\s!?;:]+|$)", "")
+            .replaceFirst("(?i)^\\s*(?:(?:ok|okay|okie|oke|o\\s*kê|ô\\s*kê|o\\s*ky)\\s+(?:trợ\\s+lý|tro\\s+ly)|(?:hey|hây|hay|ây)\\s+(?:vĩ\\s+lương|vi\\s+luong)|chào\\s+vĩ\\s+lương|chao\\s+vi\\s+luong|vĩ\\s+lương\\s+ơi|vi\\s+luong\\s+oi)(?:[,\\.\\s!?;:]+|$)", "")
             .trim();
     }
 
@@ -1266,9 +1288,11 @@ public class AiForegroundService extends Service implements SensorEventListener 
 
     /** Try vendor-compatible capture sources in order; some ROMs reject VOICE_RECOGNITION but accept MIC. */
     private AudioRecord createStartedWakeRecorder(int rate, int minBufferBytes) {
+        // HONOR/EMUI ROMs may reject VOICE_RECOGNITION for ordinary third-party apps
+        // while allowing the standard MIC source. Try MIC first, then compatibility fallbacks.
         int[] sources = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
-            ? new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.UNPROCESSED}
-            : new int[]{MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC};
+            ? new int[]{MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.UNPROCESSED}
+            : new int[]{MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_RECOGNITION};
         StringBuilder failures = new StringBuilder();
         for (int source : sources) {
             AudioRecord candidate = null;
@@ -1280,6 +1304,12 @@ public class AiForegroundService extends Service implements SensorEventListener 
                     candidate.startRecording();
                     if (candidate.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING) {
                         lastAudioRecordError = "";
+                        audioRecordOpenCount++;
+                        audioRecordActiveSource = source == MediaRecorder.AudioSource.MIC
+                            ? "MIC"
+                            : source == MediaRecorder.AudioSource.VOICE_RECOGNITION
+                                ? "VOICE_RECOGNITION"
+                                : source == MediaRecorder.AudioSource.UNPROCESSED ? "UNPROCESSED" : String.valueOf(source);
                         return candidate;
                     }
                     failures.append("source=").append(source).append(" không vào RECORDING; ");
@@ -1389,7 +1419,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
 
                     short[] buf = new short[1600];
                     int hotFrames = 0;
-                    long kwsWindowUntilMs = 0L;
+                    int zeroReadStreak = 0;
 
                     while (monitoringAudio && !Thread.currentThread().isInterrupted()) {
                         boolean currentLocked = isDeviceLocked();
@@ -1402,6 +1432,8 @@ public class AiForegroundService extends Service implements SensorEventListener 
                         }
                         int read = recorder.read(buf, 0, buf.length);
                         if (read > 0) {
+                            zeroReadStreak = 0;
+                            audioRecordReadSuccessCount++;
                             double sumSq = 0;
                             for (int i = 0; i < read; i++) {
                                 sumSq += buf[i] * buf[i];
@@ -1415,7 +1447,6 @@ public class AiForegroundService extends Service implements SensorEventListener 
                             if (db >= speechGateDb) {
                                 hotFrames++;
                                 if (kwsReady) {
-                                    kwsWindowUntilMs = nowMs + 2800L;
                                     if (hotFrames == 3) {
                                         ViLuongBridgePlugin.emitAmbientDbLevel(db, currentLocked);
                                     }
@@ -1431,7 +1462,9 @@ public class AiForegroundService extends Service implements SensorEventListener 
                                 }
                             }
 
-                            if (kwsReady && nowMs <= kwsWindowUntilMs) {
+                            // Feed every captured PCM frame to Vosk. Do not gate KWS behind
+                            // an RMS/noise threshold: quiet wake words were being discarded.
+                            if (kwsReady) {
                                 OfflineKwsEngine.KwsMatchResult kwsRes = kwsEngine.feedAudio(buf, read, customWakeWord);
                                 if (kwsRes.matched) {
                                     kwsMatchedTranscript = kwsRes.transcript;
@@ -1441,11 +1474,19 @@ public class AiForegroundService extends Service implements SensorEventListener 
                                     triggeredVoiceGate = true;
                                     break;
                                 }
-                            } else if (kwsReady && kwsWindowUntilMs > 0L && nowMs > kwsWindowUntilMs) {
-                                kwsWindowUntilMs = 0L;
-                                kwsEngine.reset();
                             }
+                        } else if (read == 0) {
+                            audioRecordZeroReadCount++;
+                            zeroReadStreak++;
+                            if (zeroReadStreak >= 50) {
+                                audioRecordHealthy = false;
+                                lastAudioRecordError = "AudioRecord liên tục trả về 0 (không có frame âm thanh trong khoảng 1 giây).";
+                                AdaptiveVoiceDiagnosticProbe.recordTransition(AdaptiveVoiceDiagnosticProbe.MODE_ERROR, lastAudioRecordError);
+                                break;
+                            }
+                            try { Thread.sleep(20); } catch (InterruptedException interrupted) { break; }
                         } else if (read < 0) {
+                            audioRecordReadErrorCount++;
                             audioRecordHealthy = false;
                             lastAudioRecordError = "Lỗi đọc luồng AudioRecord (code=" + read + ").";
                             AdaptiveVoiceDiagnosticProbe.recordTransition(

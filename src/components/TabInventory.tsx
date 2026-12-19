@@ -10,6 +10,7 @@ interface TabInventoryProps {
   inventory: InventoryItem[];
   orders: Order[];
   onAddItem: (item: Omit<InventoryItem, 'id' | 'createdAt'>) => void;
+  onUpdateItem: (id: string, item: Omit<InventoryItem, 'id' | 'createdAt'>) => void;
   onDeleteItem: (id: string) => void;
   onQuickCreateOrder: (item: InventoryItem) => void;
   onSpeakAction: (text: string) => void;
@@ -34,6 +35,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   inventory,
   orders,
   onAddItem,
+  onUpdateItem,
   onDeleteItem,
   onQuickCreateOrder,
   onSpeakAction,
@@ -48,6 +50,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   const [warranty, setWarranty] = useState('');
   const [mediaError, setMediaError] = useState('');
   const [search, setSearch] = useState('');
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
 
   const learnedTemplates = useMemo<LearnedMachineTemplate[]>(() => {
     const map = new Map<string, LearnedMachineTemplate>();
@@ -171,21 +174,22 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const numericPrice = parseMoneyInput(priceDisplay);
-    if (!name.trim() || numericPrice <= 0) return;
-    onAddItem({
-      name: name.trim(),
-      price: numericPrice,
-      stock: Math.max(1, parseInt(stock, 10) || 1),
-      imageUrl: imageUrls[0] || undefined,
-      imageUrls: imageUrls.length ? imageUrls : undefined,
-      videoUrl: videoUrl || undefined,
-      productionYear: productionYear.trim() || undefined,
-      warranty: warranty.trim() || undefined,
-      condition: condition.trim() || undefined,
-    });
+  const handleEditItem = (item: InventoryItem) => {
+    setEditingItemId(item.id);
+    setName(item.name || '');
+    setPriceDisplay(formatMoneyInput(item.price || 0));
+    setStock(String(Math.max(1, item.stock || 1)));
+    setCondition(item.condition || '');
+    setImageUrls(item.imageUrls?.length ? item.imageUrls : item.imageUrl ? [item.imageUrl] : []);
+    setVideoUrl(item.videoUrl || '');
+    setProductionYear(item.productionYear || '');
+    setWarranty(item.warranty || '');
+    setMediaError('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const resetInventoryForm = () => {
+    setEditingItemId(null);
     setName('');
     setPriceDisplay('0');
     setStock('1');
@@ -195,6 +199,30 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     setProductionYear('');
     setWarranty('');
     setMediaError('');
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const numericPrice = parseMoneyInput(priceDisplay);
+    if (!name.trim() || numericPrice <= 0) return;
+    const payload = {
+      name: name.trim(),
+      price: numericPrice,
+      stock: Math.max(1, parseInt(stock, 10) || 1),
+      imageUrl: imageUrls[0] || undefined,
+      imageUrls: imageUrls.length ? imageUrls : undefined,
+      videoUrl: videoUrl || undefined,
+      productionYear: productionYear.trim() || undefined,
+      warranty: warranty.trim() || undefined,
+      condition: condition.trim() || undefined,
+    };
+    if (editingItemId) {
+      onUpdateItem(editingItemId, payload);
+      onSpeakAction(`Đã cập nhật máy ${payload.name}`);
+    } else {
+      onAddItem(payload);
+    }
+    resetInventoryForm();
   };
 
   const filtered = inventory.filter(
@@ -212,7 +240,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
         <div className="flex items-center gap-3">
           <Icon3D name="inventory" size={48} />
           <div>
-            <h2 className="text-lg font-extrabold">Thêm máy vào kho</h2>
+            <h2 className="text-lg font-extrabold">{editingItemId ? 'Sửa thông tin máy trong kho' : 'Thêm máy vào kho'}</h2>
             <p className="text-xs app-text-muted">Lưu máy ngành giày da, ba lô, túi xách để tạo đơn nhanh.</p>
           </div>
         </div>
@@ -361,8 +389,13 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           className="btn-glass-3d w-full min-h-[48px] px-4 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer"
         >
           <Icon3D name="save" size={28} />
-          <span>Lưu máy vào kho</span>
+          <span>{editingItemId ? 'Lưu thay đổi' : 'Lưu máy vào kho'}</span>
         </button>
+        {editingItemId && (
+          <button type="button" onClick={resetInventoryForm} className="btn-glass-secondary w-full min-h-[44px] px-4 text-sm font-bold">
+            Hủy sửa
+          </button>
+        )}
       </form>
 
       {/* Inventory Grid */}
@@ -446,6 +479,15 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                     >
                       <Icon3D name="orders" size={28} />
                       <span>Tạo đơn ngay</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleEditItem(item)}
+                      aria-label={`Sửa ${item.name}`}
+                      title={`Sửa ${item.name}`}
+                      className="btn-glass-secondary min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer"
+                    >
+                      <Icon3D name="edit" size={28} />
                     </button>
                     <button
                       type="button"

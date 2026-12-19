@@ -63,6 +63,12 @@ public final class OfflineKwsEngine {
     private volatile String engineDetail = "uninitialized";
     private volatile String statusReason = "Chưa khởi tạo mô hình nhận diện từ khóa offline.";
     private volatile String activeGrammarKey = "";
+    private volatile long audioFramesFed = 0L;
+    private volatile long recognitionResults = 0L;
+    private volatile long wakeMatches = 0L;
+    private volatile long feedErrors = 0L;
+    private volatile String lastHypothesis = "";
+    private volatile String lastFeedError = "";
 
     private OfflineKwsEngine() {}
 
@@ -194,10 +200,8 @@ public final class OfflineKwsEngine {
         phrases.add("ok trợ lý");
         phrases.add("ô kê trợ lý");
         phrases.add("okê trợ lý");
-        phrases.add("trợ lý");
         phrases.add("hey vĩ lương");
         phrases.add("hây vĩ lương");
-        phrases.add("vĩ lương");
         phrases.add("vĩ lương ơi");
         phrases.add("chào vĩ lương");
         if (customWakeKey != null && customWakeKey.length() >= 2) {
@@ -216,6 +220,7 @@ public final class OfflineKwsEngine {
             return new KwsMatchResult(false, "", "");
         }
         try {
+            audioFramesFed++;
             boolean utteranceDone = recognizer.acceptWaveForm(pcm, length);
             String jsonRaw = utteranceDone ? recognizer.getResult() : recognizer.getPartialResult();
             String field = utteranceDone ? "text" : "partial";
@@ -223,7 +228,18 @@ public final class OfflineKwsEngine {
             if (hypothesis.isEmpty()) {
                 return new KwsMatchResult(false, "", "");
             }
+            recognitionResults++;
+            lastHypothesis = hypothesis;
+            lastFeedError = "";
+
+            // Partial hypotheses are unstable: a temporary "ok tro ly" may later
+            // become "ok tro ly oi" or an unrelated sentence. Only confirm the wake
+            // phrase after Vosk closes the utterance and returns its final transcript.
+            if (!utteranceDone) {
+                return new KwsMatchResult(false, hypothesis, "");
+            }
             if (matchesOfflineWakePhrase(hypothesis, customWakeWord)) {
+                wakeMatches++;
                 String rem = AiForegroundService.extractAfterWakeWord(hypothesis);
                 try {
                     recognizer.reset();
@@ -232,9 +248,27 @@ public final class OfflineKwsEngine {
                 return new KwsMatchResult(true, hypothesis, rem);
             }
         } catch (Throwable t) {
-            Log.w(TAG, "OfflineKws feedAudio error: " + safeMsg(t));
+            feedErrors++;
+            lastFeedError = safeMsg(t);
+            Log.w(TAG, "OfflineKws feedAudio error: " + lastFeedError);
         }
         return new KwsMatchResult(false, "", "");
+    }
+
+    public JSONObject getDiagnosticsJson() {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("available", isAvailable());
+            out.put("engineDetail", engineDetail);
+            out.put("statusReason", statusReason);
+            out.put("audioFramesFed", audioFramesFed);
+            out.put("recognitionResults", recognitionResults);
+            out.put("wakeMatches", wakeMatches);
+            out.put("feedErrors", feedErrors);
+            out.put("lastHypothesis", lastHypothesis);
+            out.put("lastFeedError", lastFeedError);
+        } catch (Exception ignored) {}
+        return out;
     }
 
     public synchronized void reset() {
@@ -266,37 +300,30 @@ public final class OfflineKwsEngine {
 
     public static boolean matchesOfflineWakePhrase(String hypothesis, String customWakeWord) {
         if (hypothesis == null || hypothesis.trim().isEmpty()) return false;
+
+        // Wake phrases must begin at a token boundary at the start of the transcript.
+        // A substring search such as contains("ok tro ly") can mistake the tail of an
+        // ordinary word (for example, "...smoke tro ly") for the configured wake phrase.
+        // Reuse the single authoritative matcher so Vosk and Android fallback agree.
         if (AiForegroundService.isExactWakeWord(hypothesis)) {
             return true;
         }
+
         String norm = stripAccentsLower(hypothesis)
             .replaceAll("[,.!?;:]+", " ")
             .replaceAll("\\s+", " ")
             .trim();
-        if (norm.isEmpty()) return false;
-
-        // Reject explicit "ok tro ly oi" just like AiForegroundService does
+        // Keep the previously rejected politeness suffix rejected even for a custom
+        // wake phrase that is otherwise a prefix match.
         if (norm.equals("ok tro ly oi") || norm.startsWith("ok tro ly oi ")) {
             return false;
         }
-
-        // Vietnamese phonetic spellings of "OK" emitted by Vietnamese acoustic models
-        if (norm.contains("o ke tro ly")
-            || norm.contains("oke tro ly")
-            || norm.contains("o ky tro ly")
-            || norm.contains("ok tro ly")
-            || norm.contains("hey vi luong")
-            || norm.contains("hay vi luong")
-            || norm.contains("chao vi luong")
-            || norm.contains("vi luong oi")) {
-            return true;
-        }
-
-        // The recognizer transcript is accent-stripped above. Normalize the configured
-        // phrase the same way; otherwise custom Vietnamese wake words containing ă/â/ê/ô/ơ/ư
-        // or tone marks can never match even when Vosk recognized them correctly.
-        String customNorm = stripAccentsLower(normalizeWakeKey(customWakeWord));
-        return customNorm.length() >= 2 && norm.contains(customNorm);
+        String customNorm = stripAccentsLower(normalizeWakeKey(customWakeWord))
+            .replaceAll("[,.!?;:]+", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
+        return customNorm.length() >= 2
+            && (norm.equals(customNorm) || norm.startsWith(customNorm + " "));
     }
 
     private static String extractJsonField(String jsonRaw, String field) {
@@ -332,7 +359,13 @@ public final class OfflineKwsEngine {
         if (targetDir.exists() && installedVersionFile.exists()) {
             String installedVersion = readFileText(installedVersionFile);
             File amMdl = new File(targetDir, "am/final.mdl");
-            if (expectedVersion.equals(installedVersion) && amMdl.exists() && amMdl.length() > 1000L) {
+            File graph = new File(targetDir, "graph/HCLr.fst");
+            File mfcc = new File(targetDir, "conf/mfcc.conf");
+            File cmvn = new File(targetDir, "ivector/global_cmvn.stats");
+            if (expectedVersion.equals(installedVersion)
+                && amMdl.isFile() && amMdl.length() > 1000L
+                && graph.isFile() && graph.length() > 100L
+                && mfcc.isFile() && cmvn.isFile()) {
                 return;
             }
         }

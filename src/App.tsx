@@ -45,6 +45,7 @@ import {
   isSensitiveBusinessQuery,
 } from './components/FloatingAssistantBubble';
 import {
+  detectLocalIntent,
   fetchDetailedRainForecast,
   requestAecMicrophone,
   setCustomWakeWordRuntime,
@@ -289,6 +290,22 @@ function loadNotificationsWithMigration(): NotificationItem[] {
   });
 }
 
+
+// Only allow unambiguous media-playback requests while the device is locked.
+// Business data, messaging, calls, settings, and other assistant actions remain gated.
+function isSafeLockScreenMusicCommand(rawText: string): boolean {
+  const normalized = stripAccentsLower(String(rawText || ''))
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return false;
+
+  const hasPlaybackVerb = /\b(phat|mo|bat|nghe|cho nghe|moi nghe)\b/.test(normalized);
+  const hasMusicTarget =
+    /\b(nhac|bai hat|bai nhac|ca khuc|song|music|spotify|youtube|nhac online)\b/.test(normalized);
+  return hasPlaybackVerb && hasMusicTarget;
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>(() => {
     try {
@@ -315,6 +332,7 @@ export default function App() {
   );
 
   const [showMiniBrowser, setShowMiniBrowser] = useState(true);
+  const [showWebMediaPlayer, setShowWebMediaPlayer] = useState(false);
   const miniBrowserRef = useRef<AssistantMiniBrowserHandle | null>(null);
   const [activeEmbed, setActiveEmbed] = useState<ActiveEmbedState | null>(null);
 
@@ -541,6 +559,18 @@ export default function App() {
     target: HTMLElement | null;
   }>({ active: false, handled: false, locked: 'none', startX: 0, startY: 0, lastX: 0, target: null });
 
+  const swipeRafRef = useRef<number | null>(null);
+  const pendingSwipeDxRef = useRef(0);
+  const applySwipeTransform = (dx: number) => {
+    const currIdx = tabs.findIndex((t) => t.id === activeTabRef.current);
+    const atStartEdge = currIdx <= 0 && dx > 0;
+    const atEndEdge = currIdx >= tabs.length - 1 && dx < 0;
+    const damp = atStartEdge || atEndEdge ? 0.14 : 0.34;
+    const clamped = Math.max(-38, Math.min(38, dx * damp));
+    const main = mainScrollRef.current;
+    if (main) main.style.transform = `translate3d(${clamped}px, 0, 0)`;
+  };
+
   const TAB_SWIPE_THRESHOLD_PX = 64;
   const SYSTEM_EDGE_GUARD_PX = 24;
 
@@ -592,11 +622,21 @@ export default function App() {
     swipeTouchRef.current.active = false;
     swipeTouchRef.current.locked = 'none';
     swipeTouchRef.current.target = null;
+    if (swipeRafRef.current !== null) {
+      window.cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
     const main = mainScrollRef.current;
     if (main) {
-      main.style.transform = '';
-      main.style.transition = '';
-      main.style.willChange = '';
+      main.style.transition = 'transform 150ms cubic-bezier(0.2, 0.75, 0.25, 1)';
+      main.style.transform = 'translate3d(0, 0, 0)';
+      window.setTimeout(() => {
+        if (!swipeTouchRef.current.active && mainScrollRef.current === main) {
+          main.style.transition = '';
+          main.style.transform = '';
+          main.style.willChange = '';
+        }
+      }, 170);
     }
   };
 
@@ -643,10 +683,6 @@ export default function App() {
       resetSwipeGesture();
       return;
     }
-    if (mainScrollRef.current) {
-      mainScrollRef.current.style.transition = 'none';
-      mainScrollRef.current.style.willChange = 'transform';
-    }
     swipeTouchRef.current = {
       active: true,
       handled: false,
@@ -672,29 +708,31 @@ export default function App() {
           return;
         }
         s.locked = 'x';
+        const main = mainScrollRef.current;
+        if (main) {
+          main.style.transition = 'none';
+          main.style.willChange = 'transform';
+        }
       } else {
         s.locked = 'y';
         s.active = false;
-        const main = mainScrollRef.current;
-        if (main) {
-          main.style.transform = '';
-          main.style.transition = '';
-          main.style.willChange = '';
-        }
         return;
       }
     }
     if (s.locked !== 'x') return;
     s.lastX = touch.clientX;
-    const currIdx = tabs.findIndex((t) => t.id === activeTabRef.current);
-    const atStartEdge = currIdx <= 0 && dx > 0;
-    const atEndEdge = currIdx >= tabs.length - 1 && dx < 0;
-    const damp = atStartEdge || atEndEdge ? 0.14 : 0.34;
-    const clamped = Math.max(-38, Math.min(38, dx * damp));
-    // Update the compositor transform directly. Avoid React state updates on every
-    // touchmove, which rerender the entire business dashboard and cause swipe jank.
-    const main = mainScrollRef.current;
-    if (main) main.style.transform = `translate3d(${clamped.toFixed(1)}px, 0, 0)`;
+    pendingSwipeDxRef.current = dx;
+    // Coalesce high-frequency touch events to one compositor update per display frame.
+    // This avoids redundant style writes when the panel reports more events than the
+    // display can present (especially on 120 Hz panels).
+    if (swipeRafRef.current === null) {
+      swipeRafRef.current = window.requestAnimationFrame(() => {
+        swipeRafRef.current = null;
+        if (swipeTouchRef.current.active && swipeTouchRef.current.locked === 'x') {
+          applySwipeTransform(pendingSwipeDxRef.current);
+        }
+      });
+    }
   };
 
   const handleMainTouchEnd = () => {
@@ -706,11 +744,21 @@ export default function App() {
     s.active = false;
     s.locked = 'none';
     s.target = null;
+    if (swipeRafRef.current !== null) {
+      window.cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
     const main = mainScrollRef.current;
     if (main) {
-      main.style.transform = '';
-      main.style.transition = '';
-      main.style.willChange = '';
+      main.style.transition = 'transform 150ms cubic-bezier(0.2, 0.75, 0.25, 1)';
+      main.style.transform = 'translate3d(0, 0, 0)';
+      window.setTimeout(() => {
+        if (!swipeTouchRef.current.active && mainScrollRef.current === main) {
+          main.style.transition = '';
+          main.style.transform = '';
+          main.style.willChange = '';
+        }
+      }, 170);
     }
 
     if (!wasActive || !wasLockedX || alreadyHandled) return;
@@ -754,6 +802,24 @@ export default function App() {
   useEffect(() => () => {
     if (webNavIdleTimerRef.current !== null) window.clearTimeout(webNavIdleTimerRef.current);
   }, []);
+
+  useEffect(() => {
+    const onNativeWebTabSwipe = (event: Event) => {
+      const detail = (event as CustomEvent<{ direction?: 'next' | 'previous' }>).detail;
+      if (activeTabRef.current !== 'web' || (detail?.direction !== 'next' && detail?.direction !== 'previous')) return;
+      const currentIndex = tabs.findIndex((tab) => tab.id === activeTabRef.current);
+      if (currentIndex < 0) return;
+      const nextIndex = detail.direction === 'next'
+        ? Math.min(tabs.length - 1, currentIndex + 1)
+        : Math.max(0, currentIndex - 1);
+      if (nextIndex === currentIndex) return;
+      setTabSlideDir(detail.direction === 'next' ? 'left' : 'right');
+      handleSelectTab(tabs[nextIndex].id);
+      window.setTimeout(() => setTabSlideDir(null), 240);
+    };
+    window.addEventListener('vl-native-web-tab-swipe', onNativeWebTabSwipe);
+    return () => window.removeEventListener('vl-native-web-tab-swipe', onNativeWebTabSwipe);
+  }, [tabs]);
 
   const handleSelectTab = (tabId: TabId) => {
     const prevTab = activeTabRef.current;
@@ -1353,7 +1419,7 @@ export default function App() {
   // Sync native Android NotificationReaderService TTS config (including speechRate, custom voice/pitch & DND toggle) after hydration
   useEffect(() => {
     const ttsEnabledForNotifs =
-      settings.assistantEnabled && (settings.notificationReadMode || 'selected') !== 'off';
+      settings.notificationReadingEnabled !== false && (settings.notificationReadMode || 'selected') !== 'off';
     const speechRate = settings.speechRate ?? 1.0;
     const shareRate = settings.shareSpeechRateWithNotifications !== false;
     const readDuringDnd = Boolean(settings.readNotificationsDuringDnd);
@@ -1389,7 +1455,7 @@ export default function App() {
   }, [
     appReady,
     assistantVolumeHydrated,
-    settings.assistantEnabled,
+    settings.notificationReadingEnabled,
     settings.notificationReadMode,
     settings.assistantVolume,
     settings.voicePersona,
@@ -1548,6 +1614,7 @@ export default function App() {
           !pocketPausedRef.current &&
           (!locked || s.lockScreenAssistantEnabled !== false);
         if (payload?.wakeWordDetected && allowWakeNow) {
+          if (!locked) handleSelectTab('assistant');
           const rem = typeof payload?.remainder === 'string' ? payload.remainder.trim() : '';
           setWakeTestRemainder(rem || undefined);
           // Native AudioCoordinator has already spoken “Có tôi đây” and emits this event after TTS ends.
@@ -1565,6 +1632,7 @@ export default function App() {
         const sessionId = Number(payload?.sessionId || 0);
         const locked = Boolean(payload?.isLocked);
         if (!cmd) return;
+        if (!locked) handleSelectTab('assistant');
         if (sessionId > 0) {
           nativeAcknowledgeVoiceCommand(sessionId);
           setActiveNativeBubbleSession(sessionId);
@@ -1573,6 +1641,26 @@ export default function App() {
         setIsScreenLocked(locked);
 
         if (locked) {
+          // Route the requested device controls and non-sending UI actions to the
+          // existing assistant handler. Android keeps its own keyguard / consent
+          // controls in place; this does not send SMS or place calls automatically.
+          const lockScreenIntent = detectLocalIntent(cmd, []);
+          const canRunWhileLocked =
+            lockScreenIntent?.kind === 'device_control' ||
+            lockScreenIntent?.kind === 'open_app' ||
+            lockScreenIntent?.kind === 'send_message';
+          if (canRunWhileLocked) {
+            setPendingAssistantCommand(cmd);
+            setActiveTab('assistant');
+            return;
+          }
+
+          if (isSafeLockScreenMusicCommand(cmd)) {
+            setPendingAssistantCommand(cmd);
+            setActiveTab('assistant');
+            return;
+          }
+
           if (!isSensitiveBusinessQuery(cmd)) {
             const safeReply = getSafeLockScreenAnswer(cmd);
             if (safeReply) {
@@ -3588,7 +3676,7 @@ export default function App() {
     const shouldSpeak =
       !opts?.skipJsTts &&
       !proactiveSilentMode &&
-      settings.assistantEnabled &&
+      settings.notificationReadingEnabled !== false &&
       readMode !== 'off' &&
       (readMode === 'all' ||
         (readMode === 'selected' && isSelectedApp()) ||
@@ -3608,7 +3696,7 @@ export default function App() {
           speakVietnamese(speechText, {
             volume: settingsRef.current.assistantVolume,
             persona: settingsRef.current.voicePersona,
-            enabled: settingsRef.current.assistantEnabled,
+            enabled: settingsRef.current.notificationReadingEnabled !== false,
             interrupt: false,
             channel: 'notification',
           });
@@ -4038,6 +4126,14 @@ export default function App() {
                   message: `Đã lưu máy ${item.name} vào kho`,
                 });
               }}
+              onUpdateItem={(id, item) => {
+                setInventory((prev) => prev.map((entry) => entry.id === id ? { ...entry, ...item } : entry));
+                dispatchActionTtsEvent('save', {
+                  entity: 'kho máy',
+                  label: item.name,
+                  message: `Đã cập nhật thông tin máy ${item.name} trong kho`,
+                });
+              }}
               onDeleteItem={(id) => {
                 const targetItem = inventory.find((i) => i.id === id);
                 setInventory((prev) => prev.filter((i) => i.id !== id));
@@ -4083,6 +4179,7 @@ export default function App() {
               handleSelectTab('orders');
             }}
             onEditOrder={(ord) => handleEditOrderFromList(ord)}
+            onDeleteOrder={handleDeleteOrder}
             onSpeakAction={speakAction}
             onSyncCustomerCalendar={async (customer, options) => {
               const cPhone = normalizeVNPhone(customer.phone || '');
@@ -4254,6 +4351,7 @@ export default function App() {
               miniBrowserRef={miniBrowserRef}
               activeEmbed={activeEmbed}
               onSetActiveEmbed={setActiveEmbed}
+              onSetWebMediaPlayerVisible={setShowWebMediaPlayer}
               onAddMessage={(msg) => setMessages((prev) => [...prev, msg])}
               onClearChat={() => setMessages([])}
               onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
@@ -4309,6 +4407,7 @@ export default function App() {
               miniBrowserRef={miniBrowserRef}
               activeEmbed={activeEmbed}
               onSetActiveEmbed={setActiveEmbed}
+              showMediaPlayer={showWebMediaPlayer}
               bottomNavHidden={webNavHidden}
               onUserScroll={handleWebContentScroll}
             />
