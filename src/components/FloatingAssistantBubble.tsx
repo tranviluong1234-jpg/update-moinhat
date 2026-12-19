@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
-import { Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
 import { TabId } from '../types/app';
 import {
   attachDoubleShakeListener,
@@ -20,6 +20,7 @@ import {
   getBrowserSpeechRecCtor,
   getBridge,
   isNativeAndroid,
+  nativeStopAssistantSpeechOnly,
 } from '../utils/capacitorBridge';
 import { audioTaskManager } from '../services/audioTaskManager';
 import { Icon3D } from './Icon3D';
@@ -195,6 +196,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   const [sessionActive, setSessionActive] = useState(false);
   const [bubbleHiddenByUser, setBubbleHiddenByUser] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [quickPanelCollapsed, setQuickPanelCollapsed] = useState(false);
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState('');
   const [manualText, setManualText] = useState('');
@@ -369,6 +371,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   const getSpeechRecCtor = () => createUnifiedSpeechRecCtor();
 
   const stopListening = (preserveInactivityTimer = false) => {
+    void nativeStopAssistantSpeechOnly();
     if (!preserveInactivityTimer && silenceTimerRef.current) {
       window.clearTimeout(silenceTimerRef.current);
       silenceTimerRef.current = null;
@@ -394,6 +397,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     sessionActiveRef.current = false;
     setSessionActive(false);
     setQuickOpen(false);
+    setQuickPanelCollapsed(false);
     setBubbleHiddenByUser(true);
     setTranscript('');
     setManualText('');
@@ -408,6 +412,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     sessionActiveRef.current = false;
     setSessionActive(false);
     setQuickOpen(false);
+    setQuickPanelCollapsed(false);
     if (options?.hideBubble) {
       setBubbleHiddenByUser(true);
     }
@@ -505,6 +510,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
     sessionActiveRef.current = true;
     setSessionActive(true);
     if (!(isScreenLocked && lockScreenEnabled)) {
+      setQuickPanelCollapsed(false);
       setQuickOpen(true);
     } else {
       getBridge()?.showLockScreenOverlay?.({ visible: true }).catch(() => {});
@@ -1049,10 +1055,24 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
         </div>
       )}
 
-      {/* Quick Liquid Glass Voice Command Overlay */}
+      {/* Compact, non-modal quick assistant panel. The rest of the app remains touchable. */}
       {quickOpen && sessionActive && !isScreenLocked && (
-        <div className="fixed inset-0 z-50 bg-slate-950/45 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-md app-card p-5 space-y-4 text-center relative overflow-hidden">
+        <div className="fixed inset-x-3 bottom-[max(18px,env(safe-area-inset-bottom))] z-[90] flex justify-end items-end pointer-events-none">
+          {quickPanelCollapsed ? (
+            <div className="pointer-events-auto app-card rounded-full px-3 py-2 flex items-center gap-2 shadow-2xl max-w-[min(92vw,360px)]">
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${listening ? 'bg-emerald-500 animate-pulse' : 'bg-violet-500'}`} />
+              <span className="text-[11px] font-extrabold truncate">
+                {listening ? 'Trợ lý đang nghe' : backgroundEnabled ? 'Đang chờ OK Trợ lý' : 'Trợ lý sẵn sàng'}
+              </span>
+              <button type="button" onClick={() => setQuickPanelCollapsed(false)} aria-label="Mở bảng trợ lý" className="btn-glass-secondary w-8 h-8 rounded-full flex items-center justify-center">
+                <ChevronUp className="w-4 h-4" />
+              </button>
+              <button type="button" onClick={() => endAssistantSession()} aria-label="Đóng trợ lý" className="btn-glass-secondary w-8 h-8 rounded-full flex items-center justify-center">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+          <div className="pointer-events-auto w-full max-w-md max-h-[82dvh] overflow-y-auto app-card p-5 space-y-4 text-center relative shadow-2xl">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-extrabold px-2.5 py-1 rounded-xl bg-violet-500/20 border border-white/60">
                 {backgroundEnabled ? 'Chế độ OK Trợ lý nền đang bật' : 'Nghe lệnh nhanh'}
@@ -1070,12 +1090,21 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
                 </button>
                 <button
                   type="button"
+                  onClick={() => setQuickPanelCollapsed(true)}
+                  aria-label="Thu gọn về bong bóng"
+                  title="Thu gọn về bong bóng"
+                  className="btn-glass-secondary w-8 h-8 rounded-full flex items-center justify-center cursor-pointer"
+                >
+                  <ChevronDown className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => endAssistantSession()}
                   aria-label="Đóng bảng nghe nhanh"
                   className="btn-glass-secondary px-2.5 py-1 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
-                  <span>Đóng</span>
+                  <span>× Đóng</span>
                 </button>
               </div>
             </div>
@@ -1092,6 +1121,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
 
               <button
                 type="button"
+                aria-label={listening ? 'Dừng nghe' : 'Bắt đầu nghe'}
                 onClick={() => {
                   if (listening) {
                     stopListening(true);
@@ -1100,13 +1130,19 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
                     startQuickListen({ wakeWordDetected: true });
                   }
                 }}
-                className={`relative z-10 w-24 h-24 rounded-full bubble-3d-purple text-white flex flex-col items-center justify-center shadow-2xl cursor-pointer transition-transform ${
-                  listening ? 'scale-105 ring-4 ring-white/80' : ''
+                className={`group relative z-10 w-28 h-28 rounded-full border border-white/80 text-white flex flex-col items-center justify-center cursor-pointer transition-transform duration-300 shadow-[0_14px_40px_rgba(31,41,55,0.3)] bg-[radial-gradient(circle_at_34%_26%,rgba(186,230,253,0.98),rgba(99,102,241,0.96)_38%,rgba(49,46,129,0.99)_78%)] ${
+                  listening ? 'scale-105 ring-4 ring-cyan-200/80' : 'hover:scale-[1.03]'
                 }`}
               >
-                <Icon3D name="mic" size={36} />
-                <span className="text-[10px] font-extrabold mt-0.5">
-                  {listening ? 'Dừng nghe' : 'Chạm nói'}
+                <span className="absolute -inset-2 rounded-full border border-cyan-200/50 animate-pulse pointer-events-none" />
+                <span className="absolute -top-2 left-3 text-lg text-cyan-100 animate-bounce pointer-events-none">♪</span>
+                <span className="absolute -right-2 bottom-3 text-base text-indigo-100 animate-pulse pointer-events-none">♫</span>
+                <span className="absolute inset-2 rounded-full border border-white/25 pointer-events-none" />
+                <span className="relative z-10 drop-shadow-[0_2px_5px_rgba(15,23,42,0.65)]">
+                  <Icon3D name="mic" size={34} />
+                </span>
+                <span className="relative z-10 text-[9px] font-black tracking-[0.12em] mt-1 drop-shadow-[0_1px_4px_rgba(15,23,42,0.8)]">
+                  {listening ? 'DỪNG NGHE' : 'CHẠM NÓI'}
                 </span>
               </button>
             </div>
@@ -1181,6 +1217,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
               </button>
             </div>
           </div>
+          )}
         </div>
       )}
     </>

@@ -11,6 +11,7 @@ import {
 } from '../services/audioTaskManager';
 
 export interface InstalledAppInfo {
+  profileId?: string;
   packageName: string;
   name: string;
   isSystem: boolean;

@@ -514,6 +514,7 @@ export default function App() {
   const lastStormSpokenSigRef = useRef<string>('');
   const dismissedStormSigRef = useRef<string>('');
   const stormAutoRepeatCountRef = useRef<number>(0);
+  const lastFishingAlertDayRef = useRef<string>('');
   const settingsRef = useRef<AppSettings>(settings);
   settingsRef.current = settings;
   const mainScrollRef = useRef<HTMLElement>(null);
@@ -2508,9 +2509,10 @@ export default function App() {
       return;
     }
 
+    const fishingSummary = forecast.fishing?.alertMessage ? ` ${forecast.fishing.alertMessage}` : '';
     const safeSummaryLine = forecast.isHeavyRainOrStorm
       ? forecast.speechMessage
-      : `Thời tiết tại ${forecast.city} hiện là ${forecast.tempC} độ, ${forecast.condition}, độ ẩm ${forecast.humidity} phần trăm, gió ${forecast.windKmh} kilômét giờ. Hiện chưa ghi nhận mưa to hay dông bão trong 24 giờ tới.`;
+      : `Thời tiết tại ${forecast.city} hiện là ${forecast.tempC} độ, ${forecast.condition}, độ ẩm ${forecast.humidity} phần trăm, gió ${forecast.windKmh} kilômét giờ. Hiện chưa ghi nhận mưa to hay dông bão trong 24 giờ tới.${fishingSummary}`;
 
     setWeather({
       city: forecast.city,
@@ -2521,11 +2523,18 @@ export default function App() {
       willRainSoon: forecast.isHeavyRainOrStorm,
       summary: `${forecast.isHeavyRainOrStorm
         ? forecast.speechMessage
-        : `Chưa có cảnh báo mưa bão tại ${forecast.city}. ${forecast.condition}, ${forecast.tempC}°C. Nguồn: ${forecast.sourceName || 'Open-Meteo'}.${forecast.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh trực tiếp.' : ''}`}`,
+        : `Chưa có cảnh báo mưa bão tại ${forecast.city}. ${forecast.condition}, ${forecast.tempC}°C.${fishingSummary} Nguồn: ${forecast.sourceName || 'Open-Meteo'}.${forecast.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh trực tiếp.' : ''}`}`,
       checkedAt: new Date().toISOString(),
       fromCache: forecast.fromCache,
       dataNote: forecast.fromCache ? 'Dữ liệu đã lưu ngoại tuyến; chưa xác minh mới nhất.' : undefined,
       sourceName: forecast.sourceName,
+      officialAlerts: forecast.officialAlerts?.map((alert) => ({
+        headline: alert.headline,
+        severity: alert.severity,
+        area: alert.area,
+        expiresAt: alert.expiresAt,
+      })),
+      fishing: forecast.fishing,
     });
 
     if (forecast.isHeavyRainOrStorm) {
@@ -2575,6 +2584,22 @@ export default function App() {
           enabled: settings.assistantEnabled && settings.assistantReadAloud !== false,
           interrupt: true,
         });
+      } else if (
+        enabled && !forecast.fromCache && !forecast.isHeavyRainOrStorm
+        && (forecast.fishing?.score ?? 0) >= 85
+        && forecast.fishing?.alertMessage
+      ) {
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+        if (lastFishingAlertDayRef.current !== `${forecast.city}|${today}`) {
+          lastFishingAlertDayRef.current = `${forecast.city}|${today}`;
+          speakVietnamese(forecast.fishing.alertMessage, {
+            volume: settings.assistantVolume,
+            persona: settings.voicePersona,
+            enabled: settings.assistantEnabled && settings.assistantReadAloud !== false,
+            interrupt: false,
+            isAlert: true,
+          });
+        }
       }
     }
   };

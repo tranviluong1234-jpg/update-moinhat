@@ -436,6 +436,11 @@ public class MainActivity extends BridgeActivity {
         }
         ViLuongBridgePlugin.emitDeviceLockStateChanged(lockedNow);
         ViLuongBridgePlugin.emitPermissionsMayHaveChanged();
+        if (!lockedNow) {
+            // A YouTube command received while keyguard was active is resumed from this
+            // foreground Activity, avoiding a background startActivity that OEMs may drop.
+            uiHandler.postDelayed(() -> ViLuongBridgePlugin.launchPendingYouTubeMediaIfUnlocked(this), 300L);
+        }
         try {
             AudioCoordinator.getInstance(this).setAppInForeground(true);
         } catch (Exception ignored) {
@@ -489,6 +494,11 @@ public class MainActivity extends BridgeActivity {
         super.onWindowFocusChanged(hasFocus);
         if (hasFocus) {
             reapplySavedSystemBarAppearance();
+            if (!isKeyguardCurrentlyLocked()) {
+                // Some OEM lock-screen dismissals return focus without a fresh onResume.
+                // Pending preference is cleared before launch, so this is safe alongside onResume.
+                uiHandler.postDelayed(() -> ViLuongBridgePlugin.launchPendingYouTubeMediaIfUnlocked(this), 300L);
+            }
         }
     }
 

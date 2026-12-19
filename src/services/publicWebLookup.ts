@@ -685,22 +685,29 @@ export function buildLotteryTtsSummary(
   drawDate: string,
   prizes: Array<{ label: string; numbers: string[] }>
 ): string {
-  const db = prizes.find((p) => p.label.toLowerCase().includes('đặc biệt'));
-  const g1 = prizes.find((p) => p.label.toLowerCase().includes('nhất'));
-  const g8 = prizes.find((p) => p.label.toLowerCase().includes('tám'));
-  const highlights: string[] = [];
-  if (db) highlights.push(`${db.label}: ${db.numbers.join(', ')}`);
-  if (g1) highlights.push(`${g1.label}: ${g1.numbers.join(', ')}`);
-  if (g8) highlights.push(`${g8.label}: ${g8.numbers.join(', ')}`);
-  if (highlights.length === 0) {
-    highlights.push(
-      ...prizes.slice(0, 3).map((p) => `${p.label}: ${p.numbers.join(', ')}`)
-    );
-  }
-  return sanitizeTextForTts(
-    `Kết quả xổ số đài ${stationName} ${drawDate}. ${highlights.join('. ')}. Anh có muốn xem thêm đài khác không ạ?`,
-    360
-  );
+  // Read every prize in the source order. The previous implementation selected
+  // only DB/G1/G8 (or the first three prizes) and then truncated the whole utterance.
+  const prizeRank = (label: string): number => {
+    const normalized = normalizeLookupAccents(label.toLocaleLowerCase('vi-VN'));
+    if (/dac biet|\bdb\b/.test(normalized)) return 0;
+    const wordRanks: Record<string, number> = {
+      nhat: 1, nhi: 2, ba: 3, tu: 4, nam: 5, sau: 6, bay: 7, tam: 8,
+    };
+    const match = normalized.match(/(?:giai|g)\s*(nhat|nhi|ba|tu|nam|sau|bay|tam|[1-8])\b/)
+      || normalized.match(/\b(nhat|nhi|ba|tu|nam|sau|bay|tam)\b/);
+    if (!match) return 99;
+    return wordRanks[match[1]] || Number(match[1]) || 99;
+  };
+  const orderedPrizes = prizes
+    .map((prize, index) => ({ prize, index }))
+    .filter(({ prize }) => prize && typeof prize.label === 'string' && Array.isArray(prize.numbers) && prize.numbers.length > 0)
+    .sort((a, b) => prizeRank(a.prize.label) - prizeRank(b.prize.label) || a.index - b.index)
+    .map(({ prize }) => `${prize.label}: ${prize.numbers.filter((n) => /^\d+$/.test(String(n))).map(String).join(', ')}`)
+    .filter((line) => !line.endsWith(': '));
+  const fullText = `Kết quả xổ số đài ${stationName} ${drawDate}. ${orderedPrizes.join('. ')}. Hết toàn bộ kết quả đài ${stationName}.`;
+  // Keep the dedicated lottery speech unabridged; Android AudioCoordinator splits
+  // long text at TextToSpeech.getMaxSpeechInputLength() and queues the chunks.
+  return sanitizeTextForTts(fullText, Number.MAX_SAFE_INTEGER);
 }
 
 export async function lookupLotteryPublic(stationQueryOrSlug = ''): Promise<{

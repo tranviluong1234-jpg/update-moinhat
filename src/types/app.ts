@@ -115,6 +115,7 @@ export interface BankAccountSaved {
 }
 
 export interface MonitoredApp {
+  profileId?: string;
   packageName: string;
   name: string;
   category: 'social' | 'bank' | 'system' | 'business' | 'delivery' | 'weather' | 'calendar' | 'alarm';
@@ -372,6 +373,8 @@ export interface WeatherState {
   fromCache?: boolean;
   dataNote?: string;
   sourceName?: string;
+  officialAlerts?: Array<{ headline: string; severity: string; area: string; expiresAt?: string }>;
+  fishing?: { score: number; rating: string; bestHours: string[]; detail: string; pressureTrendHpa?: number; pressureAvailable: boolean; alertMessage?: string };
 }
 
 export interface GlobalErrorAlert {

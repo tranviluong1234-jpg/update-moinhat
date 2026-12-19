@@ -13,10 +13,10 @@ import {
 } from '../data/machineCatalog';
 import { getBridge, isNativeAndroid } from './capacitorBridge';
 import { formatVND } from './format';
-import { osmReverseGeocode } from './osmRouting';
+import { osmGeocodeAddress, osmReverseGeocode } from './osmRouting';
 import { loadServiceApiKeys } from '../services/serviceKeys';
 import { getApiBaseUrl, resolveApiUrl } from './aiDiagnostics';
-import { fetchPublicJsonWithMeta, getPlaceCategoryImage } from '../services/publicWebLookup';
+import { fetchPublicJsonWithMeta, fetchPublicText, getPlaceCategoryImage } from '../services/publicWebLookup';
 
 const ONLINE_API_TIMEOUT_MS = 15000;
 
@@ -1507,6 +1507,278 @@ export interface DetailedStormForecast {
   fromCache?: boolean;
   cachedAt?: number;
   sourceName?: string;
+  officialAlerts?: OfficialWeatherAlert[];
+  fishing?: FishingWeatherOutlook;
+}
+
+export interface OfficialWeatherAlert {
+  headline: string;
+  severity: string;
+  area: string;
+  expiresAt?: string;
+  sourceName: 'NCHMF';
+}
+
+export interface FishingWeatherOutlook {
+  score: number;
+  rating: string;
+  bestHours: string[];
+  detail: string;
+  pressureTrendHpa?: number;
+  pressureAvailable: boolean;
+  alertMessage?: string;
+}
+
+function cleanWeatherXmlText(value: string): string {
+  return (value || '')
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_m, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_m, code) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/\s+/g, ' ').trim();
+}
+
+function xmlField(block: string, tag: string): string {
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = block.match(new RegExp(String.raw`<(?:(?:cap|atom):)?${escaped}(?:\s[^>]*)?>([\s\S]*?)<\/(?:(?:cap|atom):)?${escaped}>`, 'i'));
+  return match ? cleanWeatherXmlText(match[1]) : '';
+}
+
+function locationMatchesAlert(area: string, location: string): boolean {
+  const normalizedArea = stripAccentsLower(area);
+  if (!normalizedArea) return false;
+  const normalizedLocation = stripAccentsLower(location);
+  const aliases: Record<string, string[]> = {
+    'ho chi minh': ['ho chi minh', 'tp hcm', 'thanh pho ho chi minh', 'nam bo', 'dong nam bo', 'mien nam', 'south vietnam', 'southern vietnam'],
+    'ha noi': ['ha noi', 'dong bang bac bo', 'bac bo', 'mien bac', 'northern vietnam', 'north vietnam'],
+    'da nang': ['da nang', 'trung bo', 'trung trung bo', 'bac trung bo', 'nam trung bo', 'mien trung', 'central vietnam'],
+  };
+  const key = Object.keys(aliases).find((item) => normalizedLocation.includes(item));
+  const addressParts = normalizedLocation
+    .split(/[,;|]/)
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 4 && !['viet nam', 'vietname', 'vietnam'].includes(part));
+  const expandedAddressParts = addressParts.flatMap((part) => [
+    part,
+    part.replace(/^(?:tinh|thanh pho|tp|quan|huyen|thi xa|thi tran|phuong|xa)\s+/, ''),
+  ]);
+  const candidates = [...(key ? aliases[key] : []), ...expandedAddressParts];
+  return candidates.some((candidate) => candidate && normalizedArea.includes(candidate))
+    || /toan quoc|tren ca nuoc|ca nuoc/i.test(normalizedArea);
+}
+
+function xmlAttribute(tagMarkup: string, attribute: string): string {
+  const escaped = attribute.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = tagMarkup.match(new RegExp(`${escaped}\\s*=\\s*(["'])(.*?)\\1`, 'i'));
+  return match ? cleanWeatherXmlText(match[2]) : '';
+}
+
+function parseCapAlertDocument(xml: string, fallbackHeadline = ''): OfficialWeatherAlert | null {
+  const alertBlock = xml.match(/<(?:cap:)?alert\b[^>]*>[\s\S]*?<\/(?:cap:)?alert>/i)?.[0] || xml;
+  const info = alertBlock.match(/<(?:cap:)?info\b[^>]*>([\s\S]*?)<\/(?:cap:)?info>/i)?.[1] || alertBlock;
+  const headline = xmlField(info, 'headline') || xmlField(info, 'event') || xmlField(info, 'description') || fallbackHeadline;
+  const area = xmlField(info, 'areaDesc');
+  if (!headline && !area) return null;
+  const expiresAt = xmlField(info, 'expires');
+  const expiresMs = expiresAt ? Date.parse(expiresAt) : NaN;
+  if (Number.isFinite(expiresMs) && expiresMs < Date.now()) return null;
+  return {
+    headline: headline || 'Cảnh báo thời tiết chính thức',
+    severity: xmlField(info, 'severity') || 'Unknown',
+    area,
+    expiresAt: expiresAt || undefined,
+    sourceName: 'NCHMF',
+  };
+}
+
+async function fetchNchmfRssWarnings(location: string): Promise<OfficialWeatherAlert[]> {
+  // These are the official NCHMF RSS channels linked from its RSS directory.
+  const feeds = [
+    'https://kttv.gov.vn/kttvsite/rss/bao-ap-thap-nhiet-doi-2049.rss',
+    'https://kttv.gov.vn/kttvsite/rss/dong-to-loc-voi-rong-2052.rss',
+    'https://kttv.gov.vn/kttvsite/rss/mua-lon-mua-lon-dien-rong-2053.rss',
+    'https://kttv.gov.vn/kttvsite/rss/lu-ngap-lut-16.rss',
+    'https://kttv.gov.vn/kttvsite/rss/lu-quet-17.rss',
+    'https://kttv.gov.vn/kttvsite/rss/sat-lo-sut-lun-dat-da-18.rss',
+    'https://kttv.gov.vn/kttvsite/rss/cold-surge-2034.rss',
+    'https://kttv.gov.vn/kttvsite/rss/khong-khi-lanh-2050.rss',
+    'https://kttv.gov.vn/kttvsite/rss/nang-nong-2051.rss',
+    'https://kttv.gov.vn/kttvsite/rss/thoi-tiet-bien-24h-3.rss',
+    'https://kttv.gov.vn/kttvsite/rss/nuoc-dang-24.rss',
+    'https://kttv.gov.vn/kttvsite/rss/song-25.rss',
+  ];
+  const now = Date.now();
+  const results = await Promise.all(feeds.map(async (url) => {
+    const response = await fetchPublicText(url, {
+      timeoutMs: 4500,
+      accept: 'application/rss+xml, application/xml, text/xml, */*',
+      preferNativeOnAndroid: true,
+      cacheTtlMs: 15 * 60 * 1000,
+    }).catch(() => null);
+    if (!response?.ok || !response.body) return [] as OfficialWeatherAlert[];
+    const items = response.body.match(/<item\b[^>]*>[\s\S]*?<\/item>/gi) || [];
+    return items.map((item) => {
+      const headline = xmlField(item, 'title');
+      const description = xmlField(item, 'description');
+      const pubDate = xmlField(item, 'pubDate');
+      const publishedMs = pubDate ? Date.parse(pubDate) : NaN;
+      const combined = `${headline}. ${description}`;
+      if (!headline || !Number.isFinite(publishedMs) || now - publishedMs > 72 * 60 * 60 * 1000 || publishedMs > now + 60 * 60 * 1000) return null;
+      if (!locationMatchesAlert(combined, location)) return null;
+      return {
+        headline,
+        severity: /đặc biệt|khẩn cấp|nguy hiểm|rất lớn|cấp độ 3|cấp độ 4|cấp độ 5/i.test(headline) ? 'Severe' : 'Moderate',
+        area: description,
+        sourceName: 'NCHMF' as const,
+      };
+    }).filter((item): item is OfficialWeatherAlert => Boolean(item));
+  }));
+  const seen = new Set<string>();
+  return results.flat().filter((item) => {
+    const key = item.headline.toLocaleLowerCase('vi-VN');
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 8);
+}
+
+async function fetchNchmfOfficialAlerts(location: string): Promise<OfficialWeatherAlert[]> {
+  // Start RSS channels alongside the CAP index so a slow CAP document never delays all alerts.
+  const rssPromise = fetchNchmfRssWarnings(location).catch(() => [] as OfficialWeatherAlert[]);
+  const url = 'https://smartalert.nchmf.gov.vn/smartalert/capfeed.php';
+  const response = await fetchPublicText(url, {
+    timeoutMs: 5500,
+    accept: 'application/atom+xml, application/rss+xml, application/xml, text/xml, */*',
+    preferNativeOnAndroid: true,
+    cacheTtlMs: 10 * 60 * 1000,
+  }).catch(() => null);
+
+  const capAlerts: OfficialWeatherAlert[] = [];
+  if (response?.ok && response.body) {
+    // NCHMF's CAP endpoint is an Atom index, not a document containing <alert>
+    // directly. Each <entry> points to the full CAP XML in a related link.
+    const entries = response.body.match(/<(?:atom:)?entry\b[^>]*>[\s\S]*?<\/(?:atom:)?entry>/gi) || [];
+    type CapIndexEntry = { entry: string; href: string; title: string; summary: string; capBody?: string };
+    const capDocuments: CapIndexEntry[] = entries.slice(0, 8).map((entry) => {
+      const links = entry.match(/<(?:atom:)?link\b[^>]*>/gi) || [];
+      const capLink = links.find((tag) => /application\/cap\+xml/i.test(xmlAttribute(tag, 'type')))
+        || links.find((tag) => xmlAttribute(tag, 'rel').toLowerCase() === 'related');
+      return {
+        entry,
+        href: capLink ? xmlAttribute(capLink, 'href') : '',
+        title: xmlField(entry, 'title'),
+        summary: xmlField(entry, 'summary'),
+      };
+    });
+    const fetched: CapIndexEntry[] = await Promise.all(capDocuments.map(async (item): Promise<CapIndexEntry> => {
+      if (!item.href) return item;
+      try {
+        const capUrl = new URL(item.href, url).toString();
+        const cap = await fetchPublicText(capUrl, {
+          timeoutMs: 4500,
+          accept: 'application/cap+xml, application/xml, text/xml, */*',
+          preferNativeOnAndroid: true,
+          cacheTtlMs: 10 * 60 * 1000,
+        });
+        return { ...item, capBody: cap.ok ? cap.body : '' };
+      } catch {
+        return item;
+      }
+    }));
+    for (const item of fetched) {
+      const parsed = item.capBody ? parseCapAlertDocument(item.capBody, item.title) : null;
+      const fallback = parsed || (item.title && !/no active watches|no active warnings|no active advisories/i.test(item.title)
+        ? {
+            headline: item.title,
+            severity: 'Unknown',
+            area: item.summary,
+            sourceName: 'NCHMF' as const,
+          }
+        : null);
+      if (fallback && locationMatchesAlert(`${fallback.area} ${fallback.headline}`, location)) capAlerts.push(fallback);
+    }
+  }
+
+  // Merge CAP alerts and official NCHMF RSS bulletins. RSS is not just a
+  // fallback: a CAP index may omit a category currently present in an RSS feed.
+  const rssAlerts = await rssPromise;
+  const seen = new Set<string>();
+  return [...capAlerts, ...rssAlerts].filter((alert) => {
+    const key = alert.headline.toLocaleLowerCase('vi-VN').replace(/\s+/g, ' ').trim();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 12);
+}
+
+function scoreFishingHours(data: {
+  current?: { temperature_2m?: number; surface_pressure?: number };
+  hourly?: { time?: string[]; temperature_2m?: number[]; wind_speed_10m?: number[]; precipitation_probability?: number[]; precipitation?: number[]; weather_code?: number[]; wind_gusts_10m?: number[]; surface_pressure?: number[] };
+}, currentWindKmh: number, currentGustKmh: number): FishingWeatherOutlook | undefined {
+  const times = data.hourly?.time || [];
+  if (!times.length) return undefined;
+  const now = Date.now();
+  const currentPressure = Number(data.current?.surface_pressure);
+  const pressureValues = data.hourly?.surface_pressure || [];
+  const nowIndex = times.findIndex((time) => new Date(time).getTime() >= now);
+  const pressureNow = Number(pressureValues[nowIndex >= 0 ? nowIndex : 0] ?? currentPressure);
+  const pressureEarlier = Number(pressureValues[Math.max(0, (nowIndex >= 0 ? nowIndex : 0) - 3)] ?? pressureNow);
+  const pressureAvailable = nowIndex >= 3 && pressureValues.length > 3
+    && Number.isFinite(pressureNow) && Number.isFinite(pressureEarlier);
+  const pressureTrend = pressureAvailable ? pressureNow - pressureEarlier : 0;
+  const rows: Array<{ time: number; score: number; reason: string }> = [];
+
+  for (let i = 0; i < times.length; i++) {
+    const at = new Date(times[i]).getTime();
+    if (!Number.isFinite(at) || at < now || at > now + 24 * 60 * 60 * 1000) continue;
+    const hour = new Date(at).getHours();
+    const probability = Number(data.hourly?.precipitation_probability?.[i] ?? 0);
+    const rainMm = Number(data.hourly?.precipitation?.[i] ?? 0);
+    const code = Number(data.hourly?.weather_code?.[i] ?? 0);
+    const gust = Number(data.hourly?.wind_gusts_10m?.[i] ?? currentGustKmh);
+    const hourlyWind = Number(data.hourly?.wind_speed_10m?.[i] ?? currentWindKmh);
+    const wind = Math.max(hourlyWind, Math.min(gust, hourlyWind + 12));
+    const temp = Number(data.hourly?.temperature_2m?.[i] ?? data.current?.temperature_2m ?? 26);
+    let score = 100;
+    if (probability >= 70) score -= 40; else if (probability >= 45) score -= 22; else if (probability >= 25) score -= 10;
+    if (rainMm >= 2) score -= 30; else if (rainMm >= 0.5) score -= 15;
+    if (code >= 95) score -= 65; else if (code >= 80) score -= 30; else if (code >= 61) score -= 15;
+    if (wind > 35) score -= 45; else if (wind > 25) score -= 25; else if (wind > 18) score -= 10;
+    if (gust > 40) score -= 25; else if (gust > 30) score -= 10;
+    if (temp < 17 || temp > 34) score -= 15; else if (temp >= 20 && temp <= 30) score += 5;
+    if (pressureAvailable) {
+      if (pressureTrend >= -1.5 && pressureTrend <= 1.5) score += 5;
+      else if (pressureTrend < -3) score -= 8;
+    }
+    if (hour < 5 || hour > 21) score -= 18;
+    rows.push({ time: at, score: Math.max(0, Math.min(100, score)), reason: probability >= 45 ? 'có khả năng mưa' : wind > 25 ? 'gió khá mạnh' : 'điều kiện tương đối ổn định' });
+  }
+  if (!rows.length) return undefined;
+  rows.sort((a, b) => b.score - a.score);
+  const picks: typeof rows = [];
+  for (const row of rows) {
+    if (picks.every((picked) => Math.abs(picked.time - row.time) >= 2 * 60 * 60 * 1000)) picks.push(row);
+    if (picks.length >= 3) break;
+  }
+  const bestScore = picks[0]?.score ?? 0;
+  const rating = bestScore >= 82 ? 'Rất thuận lợi' : bestScore >= 68 ? 'Khá thuận lợi' : bestScore >= 48 ? 'Trung bình' : 'Không thuận lợi';
+  const bestHours = picks.filter((item) => item.score >= 48).map((item) => new Date(item.time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }));
+  const pressureDetail = pressureAvailable
+    ? `Áp suất thay đổi ${pressureTrend > 0 ? '+' : ''}${pressureTrend.toFixed(1)} hPa trong khoảng 3 giờ gần nhất.`
+    : 'Nguồn dự phòng không có đủ dữ liệu áp suất để tính xu hướng.';
+  const detail = `Điểm câu cá ${bestScore}/100. ${bestHours.length ? `Khung giờ nên cân nhắc: ${bestHours.join(', ')}.` : 'Chưa có khung giờ thuận lợi trong 24 giờ tới.'} ${pressureDetail} Ưu tiên gió nhẹ và ít mưa.`;
+  const alertMessage = bestScore >= 82 && bestHours.length
+    ? `Dự báo đang có khung thời tiết thuận lợi cho câu cá tại ${bestHours.join(', ')}. Điểm điều kiện ${bestScore} trên 100; đây là gợi ý từ dự báo mưa, gió, nhiệt độ và áp suất, không phải cảnh báo khí tượng chính thức.`
+    : undefined;
+  return { score: bestScore, rating, bestHours, detail, pressureTrendHpa: pressureAvailable ? Number(pressureTrend.toFixed(1)) : undefined, pressureAvailable, alertMessage };
+}
+
+function compactWeatherLocation(address: string): string {
+  const parts = address.split(',').map((part) => part.trim()).filter(Boolean);
+  const withoutCountry = parts.filter((part) => !/^(viet nam|vietnam)$/i.test(stripAccentsLower(part)));
+  return withoutCountry.slice(-2).join(', ') || address.trim();
 }
 
 async function resolveStormLocationCoords(
@@ -1514,12 +1786,43 @@ async function resolveStormLocationCoords(
   coords?: { lat: number; lon: number }
 ): Promise<{ lat: number; lon: number; resolvedLocation: string }> {
   if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lon)) {
-    return { lat: coords.lat, lon: coords.lon, resolvedLocation: locationLabel || 'Vị trí hiện tại' };
+    let resolvedLocation = (locationLabel || '').trim();
+    const genericLocation = !resolvedLocation || /^(vi tri hien tai|current location|gps|vi tri cua toi)$/i.test(stripAccentsLower(resolvedLocation));
+    if (genericLocation) {
+      try {
+        const reverseAddress = await Promise.race([
+          osmReverseGeocode(coords.lat, coords.lon),
+          new Promise<string>((resolve) => setTimeout(() => resolve(''), 4200)),
+        ]);
+        if (reverseAddress && !/^[-+]?\d+(?:\.\d+)?,\s*[-+]?\d+(?:\.\d+)?$/.test(reverseAddress.trim())) {
+          resolvedLocation = compactWeatherLocation(reverseAddress);
+        }
+      } catch {
+        // Keep GPS coordinates usable even when reverse geocoding is unavailable.
+      }
+    }
+    return { lat: coords.lat, lon: coords.lon, resolvedLocation: resolvedLocation || 'Vị trí hiện tại' };
   }
   const cleaned = (locationLabel || '').trim();
   const norm = stripAccentsLower(cleaned);
   if (norm.includes('ha noi')) return { lat: 21.0285, lon: 105.8542, resolvedLocation: 'Hà Nội' };
   if (norm.includes('da nang')) return { lat: 16.0544, lon: 108.2022, resolvedLocation: 'Đà Nẵng' };
+  if (norm.includes('ho chi minh') || norm.includes('tp hcm') || norm.includes('sai gon')) {
+    return { lat: 10.7652, lon: 106.6038, resolvedLocation: 'TP. Hồ Chí Minh' };
+  }
+  if (cleaned) {
+    try {
+      const geocoded = await Promise.race([
+        osmGeocodeAddress(cleaned),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4800)),
+      ]);
+      if (geocoded && Number.isFinite(geocoded.lat) && Number.isFinite(geocoded.lon)) {
+        return { lat: geocoded.lat, lon: geocoded.lon, resolvedLocation: compactWeatherLocation(geocoded.label || cleaned) };
+      }
+    } catch {
+      // Fall through to the documented default location.
+    }
+  }
   return { lat: 10.7652, lon: 106.6038, resolvedLocation: cleaned || 'TP. Hồ Chí Minh' };
 }
 
@@ -1530,10 +1833,10 @@ export async function fetchDetailedRainForecast(
 ): Promise<DetailedStormForecast | null> {
   const { lat, lon, resolvedLocation } = await resolveStormLocationCoords(locationLabel, coords);
   try {
-    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation&hourly=precipitation_probability,precipitation,weather_code,wind_gusts_10m&forecast_days=2&timezone=Asia%2FHo_Chi_Minh`;
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_gusts_10m,precipitation,surface_pressure&hourly=temperature_2m,wind_speed_10m,precipitation_probability,precipitation,weather_code,wind_gusts_10m,surface_pressure&forecast_days=2&timezone=Asia%2FHo_Chi_Minh`;
     type OpenMeteoForecastData = {
-      current?: { temperature_2m?: number; relative_humidity_2m?: number; weather_code?: number; wind_speed_10m?: number; wind_gusts_10m?: number; precipitation?: number };
-      hourly?: { time?: string[]; precipitation_probability?: number[]; precipitation?: number[]; weather_code?: number[]; wind_gusts_10m?: number[] };
+      current?: { temperature_2m?: number; relative_humidity_2m?: number; weather_code?: number; wind_speed_10m?: number; wind_gusts_10m?: number; precipitation?: number; surface_pressure?: number };
+      hourly?: { time?: string[]; temperature_2m?: number[]; wind_speed_10m?: number[]; precipitation_probability?: number[]; precipitation?: number[]; weather_code?: number[]; wind_gusts_10m?: number[]; surface_pressure?: number[] };
     };
     const forecastResponse = await fetchPublicJsonWithMeta<OpenMeteoForecastData>(url, {
       timeoutMs: 8000,
@@ -1550,7 +1853,7 @@ export async function fetchDetailedRainForecast(
       const backupUrl = `https://wttr.in/${encodeURIComponent(resolvedLocation)}?format=j1`;
       const backup = await fetchPublicJsonWithMeta<{
         current_condition?: Array<{ temp_C?: string; humidity?: string; windspeedKmph?: string; windspeedMiles?: string; precipMM?: string; weatherCode?: string; weatherDesc?: Array<{ value?: string }> }>;
-        weather?: Array<{ date?: string; hourly?: Array<{ time?: string; chanceofrain?: string; precipMM?: string; weatherCode?: string; windspeedKmph?: string }> }>;
+        weather?: Array<{ date?: string; hourly?: Array<{ time?: string; tempC?: string; chanceofrain?: string; precipMM?: string; weatherCode?: string; windspeedKmph?: string }> }>;
       }>(backupUrl, { timeoutMs: 8000, preferNativeOnAndroid: true, cacheTtlMs: 3 * 60 * 60 * 1000 });
       const current = backup.data?.current_condition?.[0];
       const hourlyRows = (backup.data?.weather || []).flatMap((day) =>
@@ -1558,6 +1861,8 @@ export async function fetchDetailedRainForecast(
             const hourNumber = Math.max(0, Math.min(23, Math.floor(Number(hour.time || '0') / 100)));
             return {
               time: `${day.date || new Date().toISOString().slice(0, 10)}T${String(hourNumber).padStart(2, '0')}:00`,
+              temperature_2m: Number(hour.tempC ?? current?.temp_C ?? 26),
+              wind_speed_10m: Number(hour.windspeedKmph || 0),
               precipitation_probability: Number(hour.chanceofrain || 0),
               precipitation: Number(hour.precipMM || 0),
               weather_code: Number(hour.weatherCode || 0),
@@ -1577,6 +1882,8 @@ export async function fetchDetailedRainForecast(
           },
           hourly: {
             time: hourlyRows.map((row) => row.time),
+            temperature_2m: hourlyRows.map((row) => row.temperature_2m),
+            wind_speed_10m: hourlyRows.map((row) => row.wind_speed_10m),
             precipitation_probability: hourlyRows.map((row) => row.precipitation_probability),
             precipitation: hourlyRows.map((row) => row.precipitation),
             weather_code: hourlyRows.map((row) => row.weather_code),
@@ -1589,6 +1896,7 @@ export async function fetchDetailedRainForecast(
       }
     }
     if (!data) return null;
+    const [officialAlerts] = await Promise.all([fetchNchmfOfficialAlerts(resolvedLocation).catch(() => [])]);
     const tempC = Math.round(data.current?.temperature_2m ?? 0);
     const humidity = Math.round(data.current?.relative_humidity_2m ?? 0);
     const windKmh = Math.round(data.current?.wind_speed_10m ?? 0);
@@ -1615,7 +1923,8 @@ export async function fetchDetailedRainForecast(
     }
     const currentSevere = currentCode >= 80 || currentPrecip >= 5 || gustKmh >= 45;
     const withinOneHour = typeof minutesToRain === 'number' && minutesToRain <= 60;
-    const isHeavyRainOrStorm = currentSevere || withinOneHour;
+    const isHeavyRainOrStorm = currentSevere || withinOneHour || officialAlerts.length > 0;
+    const fishing = scoreFishingHours(data, windKmh, gustKmh);
     const { label: wmoLabel } = wmoCodeToVietnamese(currentCode);
     const label = fallbackCondition || wmoLabel;
     const deliveryHint = pendingDeliveriesToday > 0 ? ` Có ${pendingDeliveriesToday} đơn cần giao hôm nay.` : '';
@@ -1625,13 +1934,19 @@ export async function fetchDetailedRainForecast(
       isHeavyRainOrStorm, severity: isHeavyRainOrStorm ? 'high' : 'low',
       timeLabel: rainStartAt || new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }),
       rainStartAt, alertLeadMinutes: minutesToRain,
-      badgeText: isHeavyRainOrStorm ? 'Cảnh báo mưa/giông sắp tới' : 'Thời tiết ổn định',
-      speechMessage: `${currentSevere
-        ? `Cảnh báo thời tiết tại ${resolvedLocation}: hiện có ${label}, gió ${windKmh} km/h.${deliveryHint}`
-        : `Anh Lương ơi, dự báo tại ${resolvedLocation} có mưa hoặc thời tiết xấu vào khoảng ${rainStartAt || 'trong thời gian tới'}.${leadHint}${deliveryHint}`}${fallbackSource ? ` Nguồn dự phòng: ${fallbackSource}.` : ''}${fromCache ? ' Lưu ý: đây là dữ liệu thời tiết đã lưu, chưa xác minh tình hình mới nhất.' : ''}`,
+      badgeText: officialAlerts.length > 0
+        ? 'Có cảnh báo thời tiết chính thức'
+        : isHeavyRainOrStorm ? 'Cảnh báo mưa/giông sắp tới' : 'Thời tiết ổn định',
+      speechMessage: `${officialAlerts.length
+        ? `Cảnh báo chính thức từ Trung tâm Dự báo KTTV quốc gia tại ${resolvedLocation}: ${officialAlerts.slice(0, 2).map((a) => `${a.headline}${a.area ? `, khu vực ${a.area}` : ''}`).join('. ')}.`
+        : currentSevere
+          ? `Cảnh báo dự báo thời tiết tại ${resolvedLocation}: hiện có ${label}, gió ${windKmh} km/h.${deliveryHint}`
+          : `Dự báo tại ${resolvedLocation} có mưa hoặc thời tiết xấu vào khoảng ${rainStartAt || 'trong thời gian tới'}.${leadHint}${deliveryHint}`}${fallbackSource ? ` Nguồn dự báo bổ sung: ${fallbackSource}.` : ''}${fromCache ? ' Lưu ý: một phần dữ liệu dự báo lấy từ bộ nhớ đệm, chưa xác minh mới nhất.' : ''}`,
       fromCache,
       cachedAt: forecastResponse.cachedAt,
-      sourceName: fallbackSource || 'Open-Meteo',
+      sourceName: officialAlerts.length ? 'NCHMF + Open-Meteo' : (fallbackSource || 'Open-Meteo'),
+      officialAlerts,
+      fishing,
     };
   } catch {
     return null;

@@ -10,6 +10,7 @@ import android.app.role.RoleManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothSocket;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.ContentValues;
 import android.content.Context;
@@ -55,6 +56,7 @@ import android.security.keystore.KeyProperties;
 import android.speech.SpeechRecognizer;
 import android.telephony.SmsManager;
 import android.util.Base64;
+import android.util.Log;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -153,6 +155,10 @@ import org.json.JSONObject;
 )
 public class ViLuongBridgePlugin extends Plugin {
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    private static final String PENDING_MEDIA_PREFS = "vl_pending_media_unlock";
+    private static final String PENDING_MEDIA_QUERY = "query";
+    private static final String PENDING_MEDIA_VIDEO_ID = "video_id";
+    private static final String PENDING_MEDIA_URL = "fallback_url";
     private static final ExecutorService BT_PRINT_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final AtomicBoolean offlineKwsTestStopRequested = new AtomicBoolean(false);
     private static final ExecutorService BG_IO_EXECUTOR = Executors.newFixedThreadPool(2);
@@ -1279,6 +1285,9 @@ public class ViLuongBridgePlugin extends Plugin {
                 }
                 PackageManager pm = ctx.getPackageManager();
                 String selfPkg = ctx.getPackageName();
+                // Android UIDs allocate 100,000 IDs per user/profile. Avoid hidden
+                // UserHandle.getIdentifier() APIs so this compiles against public SDK stubs.
+                int currentProfileId = Math.max(0, android.os.Process.myUid() / 100000);
 
                 SharedPreferences prefs = ctx.getSharedPreferences(NotificationReaderService.PREFS_NAME, Context.MODE_PRIVATE);
                 boolean hasSavedSelection = prefs.contains(NotificationReaderService.KEY_MONITORED_PACKAGES);
@@ -1313,6 +1322,7 @@ public class ViLuongBridgePlugin extends Plugin {
 
                 List<ApplicationInfo> allPackages = pm.getInstalledApplications(PackageManager.GET_META_DATA);
                 Map<String, ApplicationInfo> uniqueMap = new HashMap<>();
+                Map<String, Integer> profileIdMap = new HashMap<>();
                 for (ApplicationInfo appInfo : allPackages) {
                     if (appInfo == null || appInfo.packageName == null) continue;
                     String pkg = appInfo.packageName;
@@ -1332,6 +1342,7 @@ public class ViLuongBridgePlugin extends Plugin {
 
                     if (isUserApp || isLaunchable || isKeySystemComm) {
                         uniqueMap.put(pkg, appInfo);
+                        profileIdMap.put(pkg, currentProfileId);
                     }
                 }
 
@@ -1353,6 +1364,13 @@ public class ViLuongBridgePlugin extends Plugin {
                                         if (profileApp == null || profileApp.packageName == null || profileApp.packageName.equals(selfPkg)) continue;
                                         if (!uniqueMap.containsKey(profileApp.packageName)) {
                                             uniqueMap.put(profileApp.packageName, profileApp);
+                                            int profileId = currentProfileId;
+                                            try {
+                                                Matcher profileMatcher = Pattern.compile("UserHandle\\{(-?\\d+)\\}").matcher(String.valueOf(profile));
+                                                if (profileMatcher.find()) profileId = Integer.parseInt(profileMatcher.group(1));
+                                            } catch (Throwable ignored) {
+                                            }
+                                            profileIdMap.put(profileApp.packageName, profileId);
                                         }
                                     }
                                 } catch (SecurityException profileDenied) {
@@ -1381,11 +1399,29 @@ public class ViLuongBridgePlugin extends Plugin {
 
                 List<ApplicationInfo> sorted = new ArrayList<>(uniqueMap.values());
                 Collections.sort(sorted, (a, b) -> {
-                    String la = pm.getApplicationLabel(a).toString();
-                    String lb = pm.getApplicationLabel(b).toString();
+                    String la;
+                    String lb;
+                    try {
+                        CharSequence labelA = pm.getApplicationLabel(a);
+                        la = labelA != null ? labelA.toString() : a.packageName;
+                    } catch (Throwable ignored) {
+                        la = a.packageName != null ? a.packageName : "";
+                    }
+                    try {
+                        CharSequence labelB = pm.getApplicationLabel(b);
+                        lb = labelB != null ? labelB.toString() : b.packageName;
+                    } catch (Throwable ignored) {
+                        lb = b.packageName != null ? b.packageName : "";
+                    }
                     return la.compareToIgnoreCase(lb);
                 });
 
+                // Keep the Capacitor bridge payload compact. Serializing hundreds of
+                // PNG data-URLs at once can stall the WebView/UI even though PackageManager
+                // itself runs on BG_IO_EXECUTOR. The first batch gets real icons; the UI
+                // uses its category fallback for the remaining rows.
+                final int iconBudget = 48;
+                int iconCount = 0;
                 for (ApplicationInfo appInfo : sorted) {
                     try {
                         String pkg = appInfo.packageName;
@@ -1402,15 +1438,19 @@ public class ViLuongBridgePlugin extends Plugin {
                             : isPriorityComm;
 
                         JSObject obj = new JSObject();
+                        obj.put("profileId", String.valueOf(profileIdMap.getOrDefault(pkg, currentProfileId)));
                         obj.put("packageName", pkg);
                         obj.put("name", label);
                         obj.put("isSystem", isSystem);
                         obj.put("installed", true);
                         obj.put("selected", selected);
                         obj.put("category", detectAppCategory(lower, isSystem));
-                        String iconBase64 = extractAppIconBase64(pm, appInfo);
-                        if (!iconBase64.isEmpty()) {
-                            obj.put("iconBase64", iconBase64);
+                        if (iconCount < iconBudget) {
+                            String iconBase64 = extractAppIconBase64(pm, appInfo);
+                            if (!iconBase64.isEmpty()) {
+                                obj.put("iconBase64", iconBase64);
+                                iconCount++;
+                            }
                         }
                         appsArray.put(obj);
                     } catch (Throwable ignored) {
@@ -4050,11 +4090,17 @@ public class ViLuongBridgePlugin extends Plugin {
         public final boolean opened;
         public final String title;
         public final String method;
+        public final boolean pendingUnlock;
 
         public MusicLaunchResult(boolean opened, String title, String method) {
+            this(opened, title, method, false);
+        }
+
+        public MusicLaunchResult(boolean opened, String title, String method, boolean pendingUnlock) {
             this.opened = opened;
             this.title = title != null ? title : "";
             this.method = method != null ? method : "none";
+            this.pendingUnlock = pendingUnlock;
         }
     }
 
@@ -4071,9 +4117,59 @@ public class ViLuongBridgePlugin extends Plugin {
                 ctx.startActivity(intent);
                 return true;
             }
-        } catch (Exception ignored) {
+        } catch (ActivityNotFoundException error) {
+            Log.w("ViLuongMedia", "ActivityNotFoundException ACTION_MEDIA_PLAY_FROM_SEARCH package=" + pkg + ", locked=" + isKeyguardLocked(ctx), error);
+        } catch (SecurityException error) {
+            Log.w("ViLuongMedia", "SecurityException ACTION_MEDIA_PLAY_FROM_SEARCH package=" + pkg + ", locked=" + isKeyguardLocked(ctx), error);
+        } catch (Exception error) {
+            Log.w("ViLuongMedia", "Media search launch failed package=" + pkg + ", locked=" + isKeyguardLocked(ctx), error);
         }
         return false;
+    }
+
+    private static boolean isKeyguardLocked(Context ctx) {
+        try {
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Exception error) {
+            Log.w("ViLuongMedia", "Could not read keyguard state", error);
+            return false;
+        }
+    }
+
+    private static MusicLaunchResult queueYouTubeUntilUnlock(Context ctx, String videoId, String query, String fallbackUrl) {
+        String safeQuery = query != null ? query.trim() : "";
+        String safeVideoId = videoId != null ? videoId.trim() : "";
+        String safeUrl = fallbackUrl != null ? fallbackUrl.trim() : "";
+        ctx.getSharedPreferences(PENDING_MEDIA_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(PENDING_MEDIA_QUERY, safeQuery)
+            .putString(PENDING_MEDIA_VIDEO_ID, safeVideoId)
+            .putString(PENDING_MEDIA_URL, safeUrl)
+            .putLong("saved_at", System.currentTimeMillis())
+            .apply();
+        Log.i("ViLuongMedia", "YouTube launch deferred: isKeyguardLocked=true, targetPackage=com.google.android.youtube, query=" + safeQuery);
+        try {
+            AudioCoordinator.getInstance(ctx).enqueueAssistantSpeech(
+                "Vui lòng mở khóa điện thoại để phát nhạc YouTube. Em đã lưu lệnh và sẽ thử phát khi ứng dụng hoạt động trở lại sau khi mở khóa.",
+                true
+            );
+        } catch (Exception error) {
+            Log.w("ViLuongMedia", "Could not announce deferred YouTube launch", error);
+        }
+        return new MusicLaunchResult(true, safeQuery, "pending_unlock", true);
+    }
+
+    public static void launchPendingYouTubeMediaIfUnlocked(Activity activity) {
+        if (activity == null || isKeyguardLocked(activity)) return;
+        android.content.SharedPreferences prefs = activity.getSharedPreferences(PENDING_MEDIA_PREFS, Context.MODE_PRIVATE);
+        String query = prefs.getString(PENDING_MEDIA_QUERY, "");
+        String videoId = prefs.getString(PENDING_MEDIA_VIDEO_ID, "");
+        String url = prefs.getString(PENDING_MEDIA_URL, "");
+        if ((query == null || query.trim().isEmpty()) && (videoId == null || videoId.trim().isEmpty())) return;
+        // Clear first to avoid duplicate launches if onResume fires more than once.
+        prefs.edit().remove(PENDING_MEDIA_QUERY).remove(PENDING_MEDIA_VIDEO_ID).remove(PENDING_MEDIA_URL).remove("saved_at").apply();
+        MusicLaunchResult result = launchYouTubeMediaInternal(activity, videoId, query, url);
+        Log.i("ViLuongMedia", "Deferred YouTube launch after unlock: opened=" + result.opened + ", method=" + result.method);
     }
 
     public static MusicLaunchResult launchYouTubeMediaInternal(
@@ -4087,6 +4183,9 @@ public class ViLuongBridgePlugin extends Plugin {
         String safeVid = videoId != null ? videoId.trim() : "";
         String safeQuery = query != null ? query.trim() : "";
         String safeFallback = fallbackUrl != null ? fallbackUrl.trim() : "";
+        if (isKeyguardLocked(ctx)) {
+            return queueYouTubeUntilUnlock(ctx, safeVid, safeQuery, safeFallback);
+        }
         boolean opened = false;
         String method = "none";
 
@@ -4100,7 +4199,12 @@ public class ViLuongBridgePlugin extends Plugin {
                     opened = true;
                     method = "youtube_app_video";
                 }
-            } catch (Exception ignored) {
+            } catch (ActivityNotFoundException error) {
+                Log.w("ViLuongMedia", "ActivityNotFoundException opening YouTube package=com.google.android.youtube, locked=" + isKeyguardLocked(ctx), error);
+            } catch (SecurityException error) {
+                Log.w("ViLuongMedia", "SecurityException opening YouTube package=com.google.android.youtube, locked=" + isKeyguardLocked(ctx), error);
+            } catch (Exception error) {
+                Log.w("ViLuongMedia", "YouTube launch failed package=com.google.android.youtube, locked=" + isKeyguardLocked(ctx), error);
             }
             if (!opened) {
                 try {
@@ -4112,7 +4216,12 @@ public class ViLuongBridgePlugin extends Plugin {
                     ctx.startActivity(webIntent);
                     opened = true;
                     method = "youtube_web_video";
-                } catch (Exception ignored) {
+                } catch (ActivityNotFoundException error) {
+                    Log.w("ViLuongMedia", "ActivityNotFoundException opening YouTube web video package=browser, locked=" + isKeyguardLocked(ctx), error);
+                } catch (SecurityException error) {
+                    Log.w("ViLuongMedia", "SecurityException opening YouTube web video package=browser, locked=" + isKeyguardLocked(ctx), error);
+                } catch (Exception error) {
+                    Log.w("ViLuongMedia", "YouTube web video fallback failed package=browser, locked=" + isKeyguardLocked(ctx), error);
                 }
             }
         }
@@ -4128,7 +4237,12 @@ public class ViLuongBridgePlugin extends Plugin {
                     opened = true;
                     method = "youtube_app_search";
                 }
-            } catch (Exception ignored) {
+            } catch (ActivityNotFoundException error) {
+                Log.w("ViLuongMedia", "ActivityNotFoundException opening YouTube package=com.google.android.youtube, locked=" + isKeyguardLocked(ctx), error);
+            } catch (SecurityException error) {
+                Log.w("ViLuongMedia", "SecurityException opening YouTube package=com.google.android.youtube, locked=" + isKeyguardLocked(ctx), error);
+            } catch (Exception error) {
+                Log.w("ViLuongMedia", "YouTube launch failed package=com.google.android.youtube, locked=" + isKeyguardLocked(ctx), error);
             }
         }
 
@@ -4142,7 +4256,12 @@ public class ViLuongBridgePlugin extends Plugin {
                 ctx.startActivity(browserIntent);
                 opened = true;
                 method = "browser_search";
-            } catch (Exception ignored) {
+            } catch (ActivityNotFoundException error) {
+                Log.w("ViLuongMedia", "ActivityNotFoundException opening URL package=browser, locked=" + isKeyguardLocked(ctx), error);
+            } catch (SecurityException error) {
+                Log.w("ViLuongMedia", "SecurityException opening URL package=browser, locked=" + isKeyguardLocked(ctx), error);
+            } catch (Exception error) {
+                Log.w("ViLuongMedia", "Browser search fallback failed package=browser, locked=" + isKeyguardLocked(ctx), error);
             }
         }
         return new MusicLaunchResult(opened, safeQuery, method);
@@ -4167,6 +4286,13 @@ public class ViLuongBridgePlugin extends Plugin {
             .trim();
         if (cleanedQuery.isEmpty()) {
             cleanedQuery = "nhạc việt nhẹ nhàng";
+        }
+
+        boolean youtubeTarget = targetAppHint.isEmpty()
+            || "com.google.android.youtube".equals(targetAppHint)
+            || "com.google.android.apps.youtube.music".equals(targetAppHint);
+        if (youtubeTarget && isKeyguardLocked(ctx)) {
+            return queueYouTubeUntilUnlock(ctx, "", cleanedQuery, "");
         }
 
         if (!targetAppHint.isEmpty()) {
@@ -4241,6 +4367,7 @@ public class ViLuongBridgePlugin extends Plugin {
         MusicLaunchResult res = launchYouTubeMediaInternal(getContext(), videoId, query, fallbackUrl);
         JSObject ret = new JSObject();
         ret.put("opened", res.opened);
+        ret.put("pendingUnlock", res.pendingUnlock);
         ret.put("method", res.method);
         call.resolve(ret);
     }

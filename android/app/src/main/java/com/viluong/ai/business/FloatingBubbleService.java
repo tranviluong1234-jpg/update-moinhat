@@ -1102,11 +1102,12 @@ public class FloatingBubbleService extends Service {
             : WindowManager.LayoutParams.TYPE_PHONE;
 
         @SuppressWarnings("deprecation")
+        // Keep the overlay compact and touchable without forcing the display awake.
+        // FLAG_NOT_TOUCH_MODAL lets taps outside the bubble reach the underlying app/lock UI.
         int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-            | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-            | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
-            | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON;
+            | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED;
 
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -1355,6 +1356,7 @@ public class FloatingBubbleService extends Service {
         private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint spinnerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint musicNotePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Bitmap orbBitmap;
         private final Matrix shaderMatrix = new Matrix();
@@ -1381,6 +1383,9 @@ public class FloatingBubbleService extends Service {
             spinnerPaint.setStrokeCap(Paint.Cap.ROUND);
             barPaint.setStyle(Paint.Style.FILL);
             barPaint.setColor(Color.argb(242, 255, 255, 255));
+            musicNotePaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            musicNotePaint.setTextAlign(Paint.Align.CENTER);
+            musicNotePaint.setShadowLayer(dp(3), 0f, 0f, Color.CYAN);
         }
 
         void setBubbleState(BubbleState next) {
@@ -1443,6 +1448,14 @@ public class FloatingBubbleService extends Service {
                     barPaint.setColor(colors[i % colors.length]);
                     canvas.drawRoundRect(start + i * (barWidth + gap), baseline - height, start + i * (barWidth + gap) + barWidth, baseline, barWidth, barWidth, barPaint);
                 }
+                // Small orbiting music notes give the assistant bubble a live audio identity.
+                float orbit = Math.min(w, h) * 0.39f;
+                float noteAlpha = 150f + 80f * (0.5f + 0.5f * (float) Math.sin(phase * 2.4f));
+                musicNotePaint.setColor(Color.argb((int) noteAlpha, 226, 232, 255));
+                musicNotePaint.setTextSize(Math.max(dp(12), w * 0.19f));
+                float noteOffset = (float) Math.sin(phase * 1.4f) * dp(2);
+                canvas.drawText("♪", w * 0.5f - orbit, h * 0.27f + noteOffset, musicNotePaint);
+                canvas.drawText("♫", w * 0.5f + orbit, h * 0.62f - noteOffset, musicNotePaint);
                 return;
             }
             float cx = w * 0.5f;

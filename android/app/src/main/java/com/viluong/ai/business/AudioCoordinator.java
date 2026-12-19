@@ -1422,7 +1422,7 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
 
         int result = TextToSpeech.ERROR;
         try {
-            result = sharedTts.speak(item.text, TextToSpeech.QUEUE_FLUSH, params, uttId);
+            result = sharedTts.speak(item.text, TextToSpeech.QUEUE_ADD, params, uttId);
         } catch (Exception e) {
             Log.e(TAG, "sharedTts.speak exception", e);
         }

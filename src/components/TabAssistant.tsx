@@ -52,6 +52,7 @@ import {
   nativeRequestRingerPolicyAccess,
   nativeOpenWifiPanel,
   nativeOpenBluetoothSettings,
+  nativeStopAssistantSpeechOnly,
   nativeRequestEnableBluetooth,
   nativeOpenSmsComposer,
 } from '../utils/capacitorBridge';
@@ -608,6 +609,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
   };
 
   const stopListening = (opts?: { manual?: boolean }) => {
+    void nativeStopAssistantSpeechOnly();
     clearFollowUpTimer();
     if (opts?.manual) {
       userManuallyStoppedMicRef.current = true;

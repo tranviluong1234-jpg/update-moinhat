@@ -1,5 +1,5 @@
 import { Loader2, Search, Settings } from 'lucide-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppSettings,
   MonitoredApp,
@@ -26,6 +26,46 @@ import {
 import { dispatchActionTtsEvent } from '../utils/tts';
 import { Icon3D, Icon3DName } from './Icon3D';
 import { LiquidCheckbox, LiquidToggle } from './LiquidControls';
+
+type InstalledAppRowProps = {
+  app: MonitoredApp;
+  failedIcon: boolean;
+  onToggle: (packageName: string) => void;
+  onIconError: (packageName: string) => void;
+};
+
+const InstalledAppPickerRow = React.memo(function InstalledAppPickerRow({
+  app,
+  failedIcon,
+  onToggle,
+  onIconError,
+}: InstalledAppRowProps) {
+  const packageName = String(app.packageName || '');
+  const appName = String(app.name || packageName || 'Ứng dụng không tên');
+  return (
+    <div className="app-card-muted p-3 flex items-center gap-3">
+      {app.iconBase64 && !failedIcon ? (
+        <img
+          src={app.iconBase64}
+          alt={appName}
+          onError={() => onIconError(packageName)}
+          loading="lazy"
+          className="w-8 h-8 rounded-xl object-cover shrink-0 border border-white/70 bg-white/80"
+        />
+      ) : (
+        <Icon3D name={app.category === 'bank' ? 'bank' : packageName.includes('zalo') ? 'zalo' : 'notifications'} size={28} />
+      )}
+      <div className="flex-1 min-w-0">
+        <LiquidCheckbox
+          checked={Boolean(app.selected)}
+          onChange={() => onToggle(packageName)}
+          label={`${appName}${app.isSystem ? ' (Hệ thống)' : ''}`}
+          sublabel={packageName}
+        />
+      </div>
+    </div>
+  );
+});
 
 interface TabNotificationsProps {
   settings: AppSettings;
@@ -79,6 +119,8 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
     () => audioTaskManager.getSnapshot().notificationPaused
   );
   const [failedIconPkgs, setFailedIconPkgs] = useState<Record<string, boolean>>({});
+  const [visibleAppLimit, setVisibleAppLimit] = useState(60);
+  const scanRequestRef = useRef(0);
   const requestingPermissionRef = useRef(false);
   const reconciledNativeAppsRef = useRef(false);
   const latestPermissionsRef = useRef(settings.permissions);
@@ -102,13 +144,25 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
     });
   }, []);
 
+  const closeAppPicker = useCallback(() => {
+    // Invalidate any in-flight scan result so it cannot update a closed dialog.
+    scanRequestRef.current += 1;
+    setPickerOpen(false);
+    setScanningApps(false);
+    setAppSearch('');
+    setProfileScanNote('');
+    setVisibleAppLimit(60);
+    setFailedIconPkgs({});
+    setDraftApps(apps.filter((app) => app.installed));
+  }, [apps]);
+
   useEffect(() => {
     if (!pickerOpen) return;
     return registerBackModalHandler('notifications-app-picker', () => {
-      setPickerOpen(false);
+      closeAppPicker();
       return true;
     });
-  }, [pickerOpen]);
+  }, [pickerOpen, closeAppPicker]);
 
   // Automatically reconcile monitored apps with real installed PackageManager list on Android
   useEffect(() => {
@@ -394,53 +448,88 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
   };
 
   const handleOpenAppScanner = async () => {
+    const requestId = ++scanRequestRef.current;
     setAppSearch('');
+    setVisibleAppLimit(60);
     setPickerOpen(true);
     setScanningApps(true);
-    onSpeakText('Đang quét ứng dụng đã cài và ứng dụng hệ thống trên máy');
+    setProfileScanNote('Đang mở danh sách ứng dụng; có thể Đóng hoặc Hủy bất cứ lúc nào.');
 
     try {
       const bridge = getBridge();
-      if (bridge) {
-        const res = await bridge.getInstalledApps();
-        if (res.apps && res.apps.length > 0) {
-          const prevSelectedMap = new Map(apps.map((a) => [a.packageName, a.selected]));
-          const prevIconMap = new Map(apps.map((a) => [a.packageName, a.iconBase64]));
-          setProfileScanNote(res.profileScanNote || 'Đã quét danh sách ứng dụng trong hồ sơ Android hiện có quyền truy cập.');
-          const realApps = res.apps
-            .filter((app) => app.installed !== false)
-            .map((app) => ({
-              ...app,
-              iconBase64: app.iconBase64 || prevIconMap.get(app.packageName),
-              installed: true,
-              selected: prevSelectedMap.has(app.packageName)
-                ? Boolean(prevSelectedMap.get(app.packageName))
-                : Boolean(app.selected),
-            }));
-          setFailedIconPkgs({});
-          setDraftApps(realApps);
-          onUpdateApps(realApps);
-          setScanningApps(false);
-          return;
-        }
-        setProfileScanNote('Android không trả về ứng dụng nào trong lần quét này. Danh sách cũ được giữ nguyên; chưa xác nhận quét thành công.');
-      } else {
-        setProfileScanNote('Không có cầu nối Android để quét ứng dụng thật. Danh sách cũ được giữ nguyên.');
+      if (!bridge?.getInstalledApps) {
+        setProfileScanNote('Không có cầu nối Android để quét ứng dụng thật. Danh sách đã lưu được giữ nguyên.');
+        setDraftApps(apps.filter((a) => a.installed));
+        return;
       }
-      setDraftApps(apps.filter((a) => a.installed));
+
+      let timeoutId = 0;
+      const timeout = new Promise<never>((_, reject) => {
+        timeoutId = window.setTimeout(() => reject(new Error('Quét ứng dụng quá thời gian chờ (15 giây).')), 15000);
+      });
+      let res: Awaited<ReturnType<typeof bridge.getInstalledApps>>;
+      try {
+        res = await Promise.race([bridge.getInstalledApps(), timeout]);
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
+      if (requestId !== scanRequestRef.current) return;
+
+      const prevSelectedMap = new Map(apps.map((a) => [a.packageName, a.selected]));
+      const prevIconMap = new Map(apps.map((a) => [a.packageName, a.iconBase64]));
+      const seen = new Set<string>();
+      const realApps = (Array.isArray(res?.apps) ? res.apps : [])
+        .filter((app) => app && app.installed !== false && typeof app.packageName === 'string' && app.packageName.trim())
+        .filter((app) => {
+          const pkg = app.packageName.trim();
+          if (seen.has(pkg)) return false;
+          seen.add(pkg);
+          return true;
+        })
+        .map((app) => ({
+          ...app,
+          profileId: String(app.profileId || 'current'),
+          packageName: app.packageName.trim(),
+          name: String(app.name || app.packageName || 'Ứng dụng không tên'),
+          iconBase64: app.iconBase64 || prevIconMap.get(app.packageName),
+          installed: true,
+          selected: prevSelectedMap.has(app.packageName)
+            ? Boolean(prevSelectedMap.get(app.packageName))
+            : Boolean(app.selected),
+        }));
+      if (realApps.length > 0) {
+        setProfileScanNote(res.profileScanNote || `Đã quét ${realApps.length} ứng dụng trong các hồ sơ Android được phép truy cập.`);
+        setFailedIconPkgs({});
+        // Keep scan results local until the user taps Save; Cancel/Close must discard them.
+        setDraftApps(realApps);
+      } else {
+        setProfileScanNote('Android không trả về ứng dụng nào trong lần quét này. Danh sách cũ được giữ nguyên; chưa xác nhận quét thành công.');
+        setDraftApps(apps.filter((a) => a.installed));
+      }
     } catch (error) {
+      if (requestId !== scanRequestRef.current) return;
       setProfileScanNote(error instanceof Error ? `Không quét được ứng dụng: ${error.message}` : 'Không quét được ứng dụng trên thiết bị.');
       setDraftApps(apps.filter((a) => a.installed));
     } finally {
-      setScanningApps(false);
+      if (requestId === scanRequestRef.current) setScanningApps(false);
     }
   };
 
-  const toggleDraftApp = (pkg: string) => {
-    setDraftApps((prev) =>
-      prev.map((a) => (a.packageName === pkg ? { ...a, selected: !a.selected } : a))
-    );
-  };
+  const handleToggleDraftApp = useCallback((pkg: string) => {
+    setDraftApps((prev) => prev.map((app) => (app.packageName === pkg ? { ...app, selected: !app.selected } : app)));
+  }, []);
+  const handleIconError = useCallback((pkg: string) => {
+    setFailedIconPkgs((prev) => (prev[pkg] ? prev : { ...prev, [pkg]: true }));
+  }, []);
+  const filteredDraftApps = useMemo(() => {
+    const q = appSearch.trim().toLocaleLowerCase();
+    return draftApps.filter((app) => {
+      if (!app?.installed || !app.packageName) return false;
+      if (!q) return true;
+      return String(app.name || '').toLocaleLowerCase().includes(q) || app.packageName.toLocaleLowerCase().includes(q);
+    });
+  }, [draftApps, appSearch]);
+  const visibleDraftApps = filteredDraftApps.slice(0, visibleAppLimit);
 
   const handleSaveApps = async () => {
     const cleanedList = draftApps.filter((a) => a.installed);
@@ -449,10 +538,12 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
       .filter((a) => a.selected)
       .map((a) => a.packageName);
     const bridge = getBridge();
+    // Close immediately; a slow OEM NotificationListener/bridge response must
+    // never leave the picker looking frozen after the user taps Save.
+    closeAppPicker();
     if (bridge?.setMonitoredPackages) {
-      await bridge.setMonitoredPackages({ packages: selectedPackages }).catch(() => {});
+      void bridge.setMonitoredPackages({ packages: selectedPackages }).catch(() => {});
     }
-    setPickerOpen(false);
     dispatchActionTtsEvent('save', {
       entity: 'danh sách ứng dụng',
       message: `Đã lưu ${selectedPackages.length} ứng dụng đọc thông báo`,
@@ -935,16 +1026,52 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
               onClick={onTriggerRainAlert}
               className="btn-glass-3d min-h-[42px] px-4 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0"
             >
-              Thử cảnh báo mưa
+              Kiểm tra thời tiết
             </button>
           </div>
+          {weather?.officialAlerts && weather.officialAlerts.length > 0 && (
+            <div className="rounded-xl border border-rose-400/60 bg-rose-500/10 p-3 space-y-1">
+              <p className="text-xs font-extrabold text-rose-700 dark:text-rose-300">Cảnh báo chính thức · NCHMF</p>
+              {weather.officialAlerts.slice(0, 3).map((alert, index) => (
+                <p key={`${alert.headline}-${index}`} className="text-xs app-text-muted">
+                  {alert.headline}{alert.area ? ` · ${alert.area}` : ''}{alert.expiresAt ? ` · Hết hạn ${new Date(alert.expiresAt).toLocaleString('vi-VN')}` : ''}
+                </p>
+              ))}
+            </div>
+          )}
+          {weather?.fishing && (
+            <div className="rounded-xl border border-cyan-400/50 bg-cyan-500/10 p-3 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-extrabold">Điều kiện câu cá (dự báo tổng hợp)</p>
+                <span className="text-xs font-extrabold tabular-nums">{weather.fishing.score}/100 · {weather.fishing.rating}</span>
+              </div>
+              <p className="text-xs app-text-muted">{weather.fishing.detail}</p>
+              <p className="text-[10px] app-text-muted">{weather.fishing.pressureAvailable && typeof weather.fishing.pressureTrendHpa === 'number'
+                ? `Xu hướng áp suất 3 giờ: ${weather.fishing.pressureTrendHpa > 0 ? '+' : ''}${weather.fishing.pressureTrendHpa.toFixed(1)} hPa.`
+                : 'Chưa có dữ liệu áp suất đủ tin cậy để chấm yếu tố này.'}</p>
+              {weather.fishing.alertMessage && (
+                <p className="text-xs font-semibold text-cyan-800 dark:text-cyan-200">{weather.fishing.alertMessage}</p>
+              )}
+              <p className="text-[10px] app-text-muted">Chỉ số tham khảo từ gió, mưa, nhiệt độ và xu hướng áp suất; không phải cảnh báo khí tượng chính thức.</p>
+            </div>
+          )}
         </div>
       </div>
 
       {/* App Scanner Modal with 3D Glass Checkboxes */}
       {pickerOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="app-card max-w-lg w-full p-6 space-y-4 shadow-2xl">
+        <div
+          className="fixed inset-0 z-[10000] bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-4 pointer-events-auto"
+          onClick={closeAppPicker}
+          role="presentation"
+        >
+          <div
+            className="app-card max-w-lg w-full p-5 space-y-4 shadow-2xl relative isolate max-h-[88dvh] overflow-hidden flex flex-col"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Quét app thật trên máy và app hệ thống"
+            onClick={(event) => event.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
                 <Icon3D name="scan" size={36} />
@@ -952,7 +1079,7 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setPickerOpen(false)}
+                onClick={closeAppPicker}
                 className="btn-glass-secondary px-3 py-1.5 text-xs font-bold cursor-pointer"
               >
                 Đóng
@@ -969,7 +1096,10 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
               <input
                 type="text"
                 value={appSearch}
-                onChange={(e) => setAppSearch(e.target.value)}
+                onChange={(e) => {
+                  setAppSearch(e.target.value);
+                  setVisibleAppLimit(60);
+                }}
                 placeholder="Tìm tên app hoặc package..."
                 className="app-input w-full min-h-[38px] pl-9 pr-3 text-xs"
               />
@@ -981,51 +1111,31 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
                 <span>Đang quét PackageManager trên thiết bị...</span>
               </div>
             ) : (
-              <div className="max-h-72 overflow-y-auto space-y-2.5 pr-1">
-                {draftApps
-                  .filter((a) => {
-                    if (!a.installed) return false;
-                    const q = appSearch.trim().toLowerCase();
-                    if (!q) return true;
-                    return (
-                      a.name.toLowerCase().includes(q) ||
-                      a.packageName.toLowerCase().includes(q)
-                    );
-                  })
-                  .map((app) => (
-                    <div key={app.packageName} className="app-card-muted p-3 flex items-center gap-3">
-                      {app.iconBase64 && !failedIconPkgs[app.packageName] ? (
-                        <img
-                          src={app.iconBase64}
-                          alt={app.name}
-                          onError={() =>
-                            setFailedIconPkgs((prev) => ({ ...prev, [app.packageName]: true }))
-                          }
-                          className="w-8 h-8 rounded-xl object-cover shrink-0 border border-white/70 bg-white/80"
-                        />
-                      ) : (
-                        <Icon3D
-                          name={app.category === 'bank' ? 'bank' : app.packageName.includes('zalo') ? 'zalo' : 'notifications'}
-                          size={28}
-                        />
-                      )}
-                      <div className="flex-1 min-w-0">
-                        <LiquidCheckbox
-                          checked={app.selected}
-                          onChange={() => toggleDraftApp(app.packageName)}
-                          label={`${app.name}${app.isSystem ? ' (Hệ thống)' : ''}`}
-                          sublabel={app.packageName}
-                        />
-                      </div>
-                    </div>
-                  ))}
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-2.5 pr-1">
+                {visibleDraftApps.map((app) => (
+                  <InstalledAppPickerRow
+                    key={`${app.profileId || 'current'}:${app.packageName}`}
+                    app={app}
+                    failedIcon={Boolean(failedIconPkgs[app.packageName])}
+                    onToggle={handleToggleDraftApp}
+                    onIconError={handleIconError}
+                  />
+                ))}
+                {filteredDraftApps.length === 0 && (
+                  <p className="py-6 text-center text-xs app-text-muted">Không tìm thấy ứng dụng phù hợp.</p>
+                )}
+                {visibleDraftApps.length < filteredDraftApps.length && (
+                  <button type="button" onClick={() => setVisibleAppLimit((n) => n + 60)} className="w-full py-2 text-xs font-bold app-text-muted">
+                    Tải thêm {Math.min(60, filteredDraftApps.length - visibleDraftApps.length)} ứng dụng ({visibleDraftApps.length}/{filteredDraftApps.length})
+                  </button>
+                )}
               </div>
             )}
 
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setPickerOpen(false)}
+                onClick={closeAppPicker}
                 className="btn-glass-secondary min-h-[42px] px-4 text-xs font-bold cursor-pointer"
               >
                 Hủy
