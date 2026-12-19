@@ -74,7 +74,7 @@ jobs:
               --sdk_root="$SDK_ROOT" \
               --channel=3 \
               "platform-tools" \
-              "platforms;android-37.0" \
+              "platforms;android-37" \
               "build-tools;36.0.0"; then
               INSTALLED=true
               break
@@ -104,16 +104,10 @@ jobs:
             exit 1
           fi
 
-          if [ ! -f "$SDK_ROOT/platforms/android-37.0/android.jar" ]; then
+          if [ ! -f "$SDK_ROOT/platforms/android-37/android.jar" ]; then
             echo "::error::Android SDK Platform 37.0 android.jar is missing."
             find "$SDK_ROOT/platforms" -maxdepth 2 -type f -name android.jar -print || true
             exit 1
-          fi
-
-          # Android 37.0 is installed in android-37.0, but AGP compileSdk 37
-          # may look for the conventional android-37 directory. Keep both paths.
-          if [ ! -e "$SDK_ROOT/platforms/android-37" ]; then
-            ln -s android-37.0 "$SDK_ROOT/platforms/android-37"
           fi
 
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
@@ -242,5 +236,31 @@ jobs:
         with:
           name: vi-luong-ai-business-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Package source ZIP
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          ZIP_PATH="artifacts/vi-luong-business-source.zip"
+          rm -f "$ZIP_PATH"
+          zip -r "$ZIP_PATH" . \
+            -x ".git/*" \
+               "node_modules/*" \
+               "android/.gradle/*" \
+               "android/app/build/*" \
+               "dist/*" \
+               "artifacts/*" \
+               "**/.DS_Store"
+          unzip -t "$ZIP_PATH"
+          test -s "$ZIP_PATH"
+          ls -lh "$ZIP_PATH"
+
+      - name: Upload source ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vi-luong-business-source
+          path: artifacts/vi-luong-business-source.zip
           if-no-files-found: error
           retention-days: 30

@@ -1645,6 +1645,15 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
                 return;
             }
 
+            // A single command-recognition session owns SpeechRecognizer at a time.
+            // This also protects against simultaneous requests from the tab and bubble.
+            if (commandMicBusy || micMode == MicMode.COMMAND_LISTENING) {
+                logMicStep(requestedLogSessionId, 12, "command_mic_already_owned",
+                    "ownerBackgroundBubble=" + commandOwnedByBackgroundBubble);
+                if (callback != null) callback.onError(SpeechRecognizer.ERROR_RECOGNIZER_BUSY);
+                return;
+            }
+
             if (wakeAudioRecordActive && waitRetries < MAX_WAKE_MIC_RELEASE_RETRIES) {
                 wakeReleasePendingForSpeech = true;
                 AiForegroundService.setWakeListenerPaused(true);
