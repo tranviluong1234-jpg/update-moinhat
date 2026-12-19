@@ -4432,7 +4432,7 @@ export default function App() {
               onTriggerRainAlert={() => {
                 void runAutoStormCheck(true, true);
               }}
-              onSpeakText={(t) => speak(t)}
+              onSpeakText={(t: string) => speak(t)}
               onReportAppError={reportAppError}
               onOpenAssistantTab={() => handleSelectTab('assistant')}
               onMarkAsRead={handleMarkNotificationRead}
@@ -5157,7 +5157,7 @@ export default function App() {
           settings={settings}
           onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
           onClose={() => setShowLockPermissionsModal(false)}
-          onSpeakText={(t) => speak(t)}
+          onSpeakText={(t: string) => speak(t)}
         />
       )}
 
