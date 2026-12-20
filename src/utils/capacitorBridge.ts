@@ -171,6 +171,9 @@ export interface AdaptiveVoiceDiagnosticsSnapshot {
 }
 
 export interface ViLuongBridgePlugin {
+  syncWeatherWidgetApiKey?: (options: { apiKey: string }) => Promise<{ ok: boolean }>;
+  setWeatherWidgetStyle?: (options: { style: number }) => Promise<{ ok: boolean; style?: number }>;
+  syncWeatherWidgetReminder?: (options: { text: string }) => Promise<{ ok: boolean }>;
   requestNotificationAccess: () => Promise<{ granted: boolean; opened?: boolean }>;
   isNotificationAccessEnabled: () => Promise<{ enabled: boolean }>;
   requestPostNotificationsPermission: () => Promise<{ granted: boolean }>;
@@ -297,6 +300,18 @@ export interface ViLuongBridgePlugin {
   requestRingerPolicyAccess: () => Promise<{ opened: boolean }>;
   openWifiPanel: () => Promise<{ opened: boolean }>;
   openBluetoothSettings: () => Promise<{ opened: boolean }>;
+  openSystemSettings: (options: { screen: string }) => Promise<{ opened: boolean; error?: string }>;
+  getSystemVolume: (options: { stream: 'media' | 'ring' | 'notification' | 'alarm' | 'call' }) => Promise<{ ok: boolean; value?: number; index?: number; max?: number; error?: string }>;
+  setSystemVolume: (options: { stream: 'media' | 'ring' | 'notification' | 'alarm' | 'call'; value: number }) => Promise<{ ok: boolean; value?: number; index?: number; max?: number; error?: string }>;
+  setImmersiveVideoMode: (options: { enabled: boolean }) => Promise<{ ok: boolean; enabled?: boolean; error?: string }>;
+  setMediaFullscreenActive: (options: { active: boolean }) => Promise<{ ok: boolean; active?: boolean }>;
+  getVideoScreenBrightness: () => Promise<{ ok: boolean; value?: number }>;
+  setVideoScreenBrightness: (options: { value: number }) => Promise<{ ok: boolean; error?: string }>;
+  setDeviceAlarm: (options: { hour: number; minute: number; message?: string; dayOffset?: number; weekday?: number }) => Promise<{ ok: boolean; requested?: boolean; dayOffset?: number; dateSpecificSupported?: boolean; fallbackOpened?: boolean; error?: string }>;
+  setDeviceTimer: (options: { seconds: number; message?: string }) => Promise<{ ok: boolean; requested?: boolean; fallbackOpened?: boolean; error?: string }>;
+  openClockScreen: (options: { screen: 'alarms' | 'timers' | 'stopwatch' }) => Promise<{ opened: boolean }>;
+  getWifiStatus: () => Promise<{ supported: boolean; enabled: boolean; state?: number; error?: string }>;
+  openHomeScreen: () => Promise<{ opened: boolean; error?: string }>;
   openSmsComposer: (options: { phone: string; message: string }) => Promise<{ opened: boolean; error?: string }>;
   openZaloChat: (options: { phone: string }) => Promise<{ opened: boolean }>;
   findAndCallContact: (options: {
@@ -326,6 +341,8 @@ export interface ViLuongBridgePlugin {
     enabled: boolean;
     reason?: string;
   }) => Promise<BackgroundAssistantStatusSnapshot>;
+  setNotificationReaderEnabled?: (options: { enabled: boolean }) => Promise<{ ok: boolean; enabled: boolean; assistantEnabled?: boolean }>;
+  getQuickSettingsFeatureStates?: () => Promise<{ assistantEnabled: boolean; notificationReaderEnabled: boolean; notificationAccessGranted: boolean }>;
   getAdaptiveVoiceDiagnostics: () => Promise<AdaptiveVoiceDiagnosticsSnapshot>;
   testOfflineKws: () => Promise<OfflineKwsTestResult>;
   stopOfflineKwsTest: () => Promise<{ ok: boolean; stopping: boolean }>;
@@ -385,6 +402,7 @@ export interface ViLuongBridgePlugin {
     base64: string;
     mimeType?: string;
   }) => Promise<{ saved: boolean; path?: string; error?: string }>;
+  downloadDirectMediaUrl: (options: { url: string; fileName: string }) => Promise<{ started: boolean; downloadId?: number; fileName?: string; error?: string }>;
   openAppNotificationDetails: () => Promise<{ opened: boolean }>;
   isGpsEnabled: () => Promise<{ enabled: boolean }>;
   openLocationSettings: () => Promise<{ opened: boolean }>;
@@ -595,7 +613,8 @@ export interface ViLuongBridgePlugin {
       | 'nativeSpeechError'
       | 'nativeSpeechEnd'
       | 'nativeSpeechState'
-      | 'assistantBackgroundStateChanged',
+      | 'assistantBackgroundStateChanged'
+      | 'quickSettingsFeatureStateChanged',
     listenerFunc: (data: any) => void
   ) => Promise<PluginListenerHandle>;
 }
@@ -982,9 +1001,65 @@ export async function nativeOpenWifiPanel() {
   try { return (await ViLuongBridge.openWifiPanel()).opened; } catch { return false; }
 }
 
+export async function nativeGetWifiStatus() {
+  if (!isNativeAndroid() || !ViLuongBridge?.getWifiStatus) return null;
+  try { return await ViLuongBridge.getWifiStatus(); } catch { return null; }
+}
+
+export async function nativeOpenHomeScreen() {
+  if (!isNativeAndroid() || !ViLuongBridge?.openHomeScreen) return false;
+  try { return Boolean((await ViLuongBridge.openHomeScreen()).opened); } catch { return false; }
+}
+
 export async function nativeOpenBluetoothSettings() {
   if (!isNativeAndroid() || !ViLuongBridge?.openBluetoothSettings) return false;
   try { return (await ViLuongBridge.openBluetoothSettings()).opened; } catch { return false; }
+}
+
+export async function nativeOpenSystemSettings(screen: string): Promise<{ opened: boolean; error?: string }> {
+  if (!isNativeAndroid() || !ViLuongBridge?.openSystemSettings) {
+    return { opened: false, error: 'Chức năng cài đặt hệ thống chỉ hỗ trợ trên Android.' };
+  }
+  try { return await ViLuongBridge.openSystemSettings({ screen }); }
+  catch (e) { return { opened: false, error: e instanceof Error ? e.message : 'Không mở được trang Cài đặt.' }; }
+}
+
+export async function nativeGetSystemVolume(stream: 'media' | 'ring' | 'notification' | 'alarm' | 'call') {
+  if (!isNativeAndroid() || !ViLuongBridge?.getSystemVolume) return null;
+  try { return await ViLuongBridge.getSystemVolume({ stream }); } catch { return null; }
+}
+
+export async function nativeSetSystemVolume(
+  stream: 'media' | 'ring' | 'notification' | 'alarm' | 'call', value: number
+): Promise<{ ok: boolean; value?: number; error?: string }> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setSystemVolume) {
+    return { ok: false, error: 'Điều khiển âm lượng hệ thống chỉ hỗ trợ trên Android.' };
+  }
+  try { return await ViLuongBridge.setSystemVolume({ stream, value: Math.max(0, Math.min(100, Math.round(value))) }); }
+  catch (e) { return { ok: false, error: e instanceof Error ? e.message : 'Không điều chỉnh được âm lượng hệ thống.' }; }
+}
+
+export async function nativeSetDeviceAlarm(options: {
+  hour: number; minute: number; message?: string; dayOffset?: number; weekday?: number;
+}) {
+  if (!isNativeAndroid() || !ViLuongBridge?.setDeviceAlarm) {
+    return { ok: false, requested: false, error: 'Đặt báo thức cần ứng dụng Android.' };
+  }
+  try { return await ViLuongBridge.setDeviceAlarm(options); }
+  catch (e) { return { ok: false, requested: false, error: e instanceof Error ? e.message : 'Không gửi được lệnh đặt báo thức.' }; }
+}
+
+export async function nativeSetDeviceTimer(options: { seconds: number; message?: string }) {
+  if (!isNativeAndroid() || !ViLuongBridge?.setDeviceTimer) {
+    return { ok: false, requested: false, error: 'Hẹn giờ cần ứng dụng Android.' };
+  }
+  try { return await ViLuongBridge.setDeviceTimer(options); }
+  catch (e) { return { ok: false, requested: false, error: e instanceof Error ? e.message : 'Không gửi được lệnh hẹn giờ.' }; }
+}
+
+export async function nativeOpenClockScreen(screen: 'alarms' | 'timers' | 'stopwatch') {
+  if (!isNativeAndroid() || !ViLuongBridge?.openClockScreen) return false;
+  try { return Boolean((await ViLuongBridge.openClockScreen({ screen })).opened); } catch { return false; }
 }
 
 export async function nativeOpenSmsComposer(phone: string, message: string) {
@@ -2095,6 +2170,37 @@ export async function nativeSaveBinaryFileToDevice(options: {
   }
 }
 
+export async function nativeSetMediaFullscreenActive(active: boolean): Promise<void> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setMediaFullscreenActive) return;
+  try { await ViLuongBridge.setMediaFullscreenActive({ active }); } catch { /* React overlay still covers in-app controls */ }
+}
+
+export async function nativeGetVideoScreenBrightness(): Promise<number | null> {
+  if (!isNativeAndroid() || !ViLuongBridge?.getVideoScreenBrightness) return null;
+  try { const result = await ViLuongBridge.getVideoScreenBrightness(); return result.ok && Number.isFinite(result.value) ? Math.max(1, Math.min(100, Number(result.value))) : null; } catch { return null; }
+}
+
+export async function nativeSetVideoScreenBrightness(value: number): Promise<void> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setVideoScreenBrightness) return;
+  try { await ViLuongBridge.setVideoScreenBrightness({ value: Math.round(value) }); } catch { /* CSS brightness remains as a web fallback */ }
+}
+
+export async function nativeSetImmersiveVideoMode(enabled: boolean): Promise<void> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setImmersiveVideoMode) return;
+  try { await ViLuongBridge.setImmersiveVideoMode({ enabled }); } catch { /* browser fullscreen still works */ }
+}
+
+export async function nativeDownloadDirectMediaUrl(options: { url: string; fileName: string }) {
+  if (!isNativeAndroid() || !ViLuongBridge?.downloadDirectMediaUrl) {
+    return { started: false, error: 'Tải media trực tiếp chỉ khả dụng trong APK Android.' };
+  }
+  try {
+    return await ViLuongBridge.downloadDirectMediaUrl(options);
+  } catch (error) {
+    return { started: false, error: error instanceof Error ? error.message : 'Không thể bắt đầu tải media.' };
+  }
+}
+
 export async function nativeGetBackgroundAssistantStatus(): Promise<BackgroundAssistantStatusSnapshot | null> {
   if (!isNativeAndroid() || !ViLuongBridge?.getBackgroundAssistantStatus) return null;
   try {
@@ -2139,6 +2245,16 @@ export async function nativeTestOfflineKws(): Promise<OfflineKwsTestResult> {
 export async function nativeStopOfflineKwsTest(): Promise<void> {
   if (!isNativeAndroid() || !ViLuongBridge?.stopOfflineKwsTest) return;
   try { await ViLuongBridge.stopOfflineKwsTest(); } catch { /* ignore */ }
+}
+
+export async function nativeSetNotificationReaderEnabled(enabled: boolean): Promise<boolean> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setNotificationReaderEnabled) return false;
+  try {
+    const result = await ViLuongBridge.setNotificationReaderEnabled({ enabled });
+    return Boolean(result?.ok && result.enabled === enabled);
+  } catch {
+    return false;
+  }
 }
 
 export function addAssistantBackgroundStateListener(

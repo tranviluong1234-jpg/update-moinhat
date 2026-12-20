@@ -34,6 +34,7 @@ import {
   WeatherState,
 } from './types/app';
 import { FloatingToastBubble } from './components/FloatingToastBubble';
+import { ClassificationConfig, loadClassificationConfig, saveClassificationConfig, rerunCustomerCategorization, rerunInventoryCategorization } from './services/classificationStore';
 import { LiquidMediaPlayer } from './components/LiquidMediaPlayer';
 import { audioTaskManager } from './services/audioTaskManager';
 import { handleNativeMediaSessionAction } from './services/mediaPlayerStore';
@@ -348,6 +349,7 @@ export default function App() {
   const [orders, setOrders] = useState<Order[]>(() => loadOrdersWithMigration().map((order) => ({ ...order, customerName: normalizeVietnamesePersonName(order.customerName || ''), address: normalizeVietnameseAddress(order.address || '') })));
   const [customers, setCustomers] = useState<Customer[]>(() => loadCustomersWithMigration().map((customer) => ({ ...customer, name: normalizeVietnamesePersonName(customer.name || ''), address: normalizeVietnameseAddress(customer.address || '') })));
   const [inventory, setInventory] = useState<InventoryItem[]>(loadInventoryWithMigration);
+  const [classification, setClassification] = useState<ClassificationConfig>(loadClassificationConfig);
   const [settings, setSettings] = useState<AppSettings>(() => {
     const loaded = loadStorage<Partial<AppSettings>>('vl_settings', DEFAULT_SETTINGS);
     const hasExplicitPriority =
@@ -453,6 +455,20 @@ export default function App() {
   const [weatherIslandDismissed, setWeatherIslandDismissed] = useState(false);
   const [speechBlockedDismissed, setSpeechBlockedDismissed] = useState(false);
   const [isScreenLocked, setIsScreenLocked] = useState(false);
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const debt = customers
+      .filter((customer) => Number(customer.totalDebt || 0) > 0)
+      .sort((a, b) => Number(b.totalDebt || 0) - Number(a.totalDebt || 0))[0];
+    const delivery = orders
+      .filter((order) => order.status !== 'paid' && order.deliveryDate)
+      .sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)))[0];
+    const reminder = debt
+      ? `Khách ${debt.name} còn nợ ${Math.round(debt.totalDebt).toLocaleString('vi-VN')}đ`
+      : delivery ? `Lịch giao: ${delivery.customerName} · ${delivery.deliveryDate}` : 'Không có khoản nợ hoặc lịch giao cần nhắc';
+    void getBridge()?.syncWeatherWidgetReminder?.({ text: reminder }).catch(() => {});
+  }, [orders, customers]);
 
   useEffect(() => {
     if (rainAlertMessage) setWeatherIslandDismissed(false);
@@ -867,6 +883,17 @@ export default function App() {
   useEffect(() => saveStorageSafe('vl_orders', orders), [orders]);
   useEffect(() => saveStorageSafe('vl_customers', customers), [customers]);
   useEffect(() => saveStorageSafe('vl_inventory', inventory), [inventory]);
+  useEffect(() => saveClassificationConfig(classification), [classification]);
+  useEffect(() => {
+    setCustomers(prev => {
+      const next = rerunCustomerCategorization(prev, orders, classification.customerGroups);
+      return next.some((c, i) => c.category !== prev[i]?.category) ? next : prev;
+    });
+    setInventory(prev => {
+      const next = rerunInventoryCategorization(prev, classification.inventoryTypes);
+      return next.some((item, i) => item.category !== prev[i]?.category) ? next : prev;
+    });
+  }, [orders, customers, inventory, classification.customerGroups, classification.inventoryTypes]);
   useEffect(() => saveStorageSafe('vl_settings', settings), [settings]);
   useEffect(() => saveStorageSafe('vl_saved_bank', savedBank), [savedBank]);
   useEffect(() => saveStorageSafe('vl_monitored_apps', apps), [apps]);
@@ -1495,6 +1522,7 @@ export default function App() {
     let notifHandle: { remove: () => Promise<void> } | null = null;
     let pocketHandle: { remove: () => Promise<void> } | null = null;
     let mediaSessionHandle: { remove: () => Promise<void> } | null = null;
+    let quickSettingsHandle: { remove: () => Promise<void> } | null = null;
     const recentSigMap = new Map<string, number>();
 
     const applyNativeBgState = (
@@ -1555,6 +1583,50 @@ export default function App() {
         if (diag) setAdaptiveVoiceDiagnostics(diag);
       });
     });
+
+    bridge
+      .addListener('quickSettingsFeatureStateChanged', (payload) => {
+        setSettings((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          if (typeof payload?.notificationReaderEnabled === 'boolean'
+            && prev.notificationReadingEnabled !== payload.notificationReaderEnabled) {
+            next.notificationReadingEnabled = payload.notificationReaderEnabled;
+            changed = true;
+          }
+          if (typeof payload?.assistantEnabled === 'boolean') {
+            if (Boolean(prev.backgroundAssistantEverywhere ?? prev.wakeWordEnabled) !== payload.assistantEnabled) {
+              next.backgroundAssistantEverywhere = payload.assistantEnabled;
+              next.wakeWordEnabled = payload.assistantEnabled;
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      })
+      .then((h) => { quickSettingsHandle = h; })
+      .catch(() => {});
+
+    void bridge.getQuickSettingsFeatureStates?.().then((state) => {
+      if (typeof state?.notificationReaderEnabled === 'boolean' || typeof state?.assistantEnabled === 'boolean') {
+        setSettings((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          if (typeof state.notificationReaderEnabled === 'boolean'
+            && prev.notificationReadingEnabled !== state.notificationReaderEnabled) {
+            next.notificationReadingEnabled = state.notificationReaderEnabled;
+            changed = true;
+          }
+          if (typeof state.assistantEnabled === 'boolean'
+            && Boolean(prev.backgroundAssistantEverywhere ?? prev.wakeWordEnabled) !== state.assistantEnabled) {
+            next.backgroundAssistantEverywhere = state.assistantEnabled;
+            next.wakeWordEnabled = state.assistantEnabled;
+            changed = true;
+          }
+          return changed ? next : prev;
+        });
+      }
+    }).catch(() => {});
 
     const syncRealPermissionsFromNative = () => {
       void bridge.getPermissionStatuses?.()
@@ -1839,10 +1911,11 @@ export default function App() {
           rawAction === 'next' ||
           rawAction === 'previous' ||
           rawAction === 'stop' ||
+          rawAction === 'close' ||
           rawAction === 'seek'
         ) {
           handleNativeMediaSessionAction(
-            rawAction,
+            rawAction === 'close' ? 'stop' : rawAction,
             typeof payload?.positionMs === 'number' ? payload.positionMs : undefined
           );
         }
@@ -1862,6 +1935,7 @@ export default function App() {
       notifHandle?.remove().catch(() => {});
       pocketHandle?.remove().catch(() => {});
       mediaSessionHandle?.remove().catch(() => {});
+      quickSettingsHandle?.remove().catch(() => {});
     };
   }, [appReady]);
 
@@ -2221,6 +2295,31 @@ export default function App() {
     };
   }, [appReady]);
 
+  const handleClassificationChange = (next: ClassificationConfig) => {
+    const previous = classification;
+    const migrate = (oldList: ClassificationConfig['customerGroups'], newList: ClassificationConfig['customerGroups'], value?: string) => {
+      if (!value) return value;
+      const oldDef = oldList.find(c => c.name === value);
+      if (!oldDef) return value;
+      const replacement = newList.find(c => c.id === oldDef.id);
+      return replacement ? replacement.name : 'Khác';
+    };
+    setCustomers(prev => prev.map(c => ({ ...c, category: migrate(previous.customerGroups, next.customerGroups, c.category) })));
+    setInventory(prev => prev.map(item => ({ ...item, category: migrate(previous.inventoryTypes, next.inventoryTypes, item.category) })));
+    saveClassificationConfig(next);
+    setClassification(next);
+  };
+
+  const handleRerunCategorization = () => {
+    setCustomers(prev => rerunCustomerCategorization(prev, orders, classification.customerGroups));
+    setInventory(prev => rerunInventoryCategorization(prev, classification.inventoryTypes));
+    speakAction('Đã chạy lại tự động phân loại cho các bản ghi chưa khóa thủ công.');
+  };
+
+  const handleUpdateCustomerCategory = (customerId: string, categoryName: string, manual: boolean) => {
+    setCustomers(prev => prev.map(c => c.id === customerId ? { ...c, category: categoryName, categoryManual: manual } : c));
+  };
+
   const handleApplyFullRestoreSnapshot = (
     data:
       | LocalDatabaseSnapshot
@@ -2229,12 +2328,14 @@ export default function App() {
           customers?: Customer[];
           inventory?: InventoryItem[];
           settings?: Partial<AppSettings>;
+          classification?: ClassificationConfig;
         }
   ) => {
     const full = data as Partial<LocalDatabaseSnapshot>;
     if (Array.isArray(full.orders)) setOrders(full.orders);
     if (Array.isArray(full.customers)) setCustomers(full.customers);
     if (Array.isArray(full.inventory)) setInventory(full.inventory);
+    if (full.classification) { saveClassificationConfig(full.classification); setClassification(full.classification); }
     if (full.settings) {
       setSettings((prev) => ({ ...prev, ...full.settings }));
       if (typeof full.settings.assistantVolume === 'number' && Number.isFinite(full.settings.assistantVolume)) {
@@ -4194,6 +4295,9 @@ export default function App() {
                 handleSelectTab('orders');
               }}
               onSpeakAction={speakAction}
+              classification={classification}
+              onClassificationChange={handleClassificationChange}
+              onRerunCategorization={handleRerunCategorization}
             />
           </div>
         )}
@@ -4222,6 +4326,10 @@ export default function App() {
             onEditOrder={(ord) => handleEditOrderFromList(ord)}
             onDeleteOrder={handleDeleteOrder}
             onSpeakAction={speakAction}
+            classification={classification}
+            onClassificationChange={handleClassificationChange}
+            onUpdateCustomerCategory={handleUpdateCustomerCategory}
+            onRerunCategorization={handleRerunCategorization}
             onSyncCustomerCalendar={async (customer, options) => {
               const cPhone = normalizeVNPhone(customer.phone || '');
               const targets = calendarRemindersRef.current.filter((r) => {

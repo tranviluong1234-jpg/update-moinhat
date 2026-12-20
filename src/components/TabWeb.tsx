@@ -1,6 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import {
   ExternalLink,
+  Download,
   Film,
   Loader2,
   MapPin,
@@ -40,8 +43,10 @@ import {
   toggleVideoPlayPause,
 } from '../services/mediaPlayerStore';
 import { openMediaExternalOption } from '../services/mediaSearchService';
+import { bestAvailableYouTubeQuality, loadMediaQualityPreference, MediaQualityMode, qualityLabel, saveMediaQualityPreference, VIDEO_QUALITY_OPTIONS, youtubeQualityForMode } from '../services/mediaQuality';
 import { showFloatingToast } from '../services/toastBus';
 import { openDeepLink } from '../utils/assistantEngine';
+import { nativeDownloadDirectMediaUrl, nativeGetVideoScreenBrightness, nativeSetImmersiveVideoMode, nativeSetMediaFullscreenActive, nativeSetVideoScreenBrightness } from '../utils/capacitorBridge';
 import { registerBackModalHandler } from '../utils/backNavigation';
 import {
   AssistantMiniBrowser,
@@ -104,12 +109,35 @@ export const TabWeb: React.FC<TabWebProps> = ({
     audioTaskManager.isDucked()
   );
   const [videoFullscreen, setVideoFullscreen] = useState(false);
+  const [videoFitMode, setVideoFitMode] = useState<'contain' | 'cover'>('contain');
+  const [videoOrientationMode, setVideoOrientationMode] = useState<'landscape' | 'auto'>('landscape');
+  const [videoHud, setVideoHud] = useState<{ text: string; kind: 'seek' | 'brightness' | 'volume'; value?: number } | null>(null);
+  const [videoBrightness, setVideoBrightness] = useState(100);
+  const [videoQuality, setVideoQuality] = useState<MediaQualityMode>(() => loadMediaQualityPreference('video'));
+  const [videoAvailableQualities, setVideoAvailableQualities] = useState<string[]>([]);
+  const [videoQualityNote, setVideoQualityNote] = useState('');
+  const gestureRef = useRef<{ startX: number; startY: number; lastX: number; lastY: number; mode: 'pending' | 'seek' | 'brightness' | 'volume'; startTime: number; startBrightness: number; startVolume: number; moved: boolean }>({ startX: 0, startY: 0, lastX: 0, lastY: 0, mode: 'pending', startTime: 0, startBrightness: 100, startVolume: 70, moved: false });
+  const lastVideoTapRef = useRef<{ at: number; x: number } | null>(null);
+  const lastBrightnessNativeUpdateRef = useRef(0);
+  const videoHudTimerRef = useRef<number | null>(null);
   const [musicHideCountdownSec, setMusicHideCountdownSec] = useState<number | null>(null);
   const [videoHideCountdownSec, setVideoHideCountdownSec] = useState<number | null>(null);
+  const mapHostRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const [mapLoadState, setMapLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [mapRetryKey, setMapRetryKey] = useState(0);
 
   const videoYtHostRef = useRef<HTMLDivElement | null>(null);
   const videoYtPlayerRef = useRef<YTPlayerInstance | null>(null);
   const videoYtReadyRef = useRef(false);
+  const videoQualityRef = useRef<MediaQualityMode>(videoQuality);
+  videoQualityRef.current = videoQuality;
+  useEffect(() => {
+    const connection = (navigator as Navigator & { connection?: { addEventListener?: (name: string, cb: () => void) => void; removeEventListener?: (name: string, cb: () => void) => void } }).connection;
+    const refreshPreference = () => setVideoQuality(loadMediaQualityPreference('video'));
+    connection?.addEventListener?.('change', refreshPreference);
+    return () => connection?.removeEventListener?.('change', refreshPreference);
+  }, []);
   const activeVideoTrackRef = useRef(playerState.video.currentTrack);
   const isVideoPlayingRef = useRef(false);
 
@@ -127,6 +155,70 @@ export const TabWeb: React.FC<TabWebProps> = ({
       unsubAudio();
     };
   }, []);
+
+  // Render maps locally with Leaflet; never navigate the WebView to OSM's export/embed page.
+  // Carto's raster tile endpoint is used with normal WebView Origin/Referer headers (no UA spoofing).
+  useEffect(() => {
+    if (!activeEmbed || activeEmbed.type === 'youtube' || !mapHostRef.current) return;
+
+    setMapLoadState('loading');
+    const host = mapHostRef.current;
+    const gps = activeEmbed.gpsCoords;
+    const center: [number, number] = gps ? [gps.lat, gps.lon] : [10.7626, 106.6022];
+    const map = L.map(host, { zoomControl: true, attributionControl: true }).setView(center, 14);
+    mapInstanceRef.current = map;
+    let settled = false;
+    let tileErrors = 0;
+    const failTimer = window.setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        setMapLoadState('failed');
+      }
+    }, 5600);
+
+    const tiles = L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+      crossOrigin: true,
+    });
+    tiles.on('tileload', () => {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(failTimer);
+        setMapLoadState('ready');
+      }
+    });
+    tiles.on('tileerror', () => {
+      tileErrors += 1;
+      if (tileErrors >= 3 && !settled) {
+        settled = true;
+        window.clearTimeout(failTimer);
+        setMapLoadState('failed');
+      }
+    });
+    tiles.addTo(map);
+
+    if (gps) {
+      L.marker(center).addTo(map).bindPopup('Vị trí GPS hiện tại');
+    }
+    (activeEmbed.placeCards || []).forEach((place) => {
+      const match = place.directionsQuery.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+      if (!match) return;
+      const lat = Number(match[1]);
+      const lon = Number(match[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        L.marker([lat, lon]).addTo(map).bindPopup(place.name);
+      }
+    });
+
+    const resizeTimer = window.setTimeout(() => map.invalidateSize(), 120);
+    return () => {
+      window.clearTimeout(failTimer);
+      window.clearTimeout(resizeTimer);
+      map.remove();
+      if (mapInstanceRef.current === map) mapInstanceRef.current = null;
+    };
+  }, [activeEmbed?.type, activeEmbed?.title, activeEmbed?.gpsCoords?.lat, activeEmbed?.gpsCoords?.lon, activeEmbed?.placeCards, mapRetryKey]);
 
   // Ensure default full-screen browser is open whenever Tab Web is shown
   useEffect(() => {
@@ -208,6 +300,150 @@ export const TabWeb: React.FC<TabWebProps> = ({
       setVideoFullscreen(false);
     }
   }, [isTabActive, playerState.video.currentTrack]);
+
+  // Immersive system UI and screen brightness are restored when the player exits.
+  useEffect(() => {
+    if (!videoFullscreen) {
+      try { void screen.orientation?.unlock?.(); } catch { /* unsupported */ }
+      return;
+    }
+    document.documentElement.classList.add('vl-video-immersive');
+    document.body.classList.add('vl-video-immersive');
+    void nativeSetImmersiveVideoMode(true);
+    void nativeSetMediaFullscreenActive(true);
+    void nativeGetVideoScreenBrightness().then((value) => { if (value !== null) setVideoBrightness(value); });
+    return () => {
+      document.documentElement.classList.remove('vl-video-immersive');
+      document.body.classList.remove('vl-video-immersive');
+      void nativeSetImmersiveVideoMode(false);
+      void nativeSetMediaFullscreenActive(false);
+      void nativeSetVideoScreenBrightness(-1);
+      try { void screen.orientation?.unlock?.(); } catch { /* unsupported */ }
+    };
+  }, [videoFullscreen]);
+
+  useEffect(() => {
+    if (!videoFullscreen) return;
+    try {
+      if (videoOrientationMode === 'landscape') void screen.orientation?.lock?.('landscape')?.catch(() => {});
+      else void screen.orientation?.unlock?.();
+    } catch { /* user/device may disallow orientation control */ }
+  }, [videoFullscreen, videoOrientationMode]);
+
+  useEffect(() => () => {
+    if (videoHudTimerRef.current !== null) window.clearTimeout(videoHudTimerRef.current);
+  }, []);
+
+  const showVideoHud = (text: string, kind: 'seek' | 'brightness' | 'volume', value?: number) => {
+    setVideoHud({ text, kind, value });
+    if (videoHudTimerRef.current !== null) window.clearTimeout(videoHudTimerRef.current);
+    videoHudTimerRef.current = window.setTimeout(() => setVideoHud(null), 850);
+  };
+
+  const handleVideoGestureStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (!videoFullscreen || !event.touches.length) return;
+    const touch = event.touches[0];
+    gestureRef.current = {
+      startX: touch.clientX, startY: touch.clientY, lastX: touch.clientX, lastY: touch.clientY,
+      mode: 'pending', startTime: video.currentTimeSec || 0, startBrightness: videoBrightness,
+      startVolume: audioTaskManager.getSavedMediaVolume(), moved: false,
+    };
+  };
+
+  const handleVideoGestureMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (!videoFullscreen || !event.touches.length) return;
+    const touch = event.touches[0];
+    const g = gestureRef.current;
+    const dx = touch.clientX - g.startX;
+    const dy = touch.clientY - g.startY;
+    if (g.mode === 'pending' && (Math.abs(dx) > 12 || Math.abs(dy) > 12)) {
+      g.mode = Math.abs(dx) > Math.abs(dy) ? 'seek' : (g.startX < window.innerWidth / 2 ? 'brightness' : 'volume');
+      g.moved = true;
+    }
+    if (g.mode === 'seek') {
+      const delta = Math.round(dx / Math.max(1, window.innerWidth) * 180);
+      const next = Math.max(0, Math.min(video.durationSec || Number.MAX_SAFE_INTEGER, g.startTime + delta));
+      seekVideoTo(next);
+      showVideoHud(`${delta >= 0 ? '+' : ''}${delta}s`, 'seek');
+    } else if (g.mode === 'brightness') {
+      const next = Math.max(10, Math.min(100, Math.round(g.startBrightness - dy / Math.max(1, window.innerHeight) * 100)));
+      setVideoBrightness(next);
+      if (Date.now() - lastBrightnessNativeUpdateRef.current > 90) {
+        lastBrightnessNativeUpdateRef.current = Date.now();
+        void nativeSetVideoScreenBrightness(next);
+      }
+      showVideoHud(`Độ sáng ${next}%`, 'brightness', next);
+    } else if (g.mode === 'volume') {
+      const next = Math.max(0, Math.min(100, Math.round(g.startVolume - dy / Math.max(1, window.innerHeight) * 100)));
+      audioTaskManager.setUserMediaVolume(next);
+      applyVolumeToVideoEngine(audioTaskManager.getEffectiveMediaVolume());
+      showVideoHud(`Âm lượng media ${next}%`, 'volume', next);
+    }
+    g.lastX = touch.clientX;
+    g.lastY = touch.clientY;
+  };
+
+  const handleVideoGestureEnd = (event: React.TouchEvent<HTMLDivElement>) => {
+    const g = gestureRef.current;
+    if (!g.moved && event.changedTouches.length) {
+      const x = event.changedTouches[0].clientX;
+      const now = Date.now();
+      const last = lastVideoTapRef.current;
+      if (last && now - last.at < 320) {
+        const delta = x < window.innerWidth / 2 ? -10 : 10;
+        const current = videoYtPlayerRef.current && videoYtReadyRef.current ? videoYtPlayerRef.current.getCurrentTime() : video.currentTimeSec;
+        const next = Math.max(0, Math.min(video.durationSec || Number.MAX_SAFE_INTEGER, current + delta));
+        seekVideoTo(next);
+        showVideoHud(`${delta > 0 ? '+' : ''}${delta}s`, 'seek');
+        lastVideoTapRef.current = null;
+      } else {
+        lastVideoTapRef.current = { at: now, x };
+      }
+    }
+    gestureRef.current.mode = 'pending';
+  };
+
+  const handleVideoQualityChange = (mode: MediaQualityMode) => {
+    setVideoQuality(mode);
+    saveMediaQualityPreference('video', mode);
+    const player = videoYtPlayerRef.current;
+    if (!player || !videoYtReadyRef.current) {
+      setVideoQualityNote('Đã lưu lựa chọn; sẽ áp dụng khi nguồn phát hỗ trợ.');
+      return;
+    }
+    try {
+      const levels = player.getAvailableQualityLevels?.() || videoAvailableQualities;
+      const requested = youtubeQualityForMode(mode);
+      const selected = requested && levels.includes(requested) ? requested : bestAvailableYouTubeQuality(levels);
+      if (mode === 'auto-max') {
+        setVideoQualityNote('Auto (Max): để YouTube tự điều chỉnh thích ứng lên mức cao nhất ổn định theo băng thông.');
+      } else if (selected) {
+        player.setPlaybackQuality?.(selected);
+        setVideoQualityNote(requested && selected !== requested ? `Nguồn hiện tại chỉ hỗ trợ tối đa ${qualityLabel(selected)}.` : `Đang yêu cầu ${qualityLabel(selected)}. YouTube có thể tự điều chỉnh lại nếu cần.`);
+      } else {
+        setVideoQualityNote('Player không cung cấp danh sách chất lượng; lựa chọn đã lưu nhưng chưa thể ép mức phát.');
+      }
+    } catch {
+      setVideoQualityNote('Nguồn hiện tại không cho phép thay đổi chất lượng thủ công.');
+    }
+  };
+
+  const handleVideoDownload = () => {
+    const track = playerState.video.currentTrack;
+    if (!track) return;
+    if (track.youtubeVideoId || track.sourceId === 'youtube' || track.sourceId === 'youtube_music') {
+      showFloatingToast({ severity: 'warning', title: 'Không thể tải nguồn này', message: 'YouTube/YouTube Live không cung cấp URL tệp trực tiếp. Không thể tải video/stream được bảo vệ hoặc DRM.' });
+      return;
+    }
+    const directUrl = track.audioPreviewUrl;
+    if (!directUrl) {
+      showFloatingToast({ severity: 'warning', title: 'Không có tệp tải trực tiếp', message: 'Nguồn này không có URL media trực tiếp đã xác minh. Không tải file cache tạm hoặc file giả.' });
+      return;
+    }
+    void nativeDownloadDirectMediaUrl({ url: directUrl, fileName: `${track.title.replace(/[^a-z0-9._-]/gi, '_')}.m4a` }).then((result) => {
+      showFloatingToast({ severity: result.started ? 'success' : 'warning', title: result.started ? 'Đang tải media' : 'Không tải được media', message: result.started ? `Đã đưa vào DownloadManager: ${result.fileName || 'media'}` : (result.error || 'Không thể tải media.') });
+    });
+  };
 
   const stopVideoYtEngine = () => {
     if (videoYtPlayerRef.current) {
@@ -316,6 +552,18 @@ export const TabWeb: React.FC<TabWebProps> = ({
               videoYtReadyRef.current = true;
               applyVolumeToVideoEngine(audioTaskManager.getEffectiveMediaVolume());
               try {
+                const levels = e.target.getAvailableQualityLevels?.() || [];
+                setVideoAvailableQualities(levels);
+                const preferred = youtubeQualityForMode(videoQualityRef.current);
+                const selected = preferred && levels.includes(preferred) ? preferred : bestAvailableYouTubeQuality(levels);
+                if (videoQualityRef.current === 'auto-max') {
+                  setVideoQualityNote('Auto (Max): YouTube tự điều chỉnh thích ứng theo băng thông.');
+                } else if (selected) {
+                  e.target.setPlaybackQuality?.(selected);
+                  setVideoQualityNote(preferred && selected !== preferred ? `Nguồn hiện tại chỉ hỗ trợ tối đa ${qualityLabel(selected)}.` : `Đang yêu cầu ${qualityLabel(selected)}.`);
+                } else {
+                  setVideoQualityNote('YouTube chưa công bố các mức chất lượng khả dụng; đang để Auto.');
+                }
                 const dur = e.target.getDuration();
                 if (Number.isFinite(dur) && dur > 0) {
                   _updateChannelTelemetry('video', { durationSec: dur });
@@ -670,7 +918,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
       {showMediaPlayer && videoTrack && (
         <section
           aria-label="Trình xem video"
-          className="app-card p-4 space-y-3.5 border border-purple-300/60"
+          className={videoFullscreen ? 'relative p-0 border-0 bg-transparent' : 'app-card p-4 space-y-3.5 border border-purple-300/60'}
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -697,11 +945,11 @@ export const TabWeb: React.FC<TabWebProps> = ({
             </button>
           </div>
 
-          <div className="app-card-muted p-3.5 space-y-3">
+          <div className={videoFullscreen ? 'p-0' : 'app-card-muted p-3.5 space-y-3'}>
             <div
               className={
                 videoFullscreen
-                  ? 'fixed inset-0 z-[95] bg-black flex flex-col justify-center p-2 sm:p-6'
+                  ? 'fixed inset-0 z-[2147483000] bg-black flex flex-col justify-center p-0 sm:p-2' 
                   : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-white/30 shadow-lg'
               }
             >
@@ -710,23 +958,32 @@ export const TabWeb: React.FC<TabWebProps> = ({
                   <span className="text-xs sm:text-sm font-extrabold truncate">
                     {videoTrack.title}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setVideoFullscreen(false)}
-                    className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer"
-                  >
-                    Thu nhỏ
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0"> 
+                    <select aria-label="Chất lượng video" value={videoQuality} onChange={(e) => handleVideoQualityChange(e.target.value as MediaQualityMode)} className="max-w-[132px] rounded-xl bg-white/15 px-2 py-1.5 text-xs font-bold text-white border border-white/20">
+                      {VIDEO_QUALITY_OPTIONS.map((option) => <option key={option.value} value={option.value} className="text-slate-900">{option.label}</option>)}
+                    </select>
+                    <button type="button" onClick={() => setVideoFitMode((v) => v === 'contain' ? 'cover' : 'contain')} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">{videoFitMode === 'contain' ? 'Vừa khung' : 'Lấp đầy'}</button>
+                    <button type="button" onClick={() => setVideoOrientationMode((v) => v === 'landscape' ? 'auto' : 'landscape')} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">{videoOrientationMode === 'landscape' ? 'Xoay ngang' : 'Tự động xoay'}</button>
+                    <button type="button" onClick={handleVideoDownload} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer flex items-center gap-1"><Download className="w-3.5 h-3.5" />Tải về</button>
+                    <button type="button" onClick={() => setVideoFullscreen(false)} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">Thu nhỏ</button>
+                    <button type="button" onClick={() => stopVideo(true)} className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">Đóng video</button>
+                  </div>
                 </div>
               )}
+              {videoFullscreen && videoQualityNote && <p className="px-2 pb-1 text-[10px] text-white/65 shrink-0">{videoQualityNote}</p>}
               <div
                 className={
                   videoFullscreen
-                    ? 'relative w-full flex-1 max-h-[82vh] rounded-2xl overflow-hidden bg-black'
+                    ? 'relative w-full h-full flex-1 overflow-hidden bg-black'
                     : 'w-full h-full'
                 }
               >
-                <div ref={videoYtHostRef} className="w-full h-full" />
+                <div ref={videoYtHostRef} className="w-full h-full overflow-hidden" style={{ filter: videoFullscreen ? `brightness(${videoBrightness}%)` : undefined, transform: videoFitMode === 'cover' ? 'scale(1.2)' : 'none', transformOrigin: 'center center' }} />
+                {videoFullscreen && (
+                  <div className="absolute inset-0 z-20 touch-none select-none" onTouchStart={handleVideoGestureStart} onTouchMove={handleVideoGestureMove} onTouchEnd={handleVideoGestureEnd} onTouchCancel={() => { gestureRef.current.mode = 'pending'; }}>
+                    {videoHud && <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 min-w-36 rounded-2xl bg-black/80 text-white px-5 py-3 text-lg font-extrabold shadow-xl pointer-events-none text-center">{videoHud.text}{videoHud.value !== undefined && <div className="mt-2 h-1.5 w-full rounded-full bg-white/25 overflow-hidden"><div className="h-full rounded-full bg-white" style={{ width: `${videoHud.value}%` }} /></div>}</div>}
+                  </div>
+                )}
               </div>
             </div>
 
@@ -755,6 +1012,16 @@ export const TabWeb: React.FC<TabWebProps> = ({
               </button>
             </div>
 
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="text-xs font-bold app-text-muted" htmlFor="vl-video-quality">Chất lượng phát</label>
+              <select id="vl-video-quality" value={videoQuality} onChange={(e) => handleVideoQualityChange(e.target.value as MediaQualityMode)} className="min-h-[36px] rounded-xl border border-white/30 bg-white/60 dark:bg-slate-900/60 px-3 text-xs font-bold">
+                {VIDEO_QUALITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+              {videoQualityNote && <span className="text-[11px] app-text-muted">{videoQualityNote}</span>}
+            </div>
+
+            {videoQuality === 'hd1080-60' && <p className="text-[10px] app-text-muted">*YouTube IFrame API chỉ công bố mức 1080p, không xác nhận riêng tốc độ 60 fps.</p>}
+            {videoQuality === 'hd1080-60' && <p className="text-[10px] app-text-muted">*YouTube IFrame API chỉ công bố mức 1080p, không xác nhận riêng tốc độ 60 fps.</p>}
             {video.errorMessage && (
               <p className="text-[11px] font-semibold px-3 py-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-400/40">
                 {video.errorMessage}
@@ -831,6 +1098,10 @@ export const TabWeb: React.FC<TabWebProps> = ({
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Mở trên YouTube</span>
+              </button>
+              <button type="button" onClick={handleVideoDownload} className="btn-glass-secondary min-h-[40px] px-3 text-xs font-bold flex items-center gap-1 cursor-pointer">
+                <Download className="w-3.5 h-3.5" />
+                <span>Tải về</span>
               </button>
             </div>
 
@@ -936,19 +1207,34 @@ export const TabWeb: React.FC<TabWebProps> = ({
 
           <div className="flex-1 flex flex-col min-h-0 overflow-y-auto">
             {activeEmbed.type !== 'youtube' && (
-              <iframe
-                title={activeEmbed.title}
-                src={activeEmbed.embedUrl}
-                allow="autoplay; encrypted-media; geolocation; picture-in-picture"
-                allowFullScreen
-                className={`w-full border-0 bg-white ${
-                  activeEmbed.placeCards
-                    ? 'h-64 sm:h-72 shrink-0'
-                    : activeEmbed.expanded
-                      ? 'flex-1 min-h-[60vh]'
-                      : 'h-64'
-                }`}
-              />
+              <div className={`relative w-full shrink-0 bg-slate-100 dark:bg-slate-900 ${activeEmbed.placeCards ? 'h-64 sm:h-72' : activeEmbed.expanded ? 'h-[60vh] min-h-[420px]' : 'h-64'}`}>
+                <div ref={mapHostRef} className="absolute inset-0 z-0" aria-label="Bản đồ vị trí" />
+                {mapLoadState === 'loading' && (
+                  <div className="absolute inset-0 z-[500] flex items-center justify-center bg-white/70 dark:bg-slate-900/70 pointer-events-none">
+                    <span className="rounded-xl bg-white dark:bg-slate-800 px-3 py-2 text-xs font-bold shadow">Đang tải bản đồ…</span>
+                  </div>
+                )}
+                {mapLoadState === 'failed' && (
+                  <div className="absolute inset-0 z-[600] flex items-center justify-center p-4 bg-slate-100/95 dark:bg-slate-900/95">
+                    <div className="max-w-xs text-center space-y-3">
+                      <p className="text-sm font-extrabold">Không tải được bản đồ trực tiếp</p>
+                      <p className="text-xs app-text-muted">Kết nối máy chủ bản đồ bị gián đoạn. Danh sách địa điểm bên dưới vẫn sử dụng bình thường.</p>
+                      <div className="flex flex-wrap justify-center gap-2">
+                        <button type="button" onClick={() => setMapRetryKey((v) => v + 1)} className="btn-glass-secondary min-h-[36px] px-3 text-xs font-bold">Thử tải lại</button>
+                        <button type="button" onClick={() => {
+                          const gps = activeEmbed.gpsCoords;
+                          if (gps) {
+                            const url = `https://www.google.com/maps/search/?api=1&query=${gps.lat},${gps.lon}`;
+                            void openDeepLink(`geo:${gps.lat},${gps.lon}?q=${gps.lat},${gps.lon}`, url);
+                          } else {
+                            void openDeepLink(activeEmbed.deepLinkUrl || activeEmbed.externalUrl, activeEmbed.externalUrl);
+                          }
+                        }} className="btn-glass-3d min-h-[36px] px-3 text-xs font-bold">Mở app Google Maps</button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
 
             {activeEmbed.placeCards && activeEmbed.placeCards.length > 0 && (
@@ -999,7 +1285,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
                             const lat = activeEmbed.gpsCoords?.lat ?? 10.7626;
                             const lon = activeEmbed.gpsCoords?.lon ?? 106.6022;
                             const pad = 0.035;
-                            const dirUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${(lon - pad).toFixed(4)}%2C${(lat - pad).toFixed(4)}%2C${(lon + pad).toFixed(4)}%2C${(lat + pad).toFixed(4)}&layer=mapnik&marker=${lat.toFixed(4)}%2C${lon.toFixed(4)}`;
+                            const dirUrl = `https://www.google.com/maps/@${lat},${lon},14z`; 
                             onSetActiveEmbed({
                               type: 'maps_directions',
                               title: `Chỉ đường tới ${place.name}`,

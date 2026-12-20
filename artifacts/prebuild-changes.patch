@@ -1,0 +1,172 @@
+--- a/android/app/build.gradle
++++ b/android/app/build.gradle
+@@ -7,7 +7,8 @@
+         applicationId "com.viluong.ai.business"
+         minSdkVersion rootProject.ext.minSdkVersion
+         targetSdkVersion rootProject.ext.targetSdkVersion
+-        versionCode 1
++        // Incremented from source baseline v1; keep identity/name unchanged for upgrades.
++        versionCode (project.findProperty('VERSION_CODE') ?: '2').toInteger()
+         versionName "1.0.0"
+         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+         manifestPlaceholders = [MAPS_API_KEY: System.getenv("MAPS_API_KEY") ?: ""]
+@@ -19,8 +20,22 @@
+         sourceCompatibility JavaVersion.VERSION_21
+         targetCompatibility JavaVersion.VERSION_21
+     }
++    signingConfigs {
++        release {
++            def keyPath = System.getenv('ANDROID_KEYSTORE_PATH')
++            if (keyPath) {
++                storeFile file(keyPath)
++                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
++                keyAlias System.getenv('ANDROID_KEY_ALIAS')
++                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
++            }
++        }
++    }
+     buildTypes {
+         release {
++            if (System.getenv('ANDROID_KEYSTORE_PATH')) {
++                signingConfig signingConfigs.release
++            }
+             minifyEnabled false
+             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+         }
+--- a/.github/workflows/build-apk.yml
++++ b/.github/workflows/build-apk.yml
+@@ -75,7 +75,7 @@
+               --sdk_root="$SDK_ROOT" \
+               --channel=3 \
+               "platform-tools" \
+-              "platforms;android-37.0" \
++              "platforms;android-37" \
+               "build-tools;36.0.0"; then
+               INSTALLED=true
+               break
+@@ -88,7 +88,7 @@
+           done
+ 
+           if [ "$INSTALLED" != "true" ]; then
+-            echo "::error::Could not install platforms;android-37.0."
++            echo "::error::Could not install platforms;android-37."
+             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 | grep -E 'platforms;android-' || true
+             exit 1
+           fi
+@@ -243,15 +243,97 @@
+           test -f android/gradle/wrapper/gradle-wrapper.jar
+           chmod +x android/gradlew
+ 
++      - name: Prepare release signing key (optional; required for install-over release)
++        id: signing
++        env:
++          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
++          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
++          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
++          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
++          EXPECTED_SIGNING_CERT_SHA256: ${{ secrets.EXPECTED_SIGNING_CERT_SHA256 }}
++        run: |
++          set -euo pipefail
++          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] \
++             && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ] \
++             && [ -n "${EXPECTED_SIGNING_CERT_SHA256:-}" ]; then
++            mkdir -p "$RUNNER_TEMP/vl-signing"
++            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/vl-signing/release.jks"
++            test -s "$RUNNER_TEMP/vl-signing/release.jks"
++            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/vl-signing/release.jks" >> "$GITHUB_ENV"
++            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
++            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
++            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
++            echo "EXPECTED_SIGNING_CERT_SHA256=$EXPECTED_SIGNING_CERT_SHA256" >> "$GITHUB_ENV"
++            echo "release_ready=true" >> "$GITHUB_OUTPUT"
++          else
++            echo "release_ready=false" >> "$GITHUB_OUTPUT"
++            echo "::warning::Release signing secrets or expected certificate fingerprint are missing. Debug APK will be built, but it is NOT guaranteed to install over the existing app."
++          fi
++
+       - name: Clean & Build Debug APK
+         working-directory: android
+         run: ./gradlew clean assembleDebug --no-daemon --stacktrace
+ 
+-      - name: Verify APK output
++      - name: Build signed Release APK when compatible signing key is supplied
++        if: steps.signing.outputs.release_ready == 'true'
++        working-directory: android
++        run: ./gradlew assembleRelease --no-daemon --stacktrace
++
++      - name: Verify APK, create checksum and package ZIP
++        env:
++          RELEASE_READY: ${{ steps.signing.outputs.release_ready }}
++          EXPECTED_SIGNING_CERT_SHA256: ${{ secrets.EXPECTED_SIGNING_CERT_SHA256 }}
+         run: |
+           set -euo pipefail
+-          test -f android/app/build/outputs/apk/debug/app-debug.apk
+-          ls -lh android/app/build/outputs/apk/debug/app-debug.apk
++          mkdir -p artifacts/package
++          DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
++          test -s "$DEBUG_APK"
++          if [ "$RELEASE_READY" = "true" ]; then
++            APK="android/app/build/outputs/apk/release/app-release.apk"
++            test -s "$APK"
++            APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
++            CERT_LINE="$("$APKSIGNER" verify --print-certs "$APK" | grep 'Signer #1 certificate SHA-256 digest:' | head -n 1)"
++            ACTUAL_CERT="$(printf '%s' "$CERT_LINE" | awk '{print tolower($NF)}' | tr -d ':')"
++            EXPECTED_CERT="$(printf '%s' "$EXPECTED_SIGNING_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
++            if [ "$ACTUAL_CERT" != "$EXPECTED_CERT" ]; then
++              echo "::error::Signing certificate mismatch. Refusing to package an install-over APK."
++              exit 1
++            fi
++            cp "$APK" artifacts/package/app-release.apk
++            PACKAGE_KIND="release-signed-certificate-matched"
++            PACKAGE_APK="artifacts/package/app-release.apk"
++          else
++            cp "$DEBUG_APK" artifacts/package/app-debug.apk
++            PACKAGE_KIND="debug-not-guaranteed-install-over"
++            PACKAGE_APK="artifacts/package/app-debug.apk"
++          fi
++          sha256sum "$PACKAGE_APK" > artifacts/package/checksum.txt
++          cat > artifacts/package/release-notes.md <<EOF
++          # VĨ LƯƠNG BUSINESS – Android build
++          - Package: com.viluong.ai.business
++          - versionName: 1.0.0
++          - versionCode: 2
++          - Artifact: $PACKAGE_KIND
++          - Install-over: $([ "$PACKAGE_KIND" = "release-signed-certificate-matched" ] && echo "certificate fingerprint matched configured existing certificate" || echo "NOT GUARANTEED; debug key is runner-generated")
++          - No applicationId/package change.
++
++          ## Source changes in this pre-build pass
++          - android/app/build.gradle: versionCode 2; optional existing-key release signing.
++          - .github/workflows/build-apk.yml: Android SDK 37 package correction; signing-certificate gate; APK ZIP/checksum/artifact upload.
++          - Full feature matrix and known limitations: prebuild-audit.md.
++          EOF
++          cp PREBUILD_AUDIT_2026-12-20.md artifacts/package/prebuild-audit.md
++          (cd artifacts/package && zip -9 ../viluong-business-apk-package.zip app-*.apk checksum.txt release-notes.md prebuild-audit.md)
++          unzip -t artifacts/viluong-business-apk-package.zip
++          test -s artifacts/viluong-business-apk-package.zip
++
++      - name: Upload APK package ZIP
++        uses: actions/upload-artifact@v4
++        with:
++          name: viluong-business-apk-package
++          path: artifacts/viluong-business-apk-package.zip
++          if-no-files-found: error
++          retention-days: 30
+ 
+       - name: Upload Debug APK artifact
+         uses: actions/upload-artifact@v4
+@@ -261,6 +343,15 @@
+           if-no-files-found: error
+           retention-days: 30
+ 
++      - name: Upload signed Release APK artifact
++        if: steps.signing.outputs.release_ready == 'true'
++        uses: actions/upload-artifact@v4
++        with:
++          name: vi-luong-ai-business-release-apk
++          path: android/app/build/outputs/apk/release/app-release.apk
++          if-no-files-found: error
++          retention-days: 30
++
+       - name: Package source ZIP
+         run: |
+           set -euo pipefail

@@ -36,6 +36,7 @@ import { openMediaExternalOption } from '../services/mediaSearchService';
 import { showFloatingToast } from '../services/toastBus';
 import { registerBackModalHandler } from '../utils/backNavigation';
 import { TabId } from '../types/app';
+import { AUDIO_QUALITY_OPTIONS, bestAvailableYouTubeQuality, loadMediaQualityPreference, MediaQualityMode, qualityLabel, saveMediaQualityPreference } from '../services/mediaQuality';
 
 export interface YTPlayerInstance {
   loadVideoById: (videoId: string) => void;
@@ -47,6 +48,9 @@ export interface YTPlayerInstance {
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
+  getAvailableQualityLevels?: () => string[];
+  getPlaybackQuality?: () => string;
+  setPlaybackQuality?: (quality: string) => void;
   destroy: () => void;
 }
 
@@ -134,6 +138,19 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
   const [playerState, setPlayerState] = useState<MediaPlayerState>(() => getMediaPlayerState());
   const [savedVolume, setSavedVolume] = useState<number>(() => audioTaskManager.getSavedMediaVolume());
   const [isDucked, setIsDucked] = useState<boolean>(() => audioTaskManager.isDucked());
+  const [musicQuality, setMusicQuality] = useState<MediaQualityMode>(() => loadMediaQualityPreference('music'));
+  const [musicQualityNote, setMusicQualityNote] = useState('');
+  const [musicAvailableQualities, setMusicAvailableQualities] = useState<string[]>([]);
+  const [capsuleCollapsed, setCapsuleCollapsed] = useState(false);
+  const musicQualityRef = useRef<MediaQualityMode>(musicQuality);
+  musicQualityRef.current = musicQuality;
+
+  useEffect(() => {
+    const connection = (navigator as Navigator & { connection?: { addEventListener?: (name: string, cb: () => void) => void; removeEventListener?: (name: string, cb: () => void) => void } }).connection;
+    const refreshPreference = () => setMusicQuality(loadMediaQualityPreference('music'));
+    connection?.addEventListener?.('change', refreshPreference);
+    return () => connection?.removeEventListener?.('change', refreshPreference);
+  }, []);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const ytHostRef = useRef<HTMLDivElement | null>(null);
@@ -141,29 +158,7 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
   const ytReadyRef = useRef(false);
   const activeMusicTrackRef = useRef(playerState.music.currentTrack);
   const isMusicPlayingRef = useRef(false);
-  const miniBubbleRef = useRef<HTMLDivElement | null>(null);
-  const dragStateRef = useRef<{
-    dragging: boolean;
-    moved: boolean;
-    startX: number;
-    startY: number;
-    originX: number;
-    originY: number;
-    x: number;
-    y: number;
-  }>({
-    dragging: false,
-    moved: false,
-    startX: 0,
-    startY: 0,
-    originX: 0,
-    originY: 0,
-    x: 0,
-    y: 0,
-  });
 
-  activeMusicTrackRef.current = playerState.music.currentTrack;
-  isMusicPlayingRef.current = playerState.music.isPlaying;
 
   useEffect(() => {
     const unsubState = subscribeMediaPlayerState(setPlayerState);
@@ -275,6 +270,8 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
     if (track.audioPreviewUrl && audioRef.current) {
       const audio = audioRef.current;
       audio.src = track.audioPreviewUrl;
+      setMusicAvailableQualities([]);
+      setMusicQualityNote('Nguồn AAC preview cố định; nhà cung cấp không có các bản bitrate để chuyển.');
       audio.volume = audioTaskManager.getEffectiveMediaVolume() / 100;
       audio.play().catch(() => {
         if (!cancelled) {
@@ -347,6 +344,16 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
             onReady: (e) => {
               if (cancelled) return;
               ytReadyRef.current = true;
+              const levels = e.target.getAvailableQualityLevels?.() || [];
+              setMusicAvailableQualities(levels);
+              const best = bestAvailableYouTubeQuality(levels);
+              if (best) {
+                setMusicQualityNote(musicQualityRef.current === 'auto-max'
+                  ? `Auto: YouTube tự chọn luồng thích ứng; mức cao nhất đang công bố là ${qualityLabel(best)}. Bitrate âm thanh do YouTube tự quyết định.`
+                  : `Đã lưu ưu tiên ${AUDIO_QUALITY_OPTIONS.find((x) => x.value === musicQualityRef.current)?.label || 'chất lượng cao'}. YouTube không cho khóa bitrate âm thanh; đang tự chọn luồng phù hợp.`);
+              } else {
+                setMusicQualityNote('YouTube chưa công bố mức chất lượng; đang dùng Auto.');
+              }
               const eff = audioTaskManager.getEffectiveMediaVolume();
               try {
                 e.target.setVolume(eff);
@@ -499,44 +506,30 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
     });
   }, []);
 
-  useEffect(() => {
-    if (playerState.musicViewMode === 'mini' && miniBubbleRef.current) {
-      const { x, y } = dragStateRef.current;
-      miniBubbleRef.current.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  const handleMusicQualityChange = (mode: MediaQualityMode) => {
+    setMusicQuality(mode);
+    saveMediaQualityPreference('music', mode);
+    if (audioRef.current?.src) {
+      setMusicQualityNote('Nguồn AAC preview chỉ có một luồng cố định; đã lưu lựa chọn cho nguồn hỗ trợ chất lượng thay đổi.');
+      return;
     }
-  }, [playerState.musicViewMode]);
-
-  const handleDragPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    dragStateRef.current.dragging = true;
-    dragStateRef.current.moved = false;
-    dragStateRef.current.startX = e.clientX;
-    dragStateRef.current.startY = e.clientY;
-    dragStateRef.current.originX = dragStateRef.current.x;
-    dragStateRef.current.originY = dragStateRef.current.y;
-  };
-
-  const handleDragPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const drag = dragStateRef.current;
-    if (!drag.dragging || !miniBubbleRef.current) return;
-    const dx = e.clientX - drag.startX;
-    const dy = e.clientY - drag.startY;
-    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) drag.moved = true;
-    const maxOffsetX = Math.max(0, window.innerWidth - miniBubbleRef.current.offsetWidth - 16);
-    const maxOffsetY = Math.max(0, window.innerHeight - miniBubbleRef.current.offsetHeight - 110);
-    drag.x = Math.max(-maxOffsetX / 2, Math.min(maxOffsetX / 2, drag.originX + dx));
-    drag.y = Math.max(-maxOffsetY, Math.min(16, drag.originY + dy));
-    miniBubbleRef.current.style.transform = `translate3d(${drag.x}px, ${drag.y}px, 0)`;
-  };
-
-  const handleDragPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStateRef.current.dragging) return;
-    dragStateRef.current.dragging = false;
+    const player = ytPlayerRef.current;
+    if (!player || !ytReadyRef.current) {
+      setMusicQualityNote('Đã lưu lựa chọn; sẽ áp dụng khi nguồn hỗ trợ.');
+      return;
+    }
     try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
+      const levels = player.getAvailableQualityLevels?.() || musicAvailableQualities;
+      const best = bestAvailableYouTubeQuality(levels);
+      if (best) {
+        setMusicQualityNote(mode === 'auto-max'
+          ? `Auto: YouTube tự chọn luồng thích ứng; mức cao nhất đang công bố là ${qualityLabel(best)}.`
+          : `YouTube không cung cấp khóa bitrate âm thanh; hiện luồng tối đa là ${qualityLabel(best)}. Không thể bảo đảm mức kbps đã chọn.`);
+      } else {
+        setMusicQualityNote('Player không cung cấp danh sách chất lượng; không thể ép bitrate thủ công.');
+      }
     } catch {
-      // Ignore
+      setMusicQualityNote('Nguồn hiện tại không cho phép thay đổi chất lượng thủ công.');
     }
   };
 
@@ -595,192 +588,97 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
         <div ref={ytHostRef} className="h-full w-full" />
       </div>
 
-      {/* Hidden-but-active Music restore chip when outside Tab Web */}
-      {!hideFloatingInWebTab && musicTrack && playerState.musicViewMode === 'hidden' && (
-        <div
-          data-no-tab-swipe="true"
-          className="fixed bottom-[86px] left-3 z-[68] flex max-w-[228px] items-center gap-1.5 rounded-full border border-white/40 bg-slate-900/85 pl-2.5 pr-1.5 py-1 text-white shadow-xl backdrop-blur-xl transition hover:bg-slate-800/90"
-        >
-          <button
-            type="button"
-            onClick={() => setMediaViewMode('mini')}
-            className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
-            aria-label="Mở bong bóng phát nhạc"
+      {/* Top Media Capsule: replaces the old bottom overlays so the command box and tab bar stay clear. */}
+      {(() => {
+        const capsuleIsVideo = playerState.activeChannel === 'video' && !!video.currentTrack;
+        const capsuleTrack = capsuleIsVideo ? video.currentTrack : music.currentTrack;
+        const capsuleChannel = capsuleIsVideo ? video : music;
+        const shouldShowCapsule = !hideFloatingInWebTab && !!capsuleTrack && (
+          capsuleIsVideo
+            ? (video.isPlaying || !music.isPlaying)
+            : playerState.musicViewMode !== 'full'
+        );
+        if (!shouldShowCapsule || !capsuleTrack) return null;
+        const openActivePlayer = () => {
+          if (capsuleIsVideo) {
+            onNavigateToTab?.('web');
+          } else {
+            setMediaViewMode('full');
+          }
+        };
+        return (
+          <div
+            data-no-tab-swipe="true"
+            className="fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+8px)] z-[115] -translate-x-1/2 pointer-events-auto"
+            style={{ width: capsuleCollapsed ? 'auto' : 'min(94vw, 390px)' }}
           >
-            <span
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${
-                music.isPlaying ? 'bg-sky-500 text-white animate-pulse' : 'bg-white/15 text-slate-200'
-              }`}
-            >
-              <Music2 className="h-3.5 w-3.5" />
-            </span>
-            <span className="truncate text-[11px] font-semibold">{musicTrack.title}</span>
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              stopMusic(true);
-            }}
-            aria-label="Tắt phát nhạc"
-            title="Tắt phát nhạc"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/10 text-slate-300 hover:bg-rose-500/40 hover:text-white cursor-pointer"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
-
-      {/* Compact Video floating bar ONLY when user leaves Tab Web while video is active */}
-      {!hideFloatingInWebTab && video.currentTrack && (video.isPlaying || !music.isPlaying) && (
-        <div
-          data-no-tab-swipe="true"
-          className="fixed bottom-[86px] left-1/2 z-[69] w-[min(94vw,420px)] -ml-[min(47vw,210px)] rounded-2xl border border-rose-300/40 bg-slate-900/90 p-2.5 text-white shadow-2xl backdrop-blur-2xl"
-        >
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => onNavigateToTab?.('web')}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-500 to-violet-600 text-white"
-              aria-label="Mở Tab Web xem video"
-            >
-              <Film className="h-5 w-5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => onNavigateToTab?.('web')}
-              className="min-w-0 flex-1 text-left"
-            >
-              <p className="truncate text-xs font-bold text-white">{video.currentTrack.title}</p>
-              <p className="text-[10px] text-rose-200">
-                Video · {formatMediaClock(video.currentTimeSec)} / {formatMediaClock(video.durationSec)} · Chạm để xem
-              </p>
-            </button>
-            <div className="flex shrink-0 items-center gap-1">
+            {capsuleCollapsed ? (
               <button
                 type="button"
-                onClick={() => toggleVideoPlayPause(true)}
-                aria-label={video.isPlaying ? 'Tạm dừng video' : 'Phát video'}
-                className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500 text-white shadow"
+                onClick={() => setCapsuleCollapsed(false)}
+                aria-label="Mở viên nang media"
+                title="Mở điều khiển media"
+                className="flex h-9 items-center gap-2 rounded-full border border-white/35 bg-slate-950/95 px-3 text-white shadow-xl backdrop-blur-2xl"
               >
-                {video.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 ml-0.5" />}
+                <span className={`h-2.5 w-2.5 rounded-full ${capsuleChannel.isPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-slate-400'}`} />
+                {capsuleIsVideo ? <Film className="h-4 w-4" /> : <Music2 className="h-4 w-4" />}
               </button>
-              <button
-                type="button"
-                onClick={() => stopVideo(true)}
-                aria-label="Tắt trình xem video"
-                className="rounded-lg p-1.5 text-slate-300 hover:bg-rose-500/30 hover:text-rose-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+            ) : (
+              <div className="flex min-h-[48px] items-center gap-2 rounded-full border border-white/30 bg-slate-950/95 px-2.5 py-1.5 text-white shadow-2xl shadow-black/30 backdrop-blur-2xl ring-1 ring-black/10">
+                <button
+                  type="button"
+                  onClick={openActivePlayer}
+                  aria-label={capsuleIsVideo ? 'Mở lại trình xem video' : 'Mở lại trình phát nhạc'}
+                  className={`relative flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${capsuleIsVideo ? 'bg-gradient-to-br from-fuchsia-500 to-violet-700' : 'bg-gradient-to-br from-sky-400 to-indigo-700'}`}
+                >
+                  {capsuleIsVideo ? <Film className="h-4 w-4" /> : <Music2 className="h-4 w-4" />}
+                  {capsuleChannel.isPlaying && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border border-slate-950 bg-emerald-400" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={openActivePlayer}
+                  className="min-w-0 flex-1 text-left"
+                >
+                  <p className="truncate text-[11px] font-bold leading-4">{capsuleTrack.title}</p>
+                  <p className="flex items-center gap-1 truncate text-[9px] leading-3 text-slate-300">
+                    <span className={capsuleChannel.isPlaying ? 'text-emerald-300' : 'text-slate-400'}>{capsuleChannel.isPlaying ? '♫ Đang phát' : 'Đang tạm dừng'}</span>
+                    <span>·</span>
+                    <span>{capsuleIsVideo ? 'Video' : 'Nhạc'}</span>
+                    <span>·</span>
+                    <span className="tabular-nums">{formatMediaClock(capsuleChannel.currentTimeSec)}</span>
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => capsuleIsVideo ? toggleVideoPlayPause(true) : toggleMusicPlayPause(true)}
+                  aria-label={capsuleChannel.isPlaying ? 'Tạm dừng media' : 'Phát media'}
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${capsuleIsVideo ? 'bg-fuchsia-600' : 'bg-sky-600'} text-white shadow`}
+                >
+                  {capsuleChannel.isPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCapsuleCollapsed(true)}
+                  aria-label="Thu gọn viên nang media"
+                  title="Thu gọn"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-white/15"
+                >
+                  <EyeOff className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => capsuleIsVideo ? stopVideo(true) : stopMusic(true)}
+                  aria-label="Đóng media"
+                  title="Dừng và đóng"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-slate-300 hover:bg-rose-500/30 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
           </div>
-        </div>
-      )}
-
-      {/* Draggable Floating Music Mini Bubble when outside Tab Web */}
-      {!hideFloatingInWebTab && musicTrack && playerState.musicViewMode === 'mini' && (
-        <div
-          ref={miniBubbleRef}
-          data-no-tab-swipe="true"
-          onPointerDown={handleDragPointerDown}
-          onPointerMove={handleDragPointerMove}
-          onPointerUp={handleDragPointerUp}
-          className="fixed bottom-[86px] left-1/2 z-[69] w-[min(94vw,420px)] -ml-[min(47vw,210px)] cursor-grab touch-none rounded-2xl border border-white/35 bg-slate-900/86 p-2.5 text-white shadow-2xl backdrop-blur-2xl active:cursor-grabbing"
-        >
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setMediaViewMode('full')}
-              className="relative h-11 w-11 shrink-0 overflow-hidden rounded-xl border border-white/25 bg-gradient-to-br from-sky-500/40 to-indigo-600/50 cursor-pointer"
-              aria-label="Mở trình phát nhạc"
-            >
-              {musicTrack.thumbnailUrl ? (
-                <img src={musicTrack.thumbnailUrl} alt={musicTrack.title} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center">
-                  <Music2 className="h-5 w-5" />
-                </div>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setMediaViewMode('full')}
-              className="min-w-0 flex-1 text-left cursor-pointer"
-            >
-              <p className="truncate text-xs font-bold text-white">{musicTrack.title}</p>
-              <p className="truncate text-[10px] text-sky-200/90">
-                {musicTrack.artist} · {musicTrack.sourceLabel}
-              </p>
-              <p className="text-[10px] tabular-nums text-slate-400">
-                {formatMediaClock(music.currentTimeSec)} / {formatMediaClock(music.durationSec)}
-                {isDucked ? ' · Đang giảm nhẹ' : ''}
-              </p>
-            </button>
-
-            <div className="flex shrink-0 items-center gap-1">
-              {hasMultipleMusic && (
-                <button
-                  type="button"
-                  onClick={() => prevMusicTrack()}
-                  aria-label="Lùi bài"
-                  className="rounded-lg p-1.5 text-slate-200 hover:bg-white/15"
-                >
-                  <SkipBack className="h-4 w-4" />
-                </button>
-              )}
-
-              {musicTrack.playableInApp && (
-                <button
-                  type="button"
-                  onClick={() => toggleMusicPlayPause(true)}
-                  aria-label={music.isPlaying ? 'Tạm dừng' : 'Phát'}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500 text-white shadow hover:bg-sky-400"
-                >
-                  {music.isLoading ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : music.isPlaying ? (
-                    <Pause className="h-4 w-4" />
-                  ) : (
-                    <Play className="h-4 w-4 ml-0.5" />
-                  )}
-                </button>
-              )}
-
-              {hasMultipleMusic && (
-                <button
-                  type="button"
-                  onClick={() => nextMusicTrack()}
-                  aria-label="Qua bài"
-                  className="rounded-lg p-1.5 text-slate-200 hover:bg-white/15"
-                >
-                  <SkipForward className="h-4 w-4" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setMediaViewMode('hidden')}
-                aria-label="Ẩn trình phát (vẫn phát)"
-                title="Ẩn nhưng vẫn phát"
-                className="rounded-lg p-1.5 text-slate-300 hover:bg-white/15 hover:text-white"
-              >
-                <EyeOff className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => stopMusic()}
-                aria-label="Tắt nhạc"
-                title="Dừng và đóng"
-                className="rounded-lg p-1.5 text-slate-300 hover:bg-rose-500/30 hover:text-rose-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Optional Full Music Modal if triggered when navigating isn't wired */}
       {musicTrack && playerState.musicViewMode === 'full' && (
@@ -828,6 +726,14 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
               <h3 className="line-clamp-2 text-base font-bold text-white">{musicTrack.title}</h3>
               <p className="mt-0.5 truncate text-xs text-slate-300">{musicTrack.artist}</p>
             </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <label htmlFor="vl-music-quality" className="text-xs font-bold text-slate-300">Chất lượng</label>
+              <select id="vl-music-quality" value={musicQuality} onChange={(e) => handleMusicQualityChange(e.target.value as MediaQualityMode)} className="min-h-[36px] rounded-xl border border-white/20 bg-slate-800 px-3 text-xs font-bold text-white">
+                {AUDIO_QUALITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            </div>
+            {musicQualityNote && <p className="mt-1 text-center text-[10px] text-slate-400">{musicQualityNote}</p>}
 
             <div className="mt-4">
               <input

@@ -12,6 +12,7 @@ import {
   Order,
 } from '../types/app';
 import { getGoogleAccessToken, saveGoogleAccessToken } from './googleAuth';
+import { ClassificationConfig } from './classificationStore';
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
@@ -35,6 +36,7 @@ export interface LocalDatabaseSnapshot {
   learnedHabits?: LearnedHabits | null;
   clearedHabitKeys?: string[];
   calendarReminders?: CalendarReminderRecord[];
+  classification?: ClassificationConfig;
 }
 
 export interface DriveBackupFile {
@@ -152,6 +154,7 @@ export function collectLocalDatabase(): LocalDatabaseSnapshot {
       localStorage.getItem('vl_calendar_reminders'),
       undefined
     ),
+    classification: safeJsonParse<ClassificationConfig | undefined>(localStorage.getItem('vl_classification_config'), undefined),
   };
 }
 

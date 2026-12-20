@@ -39,8 +39,68 @@ public class MainActivity extends BridgeActivity {
     private static final String DEFAULT_STATUS_BAR_HEX = "#EDE9FE";
     private static final String DEFAULT_NAV_BAR_HEX = "#F0F9FF";
 
+    private Float originalVideoWindowBrightness = null;
+
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
     private final Runnable pendingStartServiceRunnable = this::startForegroundServiceOnlyIfMicGranted;
+
+    public void setImmersiveVideoMode(boolean enabled) {
+        runOnUiThread(() -> {
+            try {
+                Window window = getWindow();
+                if (window == null) return;
+                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+                if (controller == null) return;
+                if (enabled) {
+                    controller.hide(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
+                    controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                } else {
+                    controller.show(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
+                }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    public int getVideoScreenBrightnessPercent() {
+        try {
+            Window window = getWindow();
+            if (window != null) {
+                float value = window.getAttributes().screenBrightness;
+                if (value >= 0f) return Math.max(1, Math.min(100, Math.round(value * 100f)));
+            }
+            int systemValue = android.provider.Settings.System.getInt(
+                getContentResolver(), android.provider.Settings.System.SCREEN_BRIGHTNESS, 255
+            );
+            return Math.max(1, Math.min(100, Math.round(systemValue * 100f / 255f)));
+        } catch (Throwable ignored) { return 100; }
+    }
+
+    public void setVideoScreenBrightnessPercent(int percent) {
+        runOnUiThread(() -> {
+            try {
+                Window window = getWindow();
+                if (window == null) return;
+                WindowManager.LayoutParams params = window.getAttributes();
+                if (originalVideoWindowBrightness == null) originalVideoWindowBrightness = params.screenBrightness;
+                params.screenBrightness = Math.max(1, Math.min(100, percent)) / 100f;
+                window.setAttributes(params);
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    public void restoreVideoScreenBrightness() {
+        runOnUiThread(() -> {
+            try {
+                Window window = getWindow();
+                if (window == null || originalVideoWindowBrightness == null) return;
+                WindowManager.LayoutParams params = window.getAttributes();
+                params.screenBrightness = originalVideoWindowBrightness;
+                window.setAttributes(params);
+                originalVideoWindowBrightness = null;
+            } catch (Throwable ignored) { }
+        });
+    }
 
     public void setLockScreenOverlayActive(boolean active) {
         runOnUiThread(() -> {

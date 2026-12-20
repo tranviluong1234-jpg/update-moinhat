@@ -929,7 +929,7 @@ export function detectLocalIntent(
     return {
       kind: 'maps_directions',
       destination,
-      embedUrl: `https://www.openstreetmap.org/export/embed.html?bbox=106.565%2C10.725%2C106.645%2C10.805&layer=mapnik&marker=10.7626%2C106.6022`,
+      embedUrl: `https://www.google.com/maps/@10.7626,106.6022,14z`,
       mapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination)}`,
     };
   }
@@ -1192,7 +1192,7 @@ export function detectLocalIntent(
     return {
       kind: 'maps_search',
       query: cleanQ,
-      embedUrl: `https://www.openstreetmap.org/export/embed.html?bbox=106.565%2C10.725%2C106.645%2C10.805&layer=mapnik&marker=10.7626%2C106.6022`,
+      embedUrl: `https://www.google.com/maps/@10.7626,106.6022,14z`,
       mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(cleanQ)}`,
     };
   }

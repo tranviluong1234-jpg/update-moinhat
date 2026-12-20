@@ -1,3 +1,4 @@
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Preferences } from '@capacitor/preferences';
 import { ServiceApiKeys } from '../types/app';
 import {
@@ -7,6 +8,14 @@ import {
 } from './apiKeyManager';
 
 const SERVICE_KEYS_STORAGE_KEY = 'vl_service_api_keys_v1';
+
+interface WidgetKeyBridge {
+  syncWeatherWidgetApiKey?: (options: { apiKey: string }) => Promise<{ ok: boolean }>;
+}
+const WidgetBridge = Capacitor.isNativePlatform()
+  ? registerPlugin<WidgetKeyBridge>('ViLuongBridge')
+  : null;
+
 
 const DEFAULT_KEYS: ServiceApiKeys = {
   gemini: '',
@@ -39,6 +48,9 @@ export function loadServiceApiKeys(): ServiceApiKeys {
 
 export async function initServiceApiKeys(): Promise<ServiceApiKeys> {
   const local = loadServiceApiKeys();
+  if (WidgetBridge?.syncWeatherWidgetApiKey && local.openWeather) {
+    try { await WidgetBridge.syncWeatherWidgetApiKey({ apiKey: local.openWeather }); } catch { /* widget uses its last cached weather */ }
+  }
   if (hydrated) return local;
   hydrated = true;
 
@@ -55,6 +67,9 @@ export async function initServiceApiKeys(): Promise<ServiceApiKeys> {
         }
       }
       listeners.forEach((cb) => cb(merged));
+      if (WidgetBridge?.syncWeatherWidgetApiKey && merged.openWeather) {
+        try { await WidgetBridge.syncWeatherWidgetApiKey({ apiKey: merged.openWeather }); } catch { /* keep last cached widget weather */ }
+      }
       return merged;
     }
     if (local.gemini.trim().length > 5) {
@@ -96,6 +111,10 @@ export async function saveServiceApiKeys(
     });
   } catch {
     // Ignore native preference error on web
+  }
+
+  if (typeof patch.openWeather === 'string' && WidgetBridge?.syncWeatherWidgetApiKey) {
+    try { await WidgetBridge.syncWeatherWidgetApiKey({ apiKey: next.openWeather }); } catch { /* widget keeps its last valid offline cache */ }
   }
 
   // Keep Gemini primary key synced into 7-slot API Key Manager automatically

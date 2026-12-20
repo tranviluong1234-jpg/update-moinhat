@@ -1,0 +1,3 @@
+APK SHA-256: NOT GENERATED — Android build was not possible in this environment.
+Reason: Gradle distribution download failed with UnknownHostException (services.gradle.org); node_modules/Bun dependencies are not installed.
+No APK is included in this archive. This archive is a pre-build audit/source handoff only and is NOT an installable update package.

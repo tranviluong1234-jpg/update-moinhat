@@ -88,6 +88,11 @@ export interface Customer {
   totalSpent: number;
   totalDebt: number;
   orderCount: number;
+  category?: string;
+  /** True when the user explicitly selected a customer group. */
+  categoryManual?: boolean;
+  company?: string;
+  notes?: string;
 }
 
 export interface CalendarReminderRecord {

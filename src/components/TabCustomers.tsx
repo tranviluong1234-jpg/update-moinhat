@@ -9,6 +9,8 @@ import { nativeCallPhone, nativeOpenZalo } from '../utils/capacitorBridge';
 import { showFloatingToast } from '../services/toastBus';
 import { Icon3D } from './Icon3D';
 import { OsmMapModal } from './OsmMapModal';
+import { CategoryManagerModal } from './CategoryManagerModal';
+import { ClassificationConfig, inferCustomerCategory } from '../services/classificationStore';
 
 export interface CustomerCalendarSyncActionResult {
   ok: boolean;
@@ -42,6 +44,10 @@ interface TabCustomersProps {
     reminder: CalendarReminderRecord,
     allowPatchExisting?: boolean
   ) => Promise<{ ok: boolean; authRequired?: boolean; message: string }>;
+  classification: ClassificationConfig;
+  onClassificationChange: (next: ClassificationConfig) => void;
+  onUpdateCustomerCategory: (customerId: string, category: string, manual: boolean) => void;
+  onRerunCategorization: () => void;
 }
 
 function doesRecordBelongToCustomer(
@@ -93,8 +99,15 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
   onSyncCustomerCalendar,
   onSignInAndSyncCustomer,
   onSyncSingleReminder,
+  classification,
+  onClassificationChange,
+  onUpdateCustomerCategory,
+  onRerunCategorization,
 }) => {
   const [search, setSearch] = useState('');
+  const [selectedGroup, setSelectedGroup] = useState('Tất cả');
+  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
+  useEffect(() => { if (selectedGroup !== 'Tất cả' && !classification.customerGroups.some(g => g.name === selectedGroup)) setSelectedGroup('Tất cả'); }, [classification.customerGroups, selectedGroup]);
   const [mapTarget, setMapTarget] = useState<Customer | null>(null);
   const [calendarTarget, setCalendarTarget] = useState<Customer | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
@@ -141,12 +154,11 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
     });
   }, [calendarTarget]);
 
-  const filtered = customers.filter(
-    (c) =>
-      c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.phone.includes(search) ||
-      c.lastProduct.toLowerCase().includes(search.toLowerCase())
-  );
+  const filtered = customers.filter((c) => {
+    const matchesSearch = c.name.toLowerCase().includes(search.toLowerCase()) || c.phone.includes(search) || c.lastProduct.toLowerCase().includes(search.toLowerCase());
+    const group = c.category || inferCustomerCategory(c, orders, classification.customerGroups);
+    return matchesSearch && (selectedGroup === 'Tất cả' || group === selectedGroup);
+  });
 
   const customerReminders = useMemo(() => {
     if (!calendarTarget) return [];
@@ -255,6 +267,16 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
         </div>
       </div>
 
+      <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 touch-pan-x" role="group" aria-label="Lọc nhóm khách hàng">
+        {['Tất cả', ...classification.customerGroups.map(g => g.name)].map(group => {
+          const count = group === 'Tất cả' ? customers.length : customers.filter(c => (c.category || inferCustomerCategory(c, orders, classification.customerGroups)) === group).length;
+          return <button key={group} type="button" onClick={() => setSelectedGroup(group)} aria-pressed={selectedGroup === group} className={`shrink-0 min-h-[34px] rounded-full px-3 text-[11px] font-bold border ${selectedGroup === group ? 'bg-violet-600 text-white border-violet-600' : 'btn-glass-secondary'}`}>{group} ({count})</button>;
+        })}
+        <button type="button" onClick={() => setCategoryManagerOpen(true)} className="shrink-0 min-h-[34px] rounded-full px-3 text-[11px] font-extrabold btn-glass-3d">+ Thêm nhóm</button>
+        <button type="button" onClick={onRerunCategorization} className="shrink-0 min-h-[34px] rounded-full px-3 text-[11px] font-bold btn-glass-secondary">Chạy lại tự động phân loại</button>
+      </div>
+      <CategoryManagerModal open={categoryManagerOpen} title="Quản lý nhóm khách hàng" categories={classification.customerGroups} onClose={() => setCategoryManagerOpen(false)} onSave={(customerGroups) => onClassificationChange({ ...classification, customerGroups })} />
+
       {filtered.length === 0 ? (
         <div className="app-card p-12 text-center space-y-2">
           <Icon3D name="customers" size={48} />
@@ -343,6 +365,9 @@ export const TabCustomers: React.FC<TabCustomersProps> = ({
                     </div>
                     <h3 className="text-base font-extrabold mt-1 truncate">{customer.name}</h3>
                     <p className="text-sm font-mono tabular-nums app-text-muted">{customer.phone}</p>
+                    <select value={customer.category || inferCustomerCategory(customer, orders, classification.customerGroups)} onChange={(e) => onUpdateCustomerCategory(customer.id, e.target.value, true)} className="mt-2 max-w-full min-h-[34px] rounded-lg px-2 text-[11px] app-input" aria-label={`Nhóm của ${customer.name}`}>
+                      {classification.customerGroups.map(group => <option key={group.id} value={group.name}>{group.name}</option>)}
+                    </select>
                   </div>
                   <div className="text-right shrink-0">
                     <p className="text-xs app-text-muted">Tổng mua</p>

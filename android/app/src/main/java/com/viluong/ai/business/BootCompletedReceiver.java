@@ -20,6 +20,9 @@ public class BootCompletedReceiver extends BroadcastReceiver {
             }
             try {
                 AiForegroundService.loadConfig(context);
+                QuickAssistantTileService.requestTileSync(context);
+                NotificationReaderTileService.requestTileSync(context);
+                ViLuongBridgePlugin.emitQuickSettingsFeatureStateChanged(context, "device_boot_completed");
                 if (!AiForegroundService.shouldRunForegroundServiceOnBoot(context)) {
                     return;
                 }

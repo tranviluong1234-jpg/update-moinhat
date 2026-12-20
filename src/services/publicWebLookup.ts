@@ -67,6 +67,13 @@ function normalizeLookupAccents(raw: string): string {
 const PUBLIC_LOOKUP_CACHE_KEY = 'vl_public_lookup_cache_v1';
 const PUBLIC_LOOKUP_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const PUBLIC_LOOKUP_CACHE_MAX_ITEMS = 8;
+const DEFAULT_PLACE_RADIUS_KM = 10;
+
+function isWithinPlaceRadius(userCoords: { lat: number; lon: number } | null | undefined, lat: number, lon: number): boolean {
+  if (!userCoords) return true;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
+  return computeDistanceKm(userCoords.lat, userCoords.lon, lat, lon) <= DEFAULT_PLACE_RADIUS_KM;
+}
 
 interface PublicLookupCacheEntry {
   url: string;
@@ -1267,7 +1274,7 @@ export async function lookupPlacesPublic(
       extratags?: { phone?: string; 'contact:phone'?: string; opening_hours?: string; website?: string };
     }>
   >(
-    `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=5&countrycodes=vn${viewboxParam}&q=${encodedQ}`,
+    `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=20&countrycodes=vn${viewboxParam}&bounded=${userCoords ? '1' : '0'}&q=${encodedQ}`,
     { timeoutMs: 7500, preferNativeOnAndroid: isNativeAndroid(), cacheTtlMs: 24 * 60 * 60 * 1000 }
   );
   const nomRes = nomResponse.data;
@@ -1275,7 +1282,18 @@ export async function lookupPlacesPublic(
   let cards: AssistantPlaceCard[] = [];
 
   if (Array.isArray(nomRes) && nomRes.length > 0) {
-    cards = nomRes.map((item, idx) => {
+    cards = nomRes
+      .filter((item) => {
+        const lat = Number(item.lat);
+        const lon = Number(item.lon);
+        return isWithinPlaceRadius(userCoords, lat, lon);
+      })
+      .sort((a, b) => {
+        if (!userCoords) return 0;
+        return computeDistanceKm(userCoords.lat, userCoords.lon, Number(a.lat), Number(a.lon)) - computeDistanceKm(userCoords.lat, userCoords.lon, Number(b.lat), Number(b.lon));
+      })
+      .slice(0, 5)
+      .map((item, idx) => {
       const displayParts = (item.display_name || query).split(',').map((s) => s.trim()).filter(Boolean);
       const name = (item.name || displayParts[0] || query).trim();
       const address = displayParts.slice(0, 4).join(', ');
@@ -1289,7 +1307,7 @@ export async function lookupPlacesPublic(
       const hours = item.extratags?.opening_hours;
       return {
         name,
-        status: hours ? `Giờ mở cửa: ${hours}` : distLabel,
+        status: hours ? `${distLabel} · Giờ mở cửa: ${hours}` : distLabel,
         address: address || 'Việt Nam',
         image: getPlaceCategoryImage(name, query, idx),
         phone: item.extratags?.['contact:phone'] || item.extratags?.phone,
@@ -1306,8 +1324,8 @@ export async function lookupPlacesPublic(
   // Fallback to Photon Komoot geocoder if Nominatim gave 0 hits
   if (cards.length === 0) {
     const photonUrl = userCoords
-      ? `https://photon.komoot.io/api/?q=${encodedQ}&lat=${userCoords.lat}&lon=${userCoords.lon}&limit=5`
-      : `https://photon.komoot.io/api/?q=${encodedQ}&limit=5`;
+      ? `https://photon.komoot.io/api/?q=${encodedQ}&lat=${userCoords.lat}&lon=${userCoords.lon}&limit=20`
+      : `https://photon.komoot.io/api/?q=${encodedQ}&limit=20`;
     const photonResponse = await fetchPublicJsonWithMeta<{
       features?: Array<{
         geometry?: { coordinates?: [number, number] };
@@ -1318,7 +1336,19 @@ export async function lookupPlacesPublic(
     usedCache = usedCache || Boolean(photonResponse.fromCache);
 
     if (Array.isArray(photon?.features) && photon.features.length > 0) {
-      cards = photon.features.map((f, idx) => {
+      cards = photon.features
+        .filter((f) => {
+          const coords = f.geometry?.coordinates;
+          return Array.isArray(coords) && isWithinPlaceRadius(userCoords, Number(coords[1]), Number(coords[0]));
+        })
+        .sort((a, b) => {
+          if (!userCoords) return 0;
+          const ac = a.geometry?.coordinates || [0, 0];
+          const bc = b.geometry?.coordinates || [0, 0];
+          return computeDistanceKm(userCoords.lat, userCoords.lon, Number(ac[1]), Number(ac[0])) - computeDistanceKm(userCoords.lat, userCoords.lon, Number(bc[1]), Number(bc[0]));
+        })
+        .slice(0, 5)
+        .map((f, idx) => {
         const p = f.properties || {};
         const name = (p.name || query).trim();
         const addrParts = [p.street, p.district, p.city].filter(Boolean);

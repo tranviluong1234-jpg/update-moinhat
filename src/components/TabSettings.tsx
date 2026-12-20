@@ -15,6 +15,8 @@ import {
   Mic,
   Plus,
   Printer,
+  Search,
+  ShieldCheck,
   RefreshCw,
   RotateCcw,
   Save,
@@ -136,6 +138,7 @@ import {
   VOICE_PERSONAS,
 } from '../utils/tts';
 import { ApiKeyCard } from './ApiKeyCard';
+import { WeatherCalendarWidgetPicker } from './WeatherCalendarWidgetPicker';
 import { FilePrintModal } from './FilePrintModal';
 import { GoogleDriveSyncPanel } from './GoogleDriveSyncPanel';
 import { Icon3D } from './Icon3D';
@@ -214,6 +217,118 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
   onRefreshAdaptiveVoiceDiagnostics,
 }) => {
   const [aiHealth, setAiHealth] = useState<LiveAiStatusSnapshot>(() => getLastLiveAiStatus());
+  type SettingsSectionId = 'account' | 'ai' | 'assistant' | 'voice' | 'system';
+  const settingsSections: Array<{ id: SettingsSectionId; label: string; hint: string }> = [
+    { id: 'account', label: 'Tài khoản & Cửa hàng', hint: 'Cửa hàng, Google, Gmail, Drive, Firebase' },
+    { id: 'ai', label: 'AI & API Key', hint: '7 khe AI, fallback, API dịch vụ, model' },
+    { id: 'assistant', label: 'Trợ lý & Khóa', hint: 'OK trợ lý, wakeword, màn hình khóa, cảm biến, Vosk' },
+    { id: 'voice', label: 'Giọng đọc', hint: 'Âm lượng độc lập, TTS, giọng, tốc độ, thông báo' },
+    { id: 'system', label: 'Hệ thống & In', hint: 'Pin, đồng bộ, in ấn, giao diện, APK, nhật ký, chẩn đoán' },
+  ];
+  const [activeSettingsSection, setActiveSettingsSection] = useState<SettingsSectionId>(() => {
+    try { return (localStorage.getItem('vl_settings_active_section') as SettingsSectionId) || 'account'; }
+    catch { return 'account'; }
+  });
+  const [settingsSearch, setSettingsSearch] = useState('');
+  const [diagnosticsBusy, setDiagnosticsBusy] = useState(false);
+  const [diagnosticsSnapshot, setDiagnosticsSnapshot] = useState<Record<string, { ok: boolean | null; detail: string }>>({});
+  const [temporaryCacheBytes, setTemporaryCacheBytes] = useState(0);
+  const normalizeSettingsSearchText = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+  const jumpToSettingsSection = (section: SettingsSectionId, targetId?: string) => {
+    setActiveSettingsSection(section);
+    try { localStorage.setItem('vl_settings_active_section', section); } catch { /* storage may be unavailable */ }
+    window.setTimeout(() => {
+      document.getElementById(targetId || ({ account: 'shop-address-section', ai: 'ai-api-section', assistant: 'assistant-controls-section', voice: 'voice-settings-section', system: 'print-settings-section' } as Record<SettingsSectionId, string>)[section])?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
+  const scanSettingsDiagnostics = async () => {
+    setDiagnosticsBusy(true);
+    try {
+      const bridge = getBridge();
+      const next: Record<string, { ok: boolean | null; detail: string }> = {};
+      if (bridge) {
+        const [overlay, notification, microphone, battery, audio, bg] = await Promise.allSettled([
+          bridge.isOverlayPermissionGranted(),
+          bridge.isNotificationAccessEnabled(),
+          bridge.isMicrophoneGranted(),
+          bridge.isBatteryOptimizationIgnored(),
+          bridge.getAudioCoordinatorState(),
+          bridge.getBackgroundAssistantStatus(),
+        ]);
+        next.overlay = overlay.status === 'fulfilled' ? { ok: overlay.value.granted, detail: overlay.value.granted ? 'Đã cấp quyền hiển thị trên ứng dụng khác.' : 'Chưa cấp quyền hiển thị trên ứng dụng khác.' } : { ok: null, detail: 'Không đọc được trạng thái quyền overlay.' };
+        const listenerConnected = bg.status === 'fulfilled' ? bg.value.notificationListenerConnected : null;
+        next.notifications = notification.status === 'fulfilled'
+          ? { ok: !notification.value.enabled ? false : listenerConnected === true ? true : listenerConnected === false ? false : null,
+              detail: !notification.value.enabled ? 'Notification Listener chưa được cấp quyền.' : listenerConnected === true ? 'Đã cấp quyền; Notification Listener đang kết nối.' : listenerConnected === false ? 'Đã cấp quyền nhưng dịch vụ Notification Listener chưa kết nối/đang chạy.' : 'Đã cấp quyền nhưng chưa đọc được trạng thái dịch vụ đang chạy.' }
+          : { ok: null, detail: 'Không đọc được quyền truy cập thông báo.' };
+        next.microphone = microphone.status === 'fulfilled' ? { ok: microphone.value.granted, detail: microphone.value.granted ? 'Đã cấp quyền microphone.' : 'Chưa cấp quyền microphone.' } : { ok: null, detail: 'Không đọc được quyền microphone.' };
+        next.battery = battery.status === 'fulfilled' ? { ok: battery.value.ignored, detail: battery.value.ignored ? 'Ứng dụng được miễn tối ưu pin.' : 'ROM có thể giới hạn chạy nền; cần kiểm tra cài đặt pin.' } : { ok: null, detail: 'Không đọc được trạng thái tối ưu pin.' };
+        next.tts = audio.status === 'fulfilled' ? { ok: Boolean(audio.value.ttsReady), detail: audio.value.ttsReady ? 'Engine TTS báo sẵn sàng.' : `TTS chưa xác nhận sẵn sàng${audio.value.lastTtsError ? `: ${audio.value.lastTtsError}` : '.'}` } : { ok: null, detail: 'Không đọc được trạng thái AudioCoordinator/TTS.' };
+        next.background = bg.status === 'fulfilled' ? { ok: Boolean(bg.value.serviceRunning), detail: bg.value.serviceRunning ? 'Dịch vụ trợ lý nền đang hoạt động.' : 'Dịch vụ trợ lý nền hiện không hoạt động.' } : { ok: null, detail: 'Không đọc được trạng thái dịch vụ nền.' };
+      } else {
+        ['overlay','notifications','microphone','battery','tts','background'].forEach((key) => { next[key] = { ok: null, detail: 'Chẩn đoán quyền Android chỉ khả dụng trên APK.' }; });
+      }
+      next.pocket = { ok: true, detail: `Cảm biến bỏ túi: ${settings.pocketDetectionEnabled ? 'Bật' : 'Tắt'} · Lắc 2 cái: ${settings.shakeAndPowerFallbackEnabled !== false ? 'Bật' : 'Tắt'}.` };
+      let bytes = 0;
+      try {
+        if ('caches' in window) {
+          const names = await window.caches.keys();
+          for (const name of names) {
+            const cache = await window.caches.open(name);
+            const requests = await cache.keys();
+            for (const request of requests) {
+              const response = await cache.match(request);
+              if (response) {
+                const length = Number(response.headers.get('content-length') || 0);
+                bytes += length || (await response.clone().blob()).size;
+              }
+            }
+          }
+        }
+      } catch { /* CacheStorage may be unavailable on some WebViews */ }
+      setTemporaryCacheBytes(bytes);
+      next.cache = { ok: true, detail: `CacheStorage tạm của WebView: ${(bytes / 1024).toFixed(1)} KB. Không tính localStorage, dữ liệu nghiệp vụ hoặc cache hệ điều hành.` };
+      setDiagnosticsSnapshot(next);
+    } finally { setDiagnosticsBusy(false); }
+  };
+  const clearTemporaryWebCache = async () => {
+    try {
+      if ('caches' in window) {
+        const names = await window.caches.keys();
+        await Promise.all(names.map((name) => window.caches.delete(name)));
+      }
+      setTemporaryCacheBytes(0);
+      setDiagnosticsSnapshot((old) => ({ ...old, cache: { ok: true, detail: 'Đã xóa CacheStorage tạm của WebView. localStorage, cấu hình, khách hàng, đơn hàng và kho hàng được giữ nguyên.' } }));
+    } catch {
+      setDiagnosticsSnapshot((old) => ({ ...old, cache: { ok: false, detail: 'Không dọn được CacheStorage; dữ liệu ứng dụng vẫn được giữ nguyên.' } }));
+    }
+  };
+
+  useEffect(() => { void scanSettingsDiagnostics(); }, []);
+  useEffect(() => {
+    const anchors: Array<{ id: string; section: SettingsSectionId }> = [
+      { id: 'shop-address-section', section: 'account' },
+      { id: 'google-drive-settings-section', section: 'account' },
+      { id: 'google-account-settings-section', section: 'account' },
+      { id: 'ai-api-section', section: 'ai' },
+      { id: 'assistant-controls-section', section: 'assistant' },
+      { id: 'voice-settings-section', section: 'voice' },
+      { id: 'cloud-system-settings-section', section: 'system' },
+      { id: 'print-settings-section', section: 'system' },
+      { id: 'settings-diagnostics-section', section: 'system' },
+      { id: 'system-appearance-settings-section', section: 'system' },
+    ];
+    const updateActive = () => {
+      const visible = anchors.map((anchor) => ({ ...anchor, top: document.getElementById(anchor.id)?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY }))
+        .filter((item) => item.top < 220)
+        .sort((a, b) => b.top - a.top)[0];
+      if (visible) setActiveSettingsSection(visible.section);
+    };
+    window.addEventListener('scroll', updateActive, { passive: true });
+    updateActive();
+    return () => window.removeEventListener('scroll', updateActive);
+  }, []);
+
   const [exportingZip, setExportingZip] = useState(false);
   const [exportingStarterZip, setExportingStarterZip] = useState(false);
   const [showStructureViewer, setShowStructureViewer] = useState(false);
@@ -1066,6 +1181,62 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
 
   return (
     <div className="space-y-6">
+      <div className="sticky top-14 z-30 -mx-1 rounded-2xl border border-white/60 bg-white/85 p-2 shadow-lg backdrop-blur-xl dark:border-white/10 dark:bg-slate-950/85 space-y-2">
+        <div className="flex gap-1.5 overflow-x-auto whitespace-nowrap pb-1 [scrollbar-width:none]">
+          {settingsSections.map((section) => (
+            <button key={section.id} type="button" onClick={() => jumpToSettingsSection(section.id)}
+              title={section.hint} className={`shrink-0 rounded-xl px-3 py-2 text-[11px] font-extrabold transition ${activeSettingsSection === section.id ? 'bg-violet-600 text-white shadow-md' : 'bg-white/60 text-slate-700 dark:bg-white/5 dark:text-slate-200'}`}>
+              {section.label}
+              {section.id === 'ai' && !aiHealth.connected && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />}
+              {section.id === 'assistant' && (diagnosticsSnapshot.background?.ok === false || diagnosticsSnapshot.overlay?.ok === false) && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />}
+              {section.id === 'voice' && diagnosticsSnapshot.tts?.ok === false && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />}
+              {section.id === 'system' && (diagnosticsSnapshot.battery?.ok === false || diagnosticsSnapshot.notifications?.ok === false) && <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-amber-500 align-middle" />}
+            </button>
+          ))}
+          <button type="button" onClick={() => { jumpToSettingsSection('system', 'settings-diagnostics-section'); void scanSettingsDiagnostics(); }} className="shrink-0 rounded-xl border border-emerald-400/60 bg-emerald-500/10 px-3 py-2 text-[11px] font-extrabold text-emerald-800 dark:text-emerald-200">Chẩn đoán 1 chạm</button>
+        </div>
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          <input value={settingsSearch} onChange={(e) => setSettingsSearch(e.target.value)} placeholder="Tìm nhanh cài đặt: pin, Gmail, Vosk, giọng đọc, máy in..." className="w-full rounded-xl border border-white/60 bg-white/70 py-2.5 pl-9 pr-3 text-xs font-semibold outline-none dark:border-white/10 dark:bg-slate-900/70" />
+          {settingsSearch.trim() && <div className="absolute left-0 right-0 top-full z-40 mt-1 max-h-64 overflow-y-auto rounded-xl border border-white/70 bg-white p-2 shadow-xl dark:border-white/10 dark:bg-slate-900">
+            {[
+              { label: 'Địa chỉ cửa hàng', section: 'account' as const, id: 'shop-address-section' },
+              { label: 'Google Drive Backup / Restore', section: 'account' as const, id: 'google-drive-settings-section' },
+              { label: 'Sao lưu tự động 23:00 / giữ 7 ngày / file backup', section: 'account' as const, id: 'google-drive-settings-section' },
+              { label: 'Gmail / Google / Firebase', section: 'account' as const, id: 'google-account-settings-section' },
+              { label: '7 khe AI / Auto-Fallback / API Key', section: 'ai' as const, id: 'ai-api-section' },
+              { label: 'Trợ lý chạy nền / OK trợ lý / Wakeword', section: 'assistant' as const, id: 'assistant-controls-section' },
+              { label: 'Màn hình khóa / Bong bóng / Lắc / Bỏ túi / Vosk', section: 'assistant' as const, id: 'assistant-controls-section' },
+              { label: 'Âm lượng trợ lý độc lập / Media / TTS', section: 'voice' as const, id: 'voice-settings-section' },
+              { label: 'Giọng Android / tốc độ / cao độ', section: 'voice' as const, id: 'voice-settings-section' },
+              { label: 'Tối ưu pin / Firebase / Đồng bộ', section: 'system' as const, id: 'cloud-system-settings-section' },
+              { label: 'In hóa đơn / Máy in Wi-Fi / In file', section: 'system' as const, id: 'print-settings-section' },
+              { label: 'Chẩn đoán / Nhật ký lỗi / Dọn cache', section: 'system' as const, id: 'settings-diagnostics-section' },
+              { label: 'Logo / Chữ ký / Giao diện / APK', section: 'system' as const, id: 'system-appearance-settings-section' },
+              { label: 'Lấy vị trí GPS cửa hàng', section: 'account' as const, id: 'shop-address-section' },
+              { label: 'Thông tin ngân hàng / tài khoản nhận tiền trong thói quen AI', section: 'assistant' as const, id: 'assistant-controls-section' },
+              { label: 'Gmail đồng bộ / tài khoản Google', section: 'account' as const, id: 'google-account-settings-section' },
+              { label: 'Firebase Project ID / cấu hình Firebase', section: 'account' as const, id: 'google-account-settings-section' },
+              { label: 'Gemini / Groq / OpenRouter / Hugging Face / Cohere / Mistral / Together', section: 'ai' as const, id: 'ai-api-section' },
+              { label: 'Auto Fallback / ưu tiên model AI / kiểm tra API', section: 'ai' as const, id: 'ai-api-section' },
+              { label: 'Google Gemini / OpenWeatherMap / YouTube Data / Google Maps API Key', section: 'ai' as const, id: 'ai-api-section' },
+              { label: 'Trợ lý mặc định MagicOS / quyền trợ lý mặc định', section: 'assistant' as const, id: 'assistant-controls-section' },
+              { label: 'Bong bóng nổi / quyền màn hình khóa / overlay', section: 'assistant' as const, id: 'assistant-controls-section' },
+              { label: 'Adaptive Hybrid / SoundTrigger / AudioRecord / Vosk KWS', section: 'assistant' as const, id: 'assistant-controls-section' },
+              { label: 'Cảm biến bỏ túi / lắc 2 cái / khóa chéo', section: 'assistant' as const, id: 'assistant-controls-section' },
+              { label: 'Giọng đọc Android / engine TTS / bộ nhớ giọng', section: 'voice' as const, id: 'voice-settings-section' },
+              { label: 'Âm lượng trợ lý / đọc thông báo / media', section: 'voice' as const, id: 'voice-settings-section' },
+              { label: 'Tốc độ đọc / cao độ / tùy chỉnh giọng', section: 'voice' as const, id: 'voice-settings-section' },
+              { label: '20 mẫu hóa đơn / mẫu in mặc định', section: 'system' as const, id: 'print-settings-section' },
+              { label: 'Máy in Wi-Fi / LAN / RAW TCP 9100', section: 'system' as const, id: 'print-settings-section' },
+              { label: 'Chọn file PDF JPG PNG TXT để in', section: 'system' as const, id: 'print-settings-section' },
+              { label: 'Lịch sử lỗi / Nhật ký AI / sao chép lỗi', section: 'system' as const, id: 'settings-diagnostics-section' },
+              { label: 'Tối ưu pin ROM Trung Quốc / HONOR MagicOS', section: 'system' as const, id: 'cloud-system-settings-section' },
+            ].filter((item) => normalizeSettingsSearchText(item.label).includes(normalizeSettingsSearchText(settingsSearch))).map((item) => <button key={item.id + item.label} type="button" onClick={() => { jumpToSettingsSection(item.section, item.id); setSettingsSearch(''); }} className="block w-full rounded-lg px-3 py-2 text-left text-xs font-bold hover:bg-violet-500/10">{item.label} <span className="text-[10px] text-slate-500">· {settingsSections.find((s) => s.id === item.section)?.label}</span></button>)}
+            {!['Địa chỉ cửa hàng','Google Drive Backup / Restore','Gmail / Google / Firebase','7 khe AI / Auto-Fallback / API Key','Trợ lý chạy nền / OK trợ lý / Wakeword','Màn hình khóa / Bong bóng / Lắc / Bỏ túi / Vosk','Âm lượng trợ lý độc lập / Media / TTS','Giọng Android / tốc độ / cao độ','Tối ưu pin / Firebase / Đồng bộ','In hóa đơn / Máy in Wi-Fi / In file','Chẩn đoán / Nhật ký lỗi / Dọn cache','Logo / Chữ ký / Giao diện / APK','Lấy vị trí GPS cửa hàng','Thông tin ngân hàng / tài khoản nhận tiền trong thói quen AI','Sao lưu tự động 23:00 / giữ 7 ngày / file backup','Gmail đồng bộ / tài khoản Google','Firebase Project ID / cấu hình Firebase','Gemini / Groq / OpenRouter / Hugging Face / Cohere / Mistral / Together','Auto Fallback / ưu tiên model AI / kiểm tra API','Google Gemini / OpenWeatherMap / YouTube Data / Google Maps API Key','Trợ lý mặc định MagicOS / quyền trợ lý mặc định','Bong bóng nổi / quyền màn hình khóa / overlay','Adaptive Hybrid / SoundTrigger / AudioRecord / Vosk KWS','Cảm biến bỏ túi / lắc 2 cái / khóa chéo','Giọng đọc Android / engine TTS / bộ nhớ giọng','Âm lượng trợ lý / đọc thông báo / media','Tốc độ đọc / cao độ / tùy chỉnh giọng','20 mẫu hóa đơn / mẫu in mặc định','Máy in Wi-Fi / LAN / RAW TCP 9100','Chọn file PDF JPG PNG TXT để in','Lịch sử lỗi / Nhật ký AI / sao chép lỗi','Tối ưu pin ROM Trung Quốc / HONOR MagicOS'].some((label) => normalizeSettingsSearchText(label).includes(normalizeSettingsSearchText(settingsSearch))) && <p className="p-3 text-xs text-slate-500">Không tìm thấy mục khớp. Thử từ khóa khác.</p>}
+          </div>}
+        </div>
+      </div>
       {/* Cài đặt > Địa chỉ cửa hàng */}
       <form
         id="shop-address-section"
@@ -1182,7 +1353,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       </form>
 
       {/* Trợ Lý Liquid 3D — Quản lý 7 khe API Key */}
-      <div className="app-card p-5 space-y-4">
+      <div id="ai-api-section" className="app-card p-5 space-y-4 scroll-mt-36">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Icon3D name="smartphone" size={48} />
@@ -1547,6 +1718,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
               Hỗ trợ 1 chạm Dán từ bộ nhớ tạm (@capacitor/clipboard) và Lưu cục bộ (@capacitor/preferences).
             </p>
           </div>
+          <WeatherCalendarWidgetPicker />
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <ApiKeyCard
               title="1. Google Gemini API Key"
@@ -1598,6 +1770,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       </div>
 
       {/* Real Google Drive Sync Service Panel */}
+      <div id="google-drive-settings-section" className="scroll-mt-36">
       <GoogleDriveSyncPanel
         settings={settings}
         onUpdateSettings={onUpdateSettings}
@@ -1608,9 +1781,10 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
         onRunSmartBackupNow={onRunSmartBackupNow}
         onOpenRestoreModal={onOpenRestoreModal}
       />
+      </div>
 
       {/* Row 1: Google Account + Cloud Sync */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div id="google-account-settings-section" className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-36">
         <div className="app-card-muted p-4 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1731,7 +1905,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           <div className="flex items-center gap-3">
             <Icon3D name="sync" size={48} />
             <div>
-              <h2 className="text-base font-extrabold">Đồng bộ Đám mây & Tối ưu pin ROM TQ</h2>
+              <h2 id="cloud-system-settings-section" className="text-base font-extrabold scroll-mt-36">Đồng bộ Đám mây & Tối ưu pin ROM TQ</h2>
               <p className="text-xs app-text-muted">Firebase · File JSON nội bộ · Chạy ngầm 24/7</p>
             </div>
           </div>
@@ -2407,7 +2581,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
         </div>
 
         {/* Synchronized Background Assistant ON/OFF Switch */}
-        <div className="app-card-muted p-4 space-y-3 border border-white/70">
+        <div id="assistant-controls-section" className="app-card-muted p-4 space-y-3 border border-white/70 scroll-mt-36">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <Icon3D name="assistant" size={36} />
@@ -2709,12 +2883,12 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
                   const res = await getBridge()?.requestAddQuickSettingsTile?.().catch(() => null);
                   onSpeakText(
                     res?.message ||
-                      'Kéo thanh thông báo Android xuống và thêm ô OK Trợ lý AI vào Quick Settings.'
+                      'Thêm cả hai ô OK Trợ lý AI và Đọc thông báo vào Quick Settings Android.'
                   );
                 }}
                 className="btn-glass-secondary min-h-[38px] px-3.5 text-xs font-extrabold cursor-pointer"
               >
-                Ghim phím Quick Settings Android
+                Thêm 2 nút Quick Settings Android
               </button>
             )}
           </div>
@@ -2966,7 +3140,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div id="voice-settings-section" className="grid grid-cols-1 md:grid-cols-2 gap-5 scroll-mt-36">
           <div className="app-card-muted p-4 space-y-3">
             <div className="flex items-center justify-between text-xs font-bold">
               <span className="flex items-center gap-2">
@@ -3330,7 +3504,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       </div>
 
       {/* In ấn: 20 Mẫu hóa đơn, Máy in Wi-Fi / LAN & In từ File trên điện thoại */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div id="print-settings-section" className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-36">
         <div className="app-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
@@ -3568,6 +3742,20 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
           </div>
         </div>
 
+        {/* Chẩn đoán hệ thống 1 chạm */}
+        <div id="settings-diagnostics-section" className="app-card p-5 space-y-4 border border-emerald-400/50 scroll-mt-36">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3"><ShieldCheck className="h-8 w-8 text-emerald-600" /><div><h2 className="text-base font-extrabold">Chẩn đoán hệ thống 1 chạm</h2><p className="text-xs app-text-muted">Kiểm tra quyền Android, chạy nền, TTS, cảm biến và cache tạm.</p></div></div>
+            <button type="button" onClick={() => void scanSettingsDiagnostics()} disabled={diagnosticsBusy} className="btn-glass-3d min-h-[38px] px-3 text-xs font-extrabold disabled:opacity-60"><RefreshCw className={`mr-1 inline h-3.5 w-3.5 ${diagnosticsBusy ? 'animate-spin' : ''}`} />{diagnosticsBusy ? 'Đang kiểm tra...' : 'Kiểm tra lại'}</button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {[
+              ['overlay','Hiển thị trên ứng dụng khác'],['notifications','Truy cập thông báo'],['microphone','Microphone'],['battery','Chạy nền / tối ưu pin'],['tts','Engine TTS'],['background','Trợ lý chạy nền'],['pocket','Cảm biến bỏ túi & Lắc 2 cái'],['cache','Dung lượng cache tạm'],
+            ].map(([key,label]) => { const item = diagnosticsSnapshot[key]; return <div key={key} className={`rounded-xl border p-3 text-xs ${!item ? 'border-slate-300/60 bg-slate-500/5' : item.ok ? 'border-emerald-400/60 bg-emerald-500/10' : item.ok === false ? 'border-rose-400/60 bg-rose-500/10' : 'border-amber-400/60 bg-amber-500/10'}`}><div className="flex items-center justify-between gap-2"><strong>{label}</strong><span className={`font-extrabold ${!item ? 'text-slate-500' : item.ok ? 'text-emerald-700 dark:text-emerald-300' : item.ok === false ? 'text-rose-700 dark:text-rose-300' : 'text-amber-700 dark:text-amber-300'}`}>{!item ? 'Chưa quét' : item.ok ? 'ĐẠT' : item.ok === false ? 'THIẾU / LỖI' : 'CHƯA RÕ'}</span></div><p className="mt-1 app-text-muted">{item?.detail || 'Bấm Kiểm tra lại để đọc trạng thái thực tế.'}</p>{key !== 'cache' && key !== 'pocket' && item?.ok === false && <button type="button" onClick={() => { const bridge = getBridge(); if (!bridge) return; if (key === 'overlay') void bridge.requestOverlayPermission().catch(() => {}); else if (key === 'notifications') void bridge.requestNotificationAccess().catch(() => {}); else if (key === 'microphone') void bridge.requestMicrophonePermission().catch(() => {}); else if (key === 'battery') void nativeOpenBatteryOptimizationSettings(); else if (key === 'tts') void bridge.openAppSettings().catch(() => {}); else if (key === 'background') void nativeOpenHonorBackgroundSettings(); }} className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 font-bold text-amber-800 dark:text-amber-200">Mở cài đặt sửa ngay</button>}</div>; })}
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[11px] app-text-muted">Cache ước tính: {(temporaryCacheBytes / 1024).toFixed(1)} KB · Không xóa dữ liệu nghiệp vụ hoặc cấu hình.</p><button type="button" onClick={() => void clearTemporaryWebCache()} className="btn-glass-secondary min-h-[36px] px-3 text-xs font-bold"><Trash2 className="mr-1 inline h-3.5 w-3.5" />Dọn cache tạm</button></div>
+        </div>
+
         {/* Lịch sử lỗi & Chẩn đoán hệ thống */}
         <div className="app-card p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3655,7 +3843,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
       </div>
 
       {/* Row 3: Logo & Signature Trần Vĩ Lương + 5 Themes + Capacitor */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div id="system-appearance-settings-section" className="grid grid-cols-1 lg:grid-cols-2 gap-6 scroll-mt-36">
         <div className="app-card p-5 space-y-4">
           <div className="flex items-center gap-3">
             <Icon3D name="signature" size={48} />
@@ -3812,7 +4000,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             <p className="text-[11px] app-text-muted flex items-center gap-2">
               <Icon3D name="shield" size={28} />
               <span>
-                Đã cấu hình sẵn AndroidManifest.xml, NotificationReaderService, AiForegroundService, QuickAssistantTileService và ViLuongBridgePlugin.
+                Đã cấu hình AndroidManifest.xml, AiForegroundService, NotificationReaderService và hai TileService độc lập: OK Trợ lý AI / Đọc thông báo.
               </span>
             </p>
             <div className="app-card-muted p-3.5 space-y-2.5">

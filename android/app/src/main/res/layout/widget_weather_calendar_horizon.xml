@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:padding="16dp" android:gravity="center_vertical">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/widget_time" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="08:30" android:textColor="#FFFFFF" android:textSize="30sp" android:textStyle="bold" />
+            <TextView android:id="@+id/widget_solar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="CN, 20/12" android:textColor="#F8FAFC" android:textSize="13sp" />
+            <TextView android:id="@+id/widget_lunar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="ÂL 11/11" android:textColor="#FDE68A" android:textSize="12sp" />
+            <TextView android:id="@+id/widget_holiday" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="✿ Ngày lễ" android:textColor="#FBCFE8" android:textSize="12sp" android:maxLines="1" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content" android:orientation="vertical" android:gravity="center">
+            <TextView android:id="@+id/widget_weather_icon" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="☀️" android:textSize="36sp" />
+            <TextView android:id="@+id/widget_weather" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Thời tiết" android:textColor="#FFFFFF" android:textSize="11sp" android:maxLines="2" android:gravity="center" />
+        </LinearLayout>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginTop="10dp">
+        <TextView android:id="@+id/widget_reminder" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Nhắc việc &amp; lịch giao" android:textColor="#FFFFFF" android:textSize="11sp" android:maxLines="1" />
+        <TextView android:id="@+id/widget_style" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Mẫu 1/5 ›" android:textColor="#E9D5FF" android:textSize="10sp" android:padding="5dp" />
+        <TextView android:id="@+id/widget_mic" android:layout_width="34dp" android:layout_height="34dp" android:gravity="center" android:background="@drawable/widget_mic_pill" android:text="🎙" android:textSize="16sp" />
+    </LinearLayout>
+</LinearLayout>
