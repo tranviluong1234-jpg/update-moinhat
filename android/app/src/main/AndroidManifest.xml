@@ -262,12 +262,13 @@
         <!-- Offline Vietnamese lunar + weather home-screen widget (one provider, five glass styles) -->
         <receiver
             android:name=".WeatherCalendarWidgetProvider"
+            android:label="@string/widget_weather_calendar_label"
             android:enabled="true"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/weather_calendar_widget_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_lunar_weather" />
         </receiver>
         <receiver
             android:name=".WidgetActionReceiver"

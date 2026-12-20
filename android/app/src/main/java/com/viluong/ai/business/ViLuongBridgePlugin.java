@@ -1738,7 +1738,7 @@ public class ViLuongBridgePlugin extends Plugin {
                 break;
             case "bluetooth": intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS); break;
             case "mobile_data": intent = new Intent(Settings.ACTION_DATA_ROAMING_SETTINGS); break;
-            case "hotspot": intent = new Intent(Settings.ACTION_TETHER_SETTINGS); break;
+            case "hotspot": intent = new Intent("android.settings.TETHER_SETTINGS"); break;
             case "airplane": intent = new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS); break;
             case "nfc": intent = new Intent(Settings.ACTION_NFC_SETTINGS); break;
             case "location": intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS); break;
@@ -2133,12 +2133,39 @@ public class ViLuongBridgePlugin extends Plugin {
 
     @PluginMethod
     public void openZaloChat(PluginCall call) {
-        String phone = call.getString("phone", "");
-        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://zalo.me/" + phone));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        getContext().startActivity(intent);
+        String rawPhone = call.getString("phone", "");
+        String digits = rawPhone == null ? "" : rawPhone.replaceAll("\\D", "");
+        if (digits.startsWith("84") && digits.length() >= 11) {
+            digits = "0" + digits.substring(2);
+        }
+        if (digits.length() == 9) digits = "0" + digits;
         JSObject ret = new JSObject();
-        ret.put("opened", true);
+        if (digits.length() < 10) {
+            ret.put("opened", false);
+            ret.put("error", "Số điện thoại không hợp lệ.");
+            call.resolve(ret);
+            return;
+        }
+
+        Uri chatUri = Uri.parse("https://zalo.me/" + digits);
+        try {
+            // Ưu tiên mở trực tiếp Zalo, không đi qua WebView của ứng dụng.
+            Intent zaloIntent = new Intent(Intent.ACTION_VIEW, chatUri);
+            zaloIntent.setPackage("com.zing.zalo");
+            zaloIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(zaloIntent);
+            ret.put("opened", true);
+            ret.put("target", "zalo");
+        } catch (android.content.ActivityNotFoundException | SecurityException appUnavailable) {
+            // JavaScript sẽ mở URL bằng Android Browser/Custom Tabs.
+            ret.put("opened", false);
+            ret.put("target", "external");
+            ret.put("error", appUnavailable.getMessage() == null ? "Không mở được ứng dụng Zalo." : appUnavailable.getMessage());
+        } catch (Exception error) {
+            ret.put("opened", false);
+            ret.put("target", "external");
+            ret.put("error", error.getMessage() == null ? "Android từ chối mở Zalo." : error.getMessage());
+        }
         call.resolve(ret);
     }
 
@@ -5125,17 +5152,29 @@ public class ViLuongBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void getWeatherWidgetStyle(PluginCall call) {
+        int style = getContext().getSharedPreferences("vl_weather_calendar_widget", Context.MODE_PRIVATE).getInt("style", 0);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("style", Math.max(0, Math.min(4, style)));
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void setWeatherWidgetStyle(PluginCall call) {
         int style = Math.max(0, Math.min(4, call.getInt("style", 0)));
-        getContext().getSharedPreferences("vl_weather_calendar_widget", Context.MODE_PRIVATE).edit().putInt("style", style).apply();
-        WeatherCalendarWidgetProvider.refreshAll(getContext());
-        JSObject ret = new JSObject(); ret.put("ok", true); ret.put("style", style); call.resolve(ret);
+        int widgetCount = WeatherCalendarWidgetProvider.setStyle(getContext(), style);
+        JSObject ret = new JSObject();
+        ret.put("ok", true);
+        ret.put("style", style);
+        ret.put("widgetCount", widgetCount);
+        call.resolve(ret);
     }
 
     @PluginMethod
     public void syncWeatherWidgetReminder(PluginCall call) {
-        String text = call.getString("text", "Nhắc việc & lịch giao");
-        if (text == null || text.trim().isEmpty()) text = "Nhắc việc & lịch giao";
+        String text = call.getString("text", "Nhắc nợ · Lịch giao hàng");
+        if (text == null || text.trim().isEmpty()) text = "Nhắc nợ · Lịch giao hàng";
         if (text.length() > 90) text = text.substring(0, 87) + "…";
         getContext().getSharedPreferences("vl_weather_calendar_widget", Context.MODE_PRIVATE).edit().putString("reminder", text).apply();
         WeatherCalendarWidgetProvider.refreshAll(getContext());

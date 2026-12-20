@@ -50,12 +50,18 @@ function normalizeDefinitions(input: unknown, fallback: DynamicCategory[]): Dyna
   if (!Array.isArray(input)) return fallback;
   const result: DynamicCategory[] = [];
   const seen = new Set<string>();
-  for (const raw of input) {
-    if (!raw || typeof raw.name !== 'string') continue;
+  const entries: unknown[] = input;
+  for (const entry of entries) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.name !== 'string') continue;
     const name = raw.name.trim(); const key = normalizeCategoryText(name);
     if (!name || seen.has(key)) continue;
     seen.add(key);
-    result.push({ id: String(raw.id || `cat-${key.replace(/[^a-z0-9]+/g, '-')}`), name, keywords: Array.isArray(raw.keywords) ? raw.keywords.map(String).map(s => s.trim()).filter(Boolean) : [], isDefault: Boolean(raw.isDefault) });
+    const keywords = Array.isArray(raw.keywords)
+      ? raw.keywords.map((keyword: unknown) => String(keyword).trim()).filter((keyword: string) => Boolean(keyword))
+      : [];
+    result.push({ id: String(raw.id || `cat-${key.replace(/[^a-z0-9]+/g, '-')}`), name, keywords, isDefault: Boolean(raw.isDefault) });
   }
   return result.length ? result : fallback;
 }

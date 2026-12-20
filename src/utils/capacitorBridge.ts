@@ -172,7 +172,8 @@ export interface AdaptiveVoiceDiagnosticsSnapshot {
 
 export interface ViLuongBridgePlugin {
   syncWeatherWidgetApiKey?: (options: { apiKey: string }) => Promise<{ ok: boolean }>;
-  setWeatherWidgetStyle?: (options: { style: number }) => Promise<{ ok: boolean; style?: number }>;
+  getWeatherWidgetStyle?: () => Promise<{ ok: boolean; style?: number }>;
+  setWeatherWidgetStyle?: (options: { style: number }) => Promise<{ ok: boolean; style?: number; widgetCount?: number }>;
   syncWeatherWidgetReminder?: (options: { text: string }) => Promise<{ ok: boolean }>;
   requestNotificationAccess: () => Promise<{ granted: boolean; opened?: boolean }>;
   isNotificationAccessEnabled: () => Promise<{ enabled: boolean }>;
@@ -965,18 +966,29 @@ export async function nativeCallPhone(phone: string, contactName = ''): Promise<
 
 export async function nativeOpenZalo(phone: string): Promise<boolean> {
   const clean = normalizeVNPhone(phone).replace(/[^\d]/g, '');
-  if (!clean) return false;
+  if (!clean || clean.length < 10) return false;
+
+  // Native Android thử mở thẳng package Zalo trước; không điều hướng WebView.
   if (isNativeAndroid() && ViLuongBridge?.openZaloChat) {
     try {
       const res = await ViLuongBridge.openZaloChat({ phone: clean });
       if (res?.opened) return true;
     } catch {
-      // Fallback below
+      // Tiếp tục fallback sang trình duyệt hệ thống.
     }
   }
+
+  // Copy số để người dùng có thể dán nhanh nếu Zalo chưa cài/không nhận deep link.
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(clean);
+    }
+  } catch {
+    // Clipboard có thể bị hệ điều hành từ chối; vẫn mở link ngoài.
+  }
+
   const url = `https://zalo.me/${clean}`;
-  await nativeOpenExternalUrl(url);
-  return true;
+  return await nativeOpenExternalUrl(url);
 }
 
 export async function nativeSetFlashlight(enabled: boolean): Promise<{ ok: boolean; enabled?: boolean; permissionRequired?: boolean; error?: string }> {
@@ -1951,9 +1963,10 @@ export function getSystemBarPaletteForTheme(theme?: string): {
   switch (theme) {
     case 'cobalt':
     case 'frosted':
+    case 'metallic-cobalt':
       return {
-        statusBarColor: '#1E1B4B',
-        navigationBarColor: '#0F172A',
+        statusBarColor: theme === 'metallic-cobalt' ? '#071A4A' : '#1E1B4B',
+        navigationBarColor: theme === 'metallic-cobalt' ? '#031337' : '#0F172A',
         darkIcons: false,
       };
     case 'white':
@@ -1961,6 +1974,12 @@ export function getSystemBarPaletteForTheme(theme?: string): {
         statusBarColor: '#F3E8FF',
         navigationBarColor: '#FFFFFF',
         darkIcons: true,
+      };
+    case 'slate-glass':
+      return {
+        statusBarColor: '#6F859B',
+        navigationBarColor: '#7B92A8',
+        darkIcons: false,
       };
     case 'sky':
       return {

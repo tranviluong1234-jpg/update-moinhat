@@ -54,13 +54,13 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
   const totalMachines = inventory.reduce((sum, item) => sum + Math.max(0, item.stock), 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 pb-28">
       {/* Hero Liquid Glass Card */}
-      <div className="app-card p-5 md:p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <Icon3D name="overview" size={48} />
+      <div className="app-card p-4 md:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <Icon3D name="overview" size={40} />
           <div>
-            <p className="text-xs font-semibold app-text-muted">
+            <p className="text-[11px] font-semibold app-text-muted whitespace-nowrap">
               Trần Vĩ Lương ·{' '}
               {new Date().toLocaleDateString('vi-VN', {
                 weekday: 'long',
@@ -69,12 +69,9 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
                 year: 'numeric',
               })}
             </p>
-            <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight mt-0.5">
+            <h1 className="text-xl md:text-2xl font-extrabold tracking-tight mt-0.5">
               Tổng quan kinh doanh hôm nay
             </h1>
-            <p className="text-sm app-text-muted mt-0.5">
-              Bán hàng - Khách - Kho - Trợ lý AI trong 1 app
-            </p>
           </div>
         </div>
 
@@ -105,25 +102,25 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
         </div>
       </div>
 
-      {/* 4-column Liquid Glass KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="app-card app-card-interactive p-5">
+      {/* Compact Liquid Glass KPI grid: three key metrics */}
+      <div className="grid grid-cols-2 gap-3">
+        <div className="app-card app-card-interactive p-3 sm:p-4 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold app-text-muted">Bán được hôm nay</span>
-            <Icon3D name="cash" size={48} />
+            <Icon3D name="cash" size={32} />
           </div>
-          <p className="text-2xl font-extrabold tabular-nums font-mono mt-3">
+          <p className="text-lg sm:text-xl font-extrabold tabular-nums font-mono mt-2 break-words">
             {formatVND(revenueToday)}
           </p>
-          <p className="text-xs app-text-muted mt-1">{todayOrders.length} đơn phát sinh trong ngày</p>
+          <p className="text-[11px] app-text-muted mt-1">{todayOrders.length} đơn hôm nay</p>
         </div>
 
-        <div className="app-card app-card-interactive p-5">
+        <div className="app-card app-card-interactive p-3 sm:p-4 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold app-text-muted">Còn nợ / Chờ thu</span>
-            <Icon3D name="bank" size={48} />
+            <Icon3D name="bank" size={32} />
           </div>
-          <p className="text-2xl font-extrabold tabular-nums font-mono mt-3 text-amber-600 dark:text-amber-300">
+          <p className="text-lg sm:text-xl font-extrabold tabular-nums font-mono mt-2 text-amber-600 dark:text-amber-300 break-words">
             {formatVND(totalDebt)}
           </p>
           <p className="text-xs app-text-muted mt-1">
@@ -133,27 +130,27 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
 
         <div
           onClick={() => onNavigateTab('inventory')}
-          className="app-card app-card-interactive p-5 cursor-pointer"
+          className="app-card app-card-interactive col-span-2 p-3 sm:p-4 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold app-text-muted">Kho còn bao nhiêu máy</span>
-            <Icon3D name="inventory" size={48} />
+            <Icon3D name="inventory" size={32} />
           </div>
-          <p className="text-2xl font-extrabold tabular-nums font-mono mt-3">
+          <p className="text-lg sm:text-xl font-extrabold tabular-nums font-mono mt-2">
             {totalMachines} máy
           </p>
-          <p className="text-xs app-text-muted mt-1">{inventory.length} dòng sản phẩm đang có</p>
+          <p className="text-[11px] app-text-muted mt-1">{inventory.length} dòng sản phẩm</p>
         </div>
 
         <div
           onClick={() => onNavigateTab('customers')}
-          className="app-card app-card-interactive p-5 cursor-pointer"
+          className="app-card app-card-interactive col-span-2 p-3 sm:p-4 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-bold app-text-muted">Khách đã lưu chăm sóc</span>
-            <Icon3D name="customers" size={48} />
+            <Icon3D name="customers" size={32} />
           </div>
-          <p className="text-2xl font-extrabold tabular-nums font-mono mt-3">
+          <p className="text-lg sm:text-xl font-extrabold tabular-nums font-mono mt-2">
             {customers.length} khách
           </p>
           <p className="text-xs app-text-muted mt-1">Mở Zalo nhắn tin nhanh 1 chạm</p>

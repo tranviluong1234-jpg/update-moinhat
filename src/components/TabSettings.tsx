@@ -1177,12 +1177,14 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
     { id: 'sky', name: 'Kính Xanh Da Trời', desc: 'Tươi mát ban ngày', preview: 'bg-gradient-to-br from-violet-200 to-sky-200 border-white' },
     { id: 'cobalt', name: 'Kính Xanh Đêm', desc: 'Tối sang trọng, dịu mắt', preview: 'bg-gradient-to-br from-indigo-950 to-blue-900 border-blue-400' },
     { id: 'frosted', name: 'Viền Sáng Thủy Tinh', desc: 'Kính mờ phản quang tối', preview: 'bg-gradient-to-br from-slate-900 to-indigo-950 border-sky-300/70' },
+    { id: 'metallic-cobalt', name: 'Xanh Kim Loại 3D', desc: 'Metallic Cobalt · xanh neon phản quang', preview: 'bg-gradient-to-br from-[#071A4A] via-[#0066FF] to-[#0095FF] border-[#4DC8FF]' },
+    { id: 'slate-glass', name: 'Xanh Xám Kính Mờ', desc: 'Slate Glass Blue · kính mờ dịu mắt', preview: 'bg-gradient-to-br from-[#6F859B] via-[#7B92A8] to-[#9CB0C3] border-[#DCE7F0]' },
   ];
 
   return (
-    <div className="space-y-6">
-      <div className="sticky top-14 z-30 -mx-1 rounded-2xl border border-white/60 bg-white/85 p-2 shadow-lg backdrop-blur-xl dark:border-white/10 dark:bg-slate-950/85 space-y-2">
-        <div className="flex gap-1.5 overflow-x-auto whitespace-nowrap pb-1 [scrollbar-width:none]">
+    <div className="w-full min-w-0 max-w-full space-y-6">
+      <div className="sticky top-14 z-30 box-border w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-white/60 bg-white/85 p-2 pb-3 shadow-lg backdrop-blur-xl dark:border-white/10 dark:bg-slate-950/85 space-y-2">
+        <div className="flex w-full min-w-0 max-w-full gap-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-1 pl-1 pr-4 scroll-smooth overscroll-x-contain [scrollbar-width:none] [scroll-padding-inline:1rem] [-webkit-overflow-scrolling:touch]">
           {settingsSections.map((section) => (
             <button key={section.id} type="button" onClick={() => jumpToSettingsSection(section.id)}
               title={section.hint} className={`shrink-0 rounded-xl px-3 py-2 text-[11px] font-extrabold transition ${activeSettingsSection === section.id ? 'bg-violet-600 text-white shadow-md' : 'bg-white/60 text-slate-700 dark:bg-white/5 dark:text-slate-200'}`}>
@@ -1198,7 +1200,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input value={settingsSearch} onChange={(e) => setSettingsSearch(e.target.value)} placeholder="Tìm nhanh cài đặt: pin, Gmail, Vosk, giọng đọc, máy in..." className="w-full rounded-xl border border-white/60 bg-white/70 py-2.5 pl-9 pr-3 text-xs font-semibold outline-none dark:border-white/10 dark:bg-slate-900/70" />
-          {settingsSearch.trim() && <div className="absolute left-0 right-0 top-full z-40 mt-1 max-h-64 overflow-y-auto rounded-xl border border-white/70 bg-white p-2 shadow-xl dark:border-white/10 dark:bg-slate-900">
+          {settingsSearch.trim() && <div className="relative z-40 mt-1 max-h-64 overflow-y-auto rounded-xl border border-white/70 bg-white p-2 shadow-xl dark:border-white/10 dark:bg-slate-900">
             {[
               { label: 'Địa chỉ cửa hàng', section: 'account' as const, id: 'shop-address-section' },
               { label: 'Google Drive Backup / Restore', section: 'account' as const, id: 'google-drive-settings-section' },
@@ -2581,12 +2583,12 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
         </div>
 
         {/* Synchronized Background Assistant ON/OFF Switch */}
-        <div id="assistant-controls-section" className="app-card-muted p-4 space-y-3 border border-white/70 scroll-mt-36">
+        <div id="assistant-controls-section" className="app-card-muted p-4 space-y-3 border border-white/70 scroll-mt-48">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3 min-w-0 flex-1">
               <Icon3D name="assistant" size={36} />
               <div className="min-w-0">
-                <p className="text-sm font-extrabold">Trợ lý chạy nền (Chờ &ldquo;OK Trợ lý&rdquo;)</p>
+                <p className="text-sm font-extrabold">Trợ lý chạy nền · Chờ &ldquo;OK Trợ lý&rdquo;</p>
                 <p className="text-xs app-text-muted break-words">
                   Trạng thái thực tế:{' '}
                   <strong
@@ -3946,7 +3948,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             <div className="flex items-center gap-3">
               <Icon3D name="palette" size={48} />
               <div>
-                <h2 className="text-base font-extrabold">Giao diện hiển thị (5 chế độ Kính Lỏng)</h2>
+                <h2 className="text-base font-extrabold">Giao diện hiển thị (7 chế độ Kính Lỏng)</h2>
                 <p className="text-xs app-text-muted">Chọn sắc độ thủy tinh theo ánh sáng môi trường</p>
               </div>
             </div>

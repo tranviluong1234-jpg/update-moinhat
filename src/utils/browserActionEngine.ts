@@ -306,6 +306,24 @@ export function looksLikeDirectUrl(input: string): string | null {
   return null;
 }
 
+
+export function isAccountLoginQuery(rawQuery: string): boolean {
+  const q = stripAccentsLower((rawQuery || '').trim());
+  if (!q) return false;
+  return /\b(dang nhap|login|sign in|signin|tai khoan|account|oauth|xac thuc google|google auth)\b/.test(q)
+    && /(google|gmail|youtube|facebook|microsoft|outlook|zalo|tai khoan)/.test(q);
+}
+
+export function isGoogleOAuthUrl(rawUrl: string): boolean {
+  try {
+    const url = new URL(rawUrl);
+    const host = url.hostname.toLowerCase();
+    return host === 'accounts.google.com' || host.endsWith('.accounts.google.com');
+  } catch {
+    return false;
+  }
+}
+
 export function extractDomainFromUrl(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./i, '');
@@ -328,9 +346,16 @@ export function inferPackageForUrl(url: string): string | undefined {
 
 export function isKnownIframeBlockedUrl(url: string): boolean {
   const lower = (url || '').toLowerCase();
+  let isGoogleHost = false;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    isGoogleHost = host === 'google.com' || host.endsWith('.google.com');
+  } catch { /* retain string-based checks below */ }
   return (
+    isGoogleHost ||
     lower.includes('google.com/search') ||
     lower.includes('google.com/?') ||
+    lower.includes('accounts.google.com') ||
     lower === 'https://www.google.com' ||
     lower === 'https://www.google.com/' ||
     lower.includes('shopee.vn') ||

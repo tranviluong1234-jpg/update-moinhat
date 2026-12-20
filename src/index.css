@@ -65,6 +65,53 @@
   --app-accent: #a855f7;
 }
 
+/* Metallic Cobalt / Neon Blue — sharp reflective Liquid Glass 3D */
+.theme-metallic-cobalt {
+  --app-bg: radial-gradient(ellipse at 18% 0%, rgba(0,149,255,.42) 0%, transparent 42%), linear-gradient(145deg, #071A4A 0%, #06245F 42%, #031337 100%);
+  --app-surface: rgba(5, 43, 112, 0.62);
+  --app-surface-muted: rgba(0, 102, 255, 0.20);
+  --app-input-bg: rgba(4, 25, 72, 0.58);
+  --app-text: #F7FBFF;
+  --app-text-muted: #C7E7FF;
+  --app-border: rgba(77, 200, 255, 0.62);
+  --app-accent: #0095FF;
+}
+
+/* Slate Glass Blue — soft, low-glare frosted glass */
+.theme-slate-glass {
+  --app-bg: linear-gradient(145deg, #6F859B 0%, #7B92A8 48%, #9CB0C3 100%);
+  --app-surface: rgba(239, 246, 252, 0.30);
+  --app-surface-muted: rgba(224, 235, 245, 0.24);
+  --app-input-bg: rgba(247, 250, 253, 0.72);
+  --app-text: #102A43;
+  --app-text-muted: #29445D;
+  --app-border: rgba(255, 255, 255, 0.58);
+  --app-accent: #426783;
+}
+
+.theme-metallic-cobalt .app-card {
+  border-color: rgba(77, 200, 255, 0.62);
+  box-shadow: 0 10px 34px rgba(0, 10, 42, .38), 0 0 18px rgba(0, 149, 255, .16), inset 0 1.5px 1px rgba(255,255,255,.34), inset 0 -1px 1px rgba(77,200,255,.18);
+}
+.theme-metallic-cobalt .btn-glass-primary,
+.theme-metallic-cobalt .bottom-nav,
+.theme-metallic-cobalt .bottom-nav-bar {
+  border-color: rgba(77, 200, 255, .72);
+  box-shadow: 0 7px 24px rgba(0, 102, 255, .30), inset 0 1.5px 1px rgba(255,255,255,.48);
+}
+.theme-metallic-cobalt .btn-glass-secondary {
+  background: rgba(0, 102, 255, .20);
+  border-color: rgba(77, 200, 255, .56);
+}
+.theme-slate-glass .app-card {
+  border-color: rgba(255,255,255,.58);
+  box-shadow: 0 8px 28px rgba(38, 61, 82, .14), inset 0 1px 1px rgba(255,255,255,.62);
+}
+.theme-slate-glass .btn-glass-secondary {
+  background: rgba(245,249,253,.42);
+  border-color: rgba(255,255,255,.68);
+}
+
 @layer components {
   .app-canvas {
     background: var(--app-bg, #ffffff);

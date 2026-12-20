@@ -31,109 +31,89 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Install Android SDK Platform 37
+      - name: Install Android SDK Platform 37 (stable package id)
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
 
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-
-          if [ ! -d "$SDK_ROOT" ]; then
-            echo "::error::Android SDK directory not found: $SDK_ROOT"
-            exit 1
-          fi
-
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
 
           if [ ! -x "$SDKMANAGER" ]; then
             SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
           fi
-
           if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-            echo "::error::Cannot find Android sdkmanager."
+            echo "::error::Cannot find Android sdkmanager under $SDK_ROOT"
             exit 1
           fi
 
-          echo "Android SDK: $SDK_ROOT"
-          echo "Using sdkmanager: $SDKMANAGER"
-
           echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-
           mkdir -p "$SDK_ROOT/licenses"
 
+          # Accept SDK licenses. Disable pipefail only for yes(1), which normally
+          # exits with SIGPIPE after sdkmanager has consumed all answers.
           set +o pipefail
           yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
           set -o pipefail
 
-          INSTALLED=false
+          # IMPORTANT: Do not call `sdkmanager --list` in command substitution here.
+          # On current hosted runners the package list may be printed successfully
+          # while sdkmanager exits non-zero (repository metadata/network warning).
+          # With `set -e`, that made the entire step exit before installation.
+          # API 37.0 is the stable package ID; Gradle compileSdk=37 still resolves
+          # the legacy platform directory name android-37, so we create an alias below.
+          PLATFORM_PACKAGE='platforms;android-37.0'
+          PLATFORM_SOURCE="$SDK_ROOT/platforms/android-37.0"
+          PACKAGES=(
+            "$PLATFORM_PACKAGE"
+            'platform-tools'
+            'build-tools;36.0.0'
+          )
 
+          INSTALL_OK=false
           for attempt in 1 2 3; do
-            echo "Installing Android SDK Platform 37 (attempt $attempt/3)..."
-
-            if "$SDKMANAGER" \
-              --sdk_root="$SDK_ROOT" \
-              --channel=3 \
-              "platform-tools" \
-              "platforms;android-37" \
-              "build-tools;36.0.0"; then
-              INSTALLED=true
+            echo "Installing Android SDK packages (attempt $attempt/3): ${PACKAGES[*]}"
+            if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=0 "${PACKAGES[@]}"; then
+              INSTALL_OK=true
               break
             fi
-
-            if [ "$attempt" -lt 3 ]; then
-              echo "Installation failed. Retrying..."
-              sleep $((attempt * 10))
-            fi
+            echo "::warning::sdkmanager install attempt $attempt failed; retrying after a short delay."
+            sleep $((attempt * 5))
           done
 
-          if [ "$INSTALLED" != "true" ]; then
-            echo "::error::Could not install platforms;android-37."
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 | grep -E 'platforms;android-' || true
+          if [ "$INSTALL_OK" != "true" ]; then
+            echo "::error::Unable to install Android SDK Platform 37.0 and required tools. Diagnostic package listing follows (listing failure is non-fatal)."
+            set +e
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>&1 | tail -n 100
+            LIST_STATUS=${PIPESTATUS[0]}
+            set -e
+            echo "sdkmanager --list exit code: $LIST_STATUS"
             exit 1
           fi
 
-          if [ ! -d "$SDK_ROOT/platform-tools" ]; then
-            echo "::error::Android platform-tools installation is missing."
+          if [ ! -f "$PLATFORM_SOURCE/android.jar" ]; then
+            echo "::error::SDK package reported success but $PLATFORM_SOURCE/android.jar is missing."
+            find "$SDK_ROOT/platforms" -maxdepth 3 -name android.jar -print || true
             exit 1
           fi
 
-          if [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
-            echo "::error::Android Build Tools 36.0.0 are missing."
-            find "$SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 -type d -print 2>/dev/null || true
-            exit 1
-          fi
-
+          # AGP compileSdk=37 looks for platforms/android-37, while the SDK
+          # repository installs package platforms;android-37.0 in android-37.0.
+          # Create only this local compatibility symlink; do not rename the SDK package.
           PLATFORM_DIR="$SDK_ROOT/platforms/android-37"
-
           if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
-            SOURCE_PLATFORM=""
-
-            for candidate in "$SDK_ROOT"/platforms/android-37*; do
-              if [ -f "$candidate/android.jar" ]; then
-                SOURCE_PLATFORM="$candidate"
-                break
-              fi
-            done
-
-            if [ -z "$SOURCE_PLATFORM" ]; then
-              echo "::error::Cannot locate Android 37 android.jar."
-              find "$SDK_ROOT/platforms" -maxdepth 3 -name android.jar -print || true
-              exit 1
+            if [ -e "$PLATFORM_DIR" ] && [ ! -L "$PLATFORM_DIR" ]; then
+              rm -rf "$PLATFORM_DIR"
             fi
-
-            if [ ! -e "$PLATFORM_DIR" ]; then
-              ln -s "$SOURCE_PLATFORM" "$PLATFORM_DIR"
-            fi
+            ln -sfn "$PLATFORM_SOURCE" "$PLATFORM_DIR"
           fi
 
-          if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
-            echo "::error::Android SDK Platform 37 android.jar is missing."
-            exit 1
-          fi
-
+          test -d "$SDK_ROOT/platform-tools"
+          test -f "$SDK_ROOT/build-tools/36.0.0/aapt2" || test -f "$SDK_ROOT/build-tools/36.0.0/aapt2.exe"
+          test -f "$PLATFORM_DIR/android.jar"
           echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "Android SDK Platform 37 installed and verified successfully."
+          echo "Android API 37 verified: $PLATFORM_DIR/android.jar -> $PLATFORM_SOURCE/android.jar"
 
       - name: Prepare Firebase Android config
         env:
@@ -323,7 +303,8 @@ jobs:
           - Full feature matrix and known limitations: prebuild-audit.md.
           EOF
           cp PREBUILD_AUDIT_2026-12-20.md artifacts/package/prebuild-audit.md
-          (cd artifacts/package && zip -9 ../viluong-business-apk-package.zip app-*.apk checksum.txt release-notes.md prebuild-audit.md)
+          cp FIX_REPORT_AUDIT_2026-12-20.md artifacts/package/ui-media-build-audit.md
+          (cd artifacts/package && zip -9 ../viluong-business-apk-package.zip app-*.apk checksum.txt release-notes.md prebuild-audit.md ui-media-build-audit.md)
           unzip -t artifacts/viluong-business-apk-package.zip
           test -s artifacts/viluong-business-apk-package.zip
 

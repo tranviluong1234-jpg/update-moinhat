@@ -143,7 +143,7 @@ export const OrderActionBubble: React.FC<OrderActionBubbleProps> = ({
   if (!anchor || typeof document === 'undefined') return null;
 
   const { order, rect } = anchor;
-  const isDark = theme === 'cobalt' || theme === 'frosted';
+  const isDark = theme === 'cobalt' || theme === 'frosted' || theme === 'metallic-cobalt';
 
   const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
   const bubbleWidth = Math.min(296, vw - 24);

@@ -4006,7 +4006,7 @@ export default function App() {
         stormBadge={stormBadge}
         weather={weather}
         rainAlertMessage={rainAlertMessage}
-        hidden={isScreenLocked || weatherIslandDismissed}
+        hidden={isScreenLocked || weatherIslandDismissed || activeTab === 'settings'}
         onRefreshWeather={() => {
           setWeatherIslandDismissed(false);
           void runAutoStormCheck(false, false).catch(() => {});
@@ -4130,7 +4130,7 @@ export default function App() {
         className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-visible w-full mx-auto ${activeTab === 'web' ? 'max-w-none px-0 pt-0' : 'max-w-7xl px-3 md:px-6'} ${
           activeTab === 'web'
             ? 'pt-0'
-            : settings.weatherAlertEnabled
+            : settings.weatherAlertEnabled && activeTab !== 'settings'
               ? 'pt-[max(40px,calc(env(safe-area-inset-top)+34px))]'
               : activeTab === 'assistant'
                 ? 'pt-2 sm:pt-3'
@@ -4147,14 +4147,10 @@ export default function App() {
         {activeTab === 'overview' &&
           !dismissedTopCustomerTip &&
           learnedHabits.topCustomer && (
-            <div className="mb-4 app-card p-3.5 flex flex-wrap items-center justify-between gap-2.5 border border-violet-300/70">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <Icon3D name="customers" size={36} />
-                <p className="text-xs font-extrabold">
-                  💡 {learnedHabits.topCustomer.name} hay mua máy (
-                  {learnedHabits.topCustomer.orderCount} lần), anh có muốn gọi cho{' '}
-                  {learnedHabits.topCustomer.name} không?
-                </p>
+            <div className="mb-3 app-card p-2.5 flex flex-wrap items-center justify-between gap-2 border border-violet-300/70">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <Icon3D name="customers" size={30} />
+                <p className="text-xs font-extrabold truncate">💡 {learnedHabits.topCustomer.name}</p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
@@ -4175,9 +4171,9 @@ export default function App() {
                     await nativeCallPhone(topC.phone, topC.name);
                     speakAction(`Đang gọi cho ${topC.name}`);
                   }}
-                  className="btn-glass-3d min-h-[34px] px-3 text-xs font-bold cursor-pointer"
+                  className="btn-glass-3d min-h-[32px] px-3 text-xs font-bold cursor-pointer"
                 >
-                  Gọi ngay
+                  Gọi
                 </button>
                 <button
                   type="button"
@@ -4188,14 +4184,14 @@ export default function App() {
                     });
                     setActiveTab('orders');
                   }}
-                  className="btn-glass-secondary min-h-[34px] px-3 text-xs font-bold cursor-pointer"
+                  className="btn-glass-secondary min-h-[32px] px-3 text-xs font-bold cursor-pointer"
                 >
-                  Lên đơn cho {learnedHabits.topCustomer.name}
+                  Lên đơn
                 </button>
                 <button
                   type="button"
                   onClick={() => setDismissedTopCustomerTip(true)}
-                  className="btn-glass-secondary min-h-[34px] px-2.5 text-xs font-bold cursor-pointer"
+                  className="btn-glass-secondary min-h-[32px] px-2.5 text-xs font-bold cursor-pointer"
                 >
                   Ẩn
                 </button>

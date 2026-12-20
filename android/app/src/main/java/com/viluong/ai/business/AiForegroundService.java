@@ -1185,7 +1185,7 @@ public class AiForegroundService extends Service implements SensorEventListener 
                     playPausePi
                 ).build())
                 .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_next, "Tiếp", nextPi).build())
-                .addAction(new Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Đóng", closePi).build());
+                .addAction(new Notification.Action.Builder(android.R.drawable.ic_media_pause, "Dừng", closePi).build());
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 nb.setStyle(new Notification.MediaStyle()
@@ -1278,6 +1278,12 @@ public class AiForegroundService extends Service implements SensorEventListener 
             String action = intent != null ? intent.getAction() : null;
 
             ensureForegroundStartedSafely(fromBoot, action);
+            // updateMediaSessionState() may arrive just before this service is
+            // created. Re-publish the pending media snapshot now that the service
+            // is attached and running as a foreground mediaPlayback service.
+            if (mediaActive) {
+                syncMediaSessionOnMain();
+            }
             syncProximitySensorRegistrationOnMain();
 
             if (ACTION_SHOW_BUBBLE.equals(action)) {

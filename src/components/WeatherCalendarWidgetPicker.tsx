@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { CloudSun, Mic, ChevronLeft, ChevronRight, CalendarDays, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Mic, ChevronLeft, ChevronRight, CalendarDays, Sparkles } from 'lucide-react';
+import weatherSunCloud from '../assets/widget-weather-sun-cloud.png';
 import { getBridge, isNativeAndroid } from '../utils/capacitorBridge';
 
 const DESIGNS = [
@@ -19,13 +20,32 @@ export const WeatherCalendarWidgetPicker: React.FC = () => {
   const lunar = 'Âm lịch Việt Nam · offline';
   const design = DESIGNS[selected];
 
+  useEffect(() => {
+    let alive = true;
+    if (isNativeAndroid()) {
+      const bridge = getBridge();
+      if (bridge?.getWeatherWidgetStyle) {
+        void bridge.getWeatherWidgetStyle().then((result) => {
+          if (alive && result?.ok && typeof result.style === 'number') {
+            setSelected(Math.max(0, Math.min(4, result.style)));
+          }
+        }).catch(() => {});
+      }
+    }
+    return () => { alive = false; };
+  }, []);
+
   const choose = async (index: number) => {
     const next = Math.max(0, Math.min(4, index));
     setSelected(next);
     if (isNativeAndroid()) {
       try {
         const result = await getBridge()?.setWeatherWidgetStyle?.({ style: next });
-        setNotice(result?.ok ? `Đã chọn ${DESIGNS[next].name}. Thêm widget Vĩ Lương từ màn hình chính để sử dụng.` : 'Đã chọn mẫu xem trước.');
+        setNotice(result?.ok
+          ? result.widgetCount
+            ? `Đã lưu ${DESIGNS[next].name} và gửi cập nhật tới ${result.widgetCount} widget màn hình chính.`
+            : `Đã lưu ${DESIGNS[next].name}. Thêm widget Vĩ Lương từ màn hình chính để sử dụng.`
+          : 'Đã chọn mẫu xem trước.');
       } catch { setNotice('Đã chọn mẫu xem trước; widget sẽ đồng bộ khi mở ứng dụng.'); }
     } else setNotice('Đã chọn mẫu xem trước.');
   };
@@ -48,7 +68,7 @@ export const WeatherCalendarWidgetPicker: React.FC = () => {
             <div className="text-xs font-semibold">{solar} · {lunar}</div>
             <div className="mt-1 text-[11px] text-amber-100">✿ Âm lịch & ngày lễ Việt Nam</div>
           </div>
-          <div className="flex flex-col items-center"><CloudSun className="h-12 w-12 drop-shadow-lg"/><span className="text-xs">28° · Có mây</span></div>
+          <div className="flex flex-col items-center"><img src={weatherSunCloud} alt="Mây trắng 3D và nắng vàng" className="-mt-3 h-16 w-16 object-contain drop-shadow-xl"/><span className="text-xs">28° · Có mây</span></div>
         </div>
         <div className="relative mt-4 flex items-center justify-between gap-2 rounded-2xl border border-white/25 bg-white/15 px-3 py-2 backdrop-blur-xl">
           <span className="truncate text-[11px]">Nhắc nợ · Lịch giao hàng</span>

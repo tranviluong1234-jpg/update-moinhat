@@ -21,8 +21,7 @@ public class WidgetActionReceiver extends BroadcastReceiver {
         }
         if(WeatherCalendarWidgetProvider.ACTION_NEXT_STYLE.equals(action)) {
             android.content.SharedPreferences p=context.getSharedPreferences("vl_weather_calendar_widget",Context.MODE_PRIVATE);
-            p.edit().putInt("style",(p.getInt("style",0)+1)%5).apply();
-            WeatherCalendarWidgetProvider.refreshAll(context);
+            WeatherCalendarWidgetProvider.setStyle(context,(p.getInt("style",0)+1)%5);
             return;
         }
         if(WeatherCalendarWidgetProvider.ACTION_MIC.equals(action)) {

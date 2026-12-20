@@ -44,7 +44,7 @@ import {
 } from '../services/mediaPlayerStore';
 import { openMediaExternalOption } from '../services/mediaSearchService';
 import { bestAvailableYouTubeQuality, loadMediaQualityPreference, MediaQualityMode, qualityLabel, saveMediaQualityPreference, VIDEO_QUALITY_OPTIONS, youtubeQualityForMode } from '../services/mediaQuality';
-import { showFloatingToast } from '../services/toastBus';
+import { registerFullscreenPlayerCloser, showFloatingToast } from '../services/toastBus';
 import { openDeepLink } from '../utils/assistantEngine';
 import { nativeDownloadDirectMediaUrl, nativeGetVideoScreenBrightness, nativeSetImmersiveVideoMode, nativeSetMediaFullscreenActive, nativeSetVideoScreenBrightness } from '../utils/capacitorBridge';
 import { registerBackModalHandler } from '../utils/backNavigation';
@@ -157,7 +157,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
   }, []);
 
   // Render maps locally with Leaflet; never navigate the WebView to OSM's export/embed page.
-  // Carto's raster tile endpoint is used with normal WebView Origin/Referer headers (no UA spoofing).
+  // Standard OpenStreetMap raster tiles; no API key or third-party token required.
   useEffect(() => {
     if (!activeEmbed || activeEmbed.type === 'youtube' || !mapHostRef.current) return;
 
@@ -176,9 +176,9 @@ export const TabWeb: React.FC<TabWebProps> = ({
       }
     }, 5600);
 
-    const tiles = L.tileLayer('https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+      attribution: '&copy; OpenStreetMap',
       crossOrigin: true,
     });
     tiles.on('tileload', () => {
@@ -199,7 +199,12 @@ export const TabWeb: React.FC<TabWebProps> = ({
     tiles.addTo(map);
 
     if (gps) {
-      L.marker(center).addTo(map).bindPopup('Vị trí GPS hiện tại');
+      L.marker(center, { icon: L.divIcon({
+        className: 'vl-web-map-marker',
+        html: '<span style="display:block;width:18px;height:18px;border-radius:50%;background:#2563eb;border:3px solid #fff;box-shadow:0 0 0 5px rgba(37,99,235,.25),0 3px 10px rgba(15,23,42,.35)"></span>',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9],
+      }) }).addTo(map).bindPopup('Vị trí GPS hiện tại');
     }
     (activeEmbed.placeCards || []).forEach((place) => {
       const match = place.directionsQuery.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
@@ -207,7 +212,12 @@ export const TabWeb: React.FC<TabWebProps> = ({
       const lat = Number(match[1]);
       const lon = Number(match[2]);
       if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        L.marker([lat, lon]).addTo(map).bindPopup(place.name);
+        L.marker([lat, lon], { icon: L.divIcon({
+          className: 'vl-web-map-marker',
+          html: '<span style="display:block;width:22px;height:22px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:linear-gradient(135deg,#9333ea,#db2777);border:2px solid #fff;box-shadow:0 3px 10px rgba(15,23,42,.35)"></span>',
+          iconSize: [22, 22],
+          iconAnchor: [11, 20],
+        }) }).addTo(map).bindPopup(place.name);
       }
     });
 
@@ -284,6 +294,12 @@ export const TabWeb: React.FC<TabWebProps> = ({
     }, 500);
     return () => window.clearInterval(interval);
   }, [playerState.video.endedAtMs, playerState.video.currentTrack, playerState.video.isPlaying, playerState.video.isLoading]);
+
+  // Allow diagnostics/settings to dismiss fullscreen before opening a blocking layer.
+  useEffect(() => {
+    if (!videoFullscreen) return;
+    return registerFullscreenPlayerCloser(() => setVideoFullscreen(false));
+  }, [videoFullscreen]);
 
   // Back hardware support for video fullscreen in Tab Web (clean exit without black screen)
   useEffect(() => {

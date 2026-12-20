@@ -1252,6 +1252,9 @@ export async function lookupPlacesPublic(
   const query = rawQuery
     .replace(/^(?:tìm|gợi ý|cho\s+tôi\s+tìm)\s+/i, '')
     .trim() || rawQuery.trim();
+  const normalizedFoodQuery = normalizeLookupAccents(query);
+  const isFoodQuery = /\b(quan an|nha hang|an uong|mon an|cafe|ca phe|coffee|fast food|do an|bun|pho|com tam|quan nhau)\b/.test(normalizedFoodQuery);
+  const foodAmenityTypes = new Set(['restaurant', 'cafe', 'fast_food', 'food_court']);
   const encodedQ = encodeURIComponent(query);
   const googleMapsSearchUrl = `https://www.google.com/maps/search/?api=1&query=${encodedQ}`;
   const googleMapsDirUrl = userCoords
@@ -1271,7 +1274,9 @@ export async function lookupPlacesPublic(
       lat?: string;
       lon?: string;
       type?: string;
-      extratags?: { phone?: string; 'contact:phone'?: string; opening_hours?: string; website?: string };
+      class?: string;
+      category?: string;
+      extratags?: { phone?: string; 'contact:phone'?: string; opening_hours?: string; website?: string; amenity?: string };
     }>
   >(
     `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&extratags=1&limit=20&countrycodes=vn${viewboxParam}&bounded=${userCoords ? '1' : '0'}&q=${encodedQ}`,
@@ -1286,7 +1291,11 @@ export async function lookupPlacesPublic(
       .filter((item) => {
         const lat = Number(item.lat);
         const lon = Number(item.lon);
-        return isWithinPlaceRadius(userCoords, lat, lon);
+        const inRadius = isWithinPlaceRadius(userCoords, lat, lon);
+        if (!inRadius) return false;
+        if (!isFoodQuery) return true;
+        const amenity = (item.extratags?.amenity || (item.class === 'amenity' ? item.type : '') || '').toLowerCase();
+        return item.class === 'amenity' && foodAmenityTypes.has(amenity);
       })
       .sort((a, b) => {
         if (!userCoords) return 0;
@@ -1321,8 +1330,10 @@ export async function lookupPlacesPublic(
     });
   }
 
-  // Fallback to Photon Komoot geocoder if Nominatim gave 0 hits
-  if (cards.length === 0) {
+  // Photon does not reliably expose OSM amenity tags; never use its untyped
+  // geocoder results for food searches, otherwise offices/courts can leak in.
+  // For non-food searches retain the existing Photon fallback.
+  if (cards.length === 0 && !isFoodQuery) {
     const photonUrl = userCoords
       ? `https://photon.komoot.io/api/?q=${encodedQ}&lat=${userCoords.lat}&lon=${userCoords.lon}&limit=20`
       : `https://photon.komoot.io/api/?q=${encodedQ}&limit=20`;

@@ -32,6 +32,13 @@ public class WeatherCalendarWidgetProvider extends AppWidgetProvider {
     private static final String PREFS = "vl_weather_calendar_widget";
     private static final String KEY_STYLE = "style";
     private static final String KEY_WEATHER = "weather_cache";
+    private static final String[] STYLE_LABELS = {
+        "Ngang cổ điển · Classic 3D",
+        "Tầng tách rời · Split Glass",
+        "Tâm điểm 3D · Hero Center",
+        "Kính siêu trong · Ultra Clear",
+        "Chân trời đổi sắc · Horizon 3D"
+    };
 
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         refreshAll(context, manager, ids);
@@ -42,6 +49,21 @@ public class WeatherCalendarWidgetProvider extends AppWidgetProvider {
         AppWidgetManager manager=AppWidgetManager.getInstance(context);
         int[] ids=manager.getAppWidgetIds(new ComponentName(context,WeatherCalendarWidgetProvider.class));
         refreshAll(context,manager,ids);
+    }
+
+    /** Persist the selected glass skin and notify Android's widget host immediately. */
+    public static int setStyle(Context context, int requestedStyle) {
+        int style = Math.floorMod(requestedStyle, STYLE_LABELS.length);
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putInt(KEY_STYLE, style).apply();
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        int[] ids = manager.getAppWidgetIds(new ComponentName(context, WeatherCalendarWidgetProvider.class));
+        if (ids.length == 0) return 0;
+        Intent update = new Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE);
+        update.setComponent(new ComponentName(context, WeatherCalendarWidgetProvider.class));
+        update.putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, ids);
+        context.sendBroadcast(update);
+        return ids.length;
     }
 
     private static void refreshAll(Context c, AppWidgetManager manager, int[] ids) {
@@ -55,28 +77,37 @@ public class WeatherCalendarWidgetProvider extends AppWidgetProvider {
             }
         }
         String dow=date.format(DateTimeFormatter.ofPattern("EEE",new Locale("vi","VN")));
-        String solar=dow+", "+date.format(DateTimeFormatter.ofPattern("dd/MM"));
-        String lunarText="ÂL "+lunar[0]+"/"+lunar[1]+(lunar[3]==1?" nhuận":"");
+        String solar=dow+", "+date.format(DateTimeFormatter.ofPattern("dd/MM"))+" · Âm lịch Việt Nam · offline";
+        String lunarText="✿ Âm lịch & ngày lễ Việt Nam · ÂL "+lunar[0]+"/"+lunar[1]+(lunar[3]==1?" nhuận":"")+(holiday.isEmpty()?"":" · "+holiday);
         SharedPreferences p=c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);
         String weather=p.getString(KEY_WEATHER,"Chạm để cập nhật thời tiết");
-        String reminder=p.getString("reminder","Nhắc việc & lịch giao");
+        String reminder=p.getString("reminder","Nhắc nợ · Lịch giao hàng");
         int style=p.getInt(KEY_STYLE,0);
         for(int id:ids){
-            int[] layouts={R.layout.widget_weather_calendar_classic,R.layout.widget_weather_calendar_split,R.layout.widget_weather_calendar_hero,R.layout.widget_weather_calendar_clear,R.layout.widget_weather_calendar_horizon};
+            int[] layouts={R.layout.widget_lunar_weather,R.layout.widget_weather_calendar_split,R.layout.widget_weather_calendar_hero,R.layout.widget_weather_calendar_clear,R.layout.widget_weather_calendar_horizon};
             RemoteViews v=new RemoteViews(c.getPackageName(),layouts[Math.floorMod(style,5)]);
             v.setTextViewText(R.id.widget_time,java.time.LocalTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).format(DateTimeFormatter.ofPattern("HH:mm")));
             v.setTextViewText(R.id.widget_solar,solar);
             v.setTextViewText(R.id.widget_lunar,lunarText);
-            v.setTextViewText(R.id.widget_holiday,holiday.isEmpty()?"✦ Ngày bình thường":"✿ "+holiday);
-            v.setTextViewText(R.id.widget_weather,weather);
+            v.setTextViewText(R.id.widget_weather,compactWeatherLabel(weather));
             String lowerWeather=weather.toLowerCase(new Locale("vi","VN"));
-            String weatherIcon=(lowerWeather.contains("mưa")||lowerWeather.contains("rain"))?"🌧️":(lowerWeather.contains("dông")||lowerWeather.contains("sấm"))?"⛈️":(lowerWeather.contains("mây")||lowerWeather.contains("cloud"))?"☁️":(java.time.LocalTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).getHour()>=18?"🌙":"☀️");
-            v.setTextViewText(R.id.widget_weather_icon,weatherIcon);
+            int hour=java.time.LocalTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).getHour();
+            int weatherIcon;
+            if(lowerWeather.contains("dông")||lowerWeather.contains("giông")||lowerWeather.contains("sấm")||lowerWeather.contains("thunder")||lowerWeather.contains("storm")) {
+                weatherIcon=R.drawable.widget_weather_thunder;
+            } else if(lowerWeather.contains("mưa")||lowerWeather.contains("rain")||lowerWeather.contains("drizzle")) {
+                weatherIcon=R.drawable.widget_weather_rain;
+            } else if(hour>=18||hour<6) {
+                weatherIcon=R.drawable.widget_weather_night;
+            } else {
+                weatherIcon=R.drawable.widget_weather_sun_cloud;
+            }
+            v.setImageViewResource(R.id.widget_weather_icon,weatherIcon);
             v.setTextViewText(R.id.widget_reminder,reminder);
-            v.setTextViewText(R.id.widget_style,"Mẫu "+(style+1)+"/5  ›");
+            v.setTextViewText(R.id.widget_style,STYLE_LABELS[Math.floorMod(style,STYLE_LABELS.length)]);
             int[] bgs={R.drawable.widget_glass_classic,R.drawable.widget_glass_split,R.drawable.widget_glass_hero,R.drawable.widget_glass_clear,R.drawable.widget_glass_horizon};
             int background=bgs[Math.floorMod(style,5)];
-            if(style==4){int hour=java.time.LocalTime.now(ZoneId.of("Asia/Ho_Chi_Minh")).getHour(); background=hour<11?R.drawable.widget_glass_horizon_morning:(hour<18?R.drawable.widget_glass_horizon_evening:R.drawable.widget_glass_horizon_night); if(!holiday.isEmpty()) background=R.drawable.widget_glass_horizon_evening;}
+            if(style==4){background=hour<11?R.drawable.widget_glass_horizon_morning:(hour<18?R.drawable.widget_glass_horizon_evening:R.drawable.widget_glass_horizon_night); if(!holiday.isEmpty()) background=R.drawable.widget_glass_horizon_evening;}
             v.setInt(R.id.widget_root,"setBackgroundResource",background);
             Intent mic=new Intent(c,WidgetActionReceiver.class).setAction(ACTION_MIC);
             v.setOnClickPendingIntent(R.id.widget_mic,PendingIntent.getBroadcast(c,4100+id,mic,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
@@ -86,6 +117,21 @@ public class WeatherCalendarWidgetProvider extends AppWidgetProvider {
             v.setOnClickPendingIntent(R.id.widget_root,PendingIntent.getActivity(c,4300+id,open,PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE));
             manager.updateAppWidget(id,v);
         }
+    }
+
+    private static String compactWeatherLabel(String weather) {
+        if (weather == null || weather.trim().isEmpty()) return "Thời tiết";
+        String[] parts = weather.split("\\s*·\\s*");
+        if (parts.length >= 3) {
+            String temperature = parts[1].replace("°C", "°").trim();
+            String description = parts[2].trim();
+            if (!description.isEmpty()) {
+                description = description.substring(0, 1).toUpperCase(new Locale("vi", "VN")) + description.substring(1);
+            }
+            return (temperature + " · " + description).trim();
+        }
+        if (weather.toLowerCase(new Locale("vi", "VN")).contains("chạm để cập nhật")) return "Chạm để cập nhật";
+        return weather;
     }
 
     public static void refreshWeather(Context c) { refreshWeatherAsync(c); }
