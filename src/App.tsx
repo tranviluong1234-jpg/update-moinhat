@@ -690,7 +690,7 @@ export default function App() {
     if (
       !target ||
       target.closest(
-        'input, textarea, select, [type="range"], [role="slider"], canvas, iframe, video, audio, .leaflet-container, [data-no-tab-swipe="true"], [contenteditable="true"]'
+        'input, textarea, select, [type="range"], [role="slider"], [role="dialog"], [aria-modal="true"], canvas, iframe, video, audio, .leaflet-container, [data-no-tab-swipe="true"], [contenteditable="true"]'
       )
     ) {
       resetSwipeGesture();
