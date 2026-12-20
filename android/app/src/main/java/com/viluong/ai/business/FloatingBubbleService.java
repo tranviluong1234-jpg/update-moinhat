@@ -1369,6 +1369,16 @@ public class FloatingBubbleService extends Service {
         private float smoothLevel = 0f;
         private BubbleState state = BubbleState.IDLE;
 
+        // This is a static nested View, so it cannot call FloatingBubbleService.dp(int).
+        // Resolve density from this View's own resources instead.
+        private float dp(float value) {
+            return TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value,
+                getResources().getDisplayMetrics()
+            );
+        }
+
         LiquidGlassBubbleView(Context context) {
             super(context);
             Bitmap loaded = null;
