@@ -1082,7 +1082,7 @@ export const AssistantMiniBrowser = forwardRef<
     isOnline &&
     Boolean(activeTab?.pageUrl) &&
     !activeTab?.videoId &&
-    !isGoogleOAuthUrl(activeTab.pageUrl) &&
+    !isGoogleOAuthUrl(activeTab?.pageUrl ?? '') &&
     !showHistory &&
     !(nativeAlert && nativeAlert.fatal);
 

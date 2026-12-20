@@ -4149,7 +4149,7 @@ export default function App() {
           learnedHabits.topCustomer && (
             <div className="mb-3 app-card p-2.5 flex flex-wrap items-center justify-between gap-2 border border-violet-300/70">
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <Icon3D name="customers" size={30} />
+                <Icon3D name="customers" size={28} />
                 <p className="text-xs font-extrabold truncate">💡 {learnedHabits.topCustomer.name}</p>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">

@@ -151,12 +151,20 @@ function stopCurrentMediaEngines(): void {
 }
 
 function syncNativeMediaSessionSnapshot(snap: MediaPlayerState): void {
-  const ch = snap.activeChannel === 'video' ? snap.video : snap.music;
+  const preferredChannel = snap.activeChannel === 'video' ? snap.video : snap.music;
+  // A projection can briefly have no activeChannel while one channel still owns
+  // a queued/current track. Prefer that surviving channel rather than dereference
+  // a nullable currentTrack or accidentally clear the notification.
+  const ch = preferredChannel.currentTrack
+    ? preferredChannel
+    : snap.music.currentTrack
+      ? snap.music
+      : snap.video;
   const track = ch.currentTrack;
   // UI visibility is not playback lifetime: closing/collapsing the player must
   // not clear the native session or its media-playback foreground notification.
   // Only an explicit stop/empty queue clears the native session.
-  if (!track && !snap.music.currentTrack && !snap.video.currentTrack) {
+  if (!track) {
     if (lastMediaSessionKey !== 'cleared') {
       lastMediaSessionKey = 'cleared';
       void nativeClearMediaSession();

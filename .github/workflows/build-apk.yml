@@ -304,7 +304,8 @@ jobs:
           EOF
           cp PREBUILD_AUDIT_2026-12-20.md artifacts/package/prebuild-audit.md
           cp FIX_REPORT_AUDIT_2026-12-20.md artifacts/package/ui-media-build-audit.md
-          (cd artifacts/package && zip -9 ../viluong-business-apk-package.zip app-*.apk checksum.txt release-notes.md prebuild-audit.md ui-media-build-audit.md)
+          cp FIX_REPORT_GITHUB_TYPESCRIPT_2026-12-20.md artifacts/package/github-typescript-fix-report.md
+          (cd artifacts/package && zip -9 ../viluong-business-apk-package.zip app-*.apk checksum.txt release-notes.md prebuild-audit.md ui-media-build-audit.md github-typescript-fix-report.md)
           unzip -t artifacts/viluong-business-apk-package.zip
           test -s artifacts/viluong-business-apk-package.zip
 

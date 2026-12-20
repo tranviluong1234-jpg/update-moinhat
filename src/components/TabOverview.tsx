@@ -58,7 +58,7 @@ export const TabOverview: React.FC<TabOverviewProps> = ({
       {/* Hero Liquid Glass Card */}
       <div className="app-card p-4 md:p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <Icon3D name="overview" size={40} />
+          <Icon3D name="overview" size={36} />
           <div>
             <p className="text-[11px] font-semibold app-text-muted whitespace-nowrap">
               Trần Vĩ Lương ·{' '}
