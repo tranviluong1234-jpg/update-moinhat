@@ -1,15 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { App as CapacitorApp } from '@capacitor/app';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { InventoryItem, Order } from '../types/app';
 import { stripAccentsLower } from '../utils/assistantEngine';
 import { compressImageFileToDataUrl, formatMoneyInput, formatVND, parseMoneyInput } from '../utils/format';
 import { Icon3D } from './Icon3D';
-import { CategoryManagerModal } from './CategoryManagerModal';
-import { ClassificationConfig, inferInventoryCategory } from '../services/classificationStore';
-import { registerBackModalHandler } from '../utils/backNavigation';
 
 interface TabInventoryProps {
   inventory: InventoryItem[];
@@ -19,9 +14,6 @@ interface TabInventoryProps {
   onDeleteItem: (id: string) => void;
   onQuickCreateOrder: (item: InventoryItem) => void;
   onSpeakAction: (text: string) => void;
-  classification: ClassificationConfig;
-  onClassificationChange: (next: ClassificationConfig) => void;
-  onRerunCategorization: () => void;
 }
 
 interface LearnedMachineTemplate {
@@ -39,8 +31,6 @@ interface LearnedMachineTemplate {
 
 const DEFAULT_MACHINE_CONDITION = 'Máy mới 100%, mô tơ liền trục';
 
-const inferMachineCategory = (value: string, categories: ClassificationConfig['inventoryTypes']): string => inferInventoryCategory({ name: value }, categories);
-
 export const TabInventory: React.FC<TabInventoryProps> = ({
   inventory,
   orders,
@@ -49,9 +39,6 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   onDeleteItem,
   onQuickCreateOrder,
   onSpeakAction,
-  classification,
-  onClassificationChange,
-  onRerunCategorization,
 }) => {
   const [name, setName] = useState('');
   const [priceDisplay, setPriceDisplay] = useState('0');
@@ -64,78 +51,6 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   const [mediaError, setMediaError] = useState('');
   const [search, setSearch] = useState('');
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [category, setCategory] = useState('Khác');
-  const [categoryManual, setCategoryManual] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState('Tất cả');
-  const [categoryManagerOpen, setCategoryManagerOpen] = useState(false);
-  const [pendingDeleteItem, setPendingDeleteItem] = useState<InventoryItem | null>(null);
-  const [inventoryFormOpen, setInventoryFormOpen] = useState(false);
-  const [inventoryViewMode, setInventoryViewMode] = useState<'list' | 'grid'>(() => {
-    try { return localStorage.getItem('viluong_inventory_view_mode') === 'grid' ? 'grid' : 'list'; } catch { return 'list'; }
-  });
-  const formRef = useRef<HTMLFormElement | null>(null);
-
-  useEffect(() => {
-    try { localStorage.setItem('viluong_inventory_view_mode', inventoryViewMode); } catch { /* local storage may be unavailable */ }
-  }, [inventoryViewMode]);
-
-  useEffect(() => {
-    if (!pendingDeleteItem) return;
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setPendingDeleteItem(null); };
-    window.addEventListener('keydown', onKeyDown);
-    let backHandle: { remove: () => Promise<void> } | undefined;
-    if (Capacitor.isNativePlatform()) {
-      void CapacitorApp.addListener('backButton', () => setPendingDeleteItem(null)).then((handle) => { backHandle = handle; });
-    }
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-      void backHandle?.remove().catch(() => {});
-    };
-  }, [pendingDeleteItem]);
-
-  useEffect(() => {
-    if (!inventoryFormOpen) return;
-    return registerBackModalHandler('inventory-create-form', () => { setInventoryFormOpen(false); return true; });
-  }, [inventoryFormOpen]);
-
-  useEffect(() => {
-    if (!inventoryFormOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setInventoryFormOpen(false); };
-    window.addEventListener('keydown', closeOnEscape, true);
-    return () => window.removeEventListener('keydown', closeOnEscape, true);
-  }, [inventoryFormOpen]);
-
-  useEffect(() => {
-    if (!inventoryFormOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      formRef.current?.scrollTo({ top: 0 });
-      formRef.current?.querySelector<HTMLInputElement>('input[name="machine-name"]')?.focus({ preventScroll: true });
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [inventoryFormOpen]);
-
-  useEffect(() => {
-    if (selectedCategory !== 'Tất cả' && !classification.inventoryTypes.some(c => c.name === selectedCategory)) setSelectedCategory('Tất cả');
-  }, [classification.inventoryTypes, selectedCategory]);
-
-  const handleNameChange = (nextName: string) => {
-    setName(nextName);
-    if (!categoryManual) setCategory(inferMachineCategory(nextName, classification.inventoryTypes));
-  };
-
-  const availableCategories = useMemo(() => {
-    return classification.inventoryTypes.map(c => c.name);
-  }, [classification.inventoryTypes]);
-
-  const handleSaveInventoryTypes = (inventoryTypes: ClassificationConfig['inventoryTypes']) => {
-    const current = classification.inventoryTypes.find(item => item.name === category);
-    if (current) {
-      const replacement = inventoryTypes.find(item => item.id === current.id);
-      setCategory(replacement?.name || 'Khác');
-      if (!replacement) setCategoryManual(false);
-    }
-    onClassificationChange({ ...classification, inventoryTypes });
-  };
 
   const learnedTemplates = useMemo<LearnedMachineTemplate[]>(() => {
     const map = new Map<string, LearnedMachineTemplate>();
@@ -194,8 +109,6 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     const found = learnedTemplates.find((m) => m.id === templateId);
     if (!found) return;
     setName(found.name);
-    setCategory(inferMachineCategory(found.name, classification.inventoryTypes));
-    setCategoryManual(false);
     if (found.price > 0) {
       setPriceDisplay(formatMoneyInput(found.price));
     }
@@ -262,9 +175,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   };
 
   const handleEditItem = (item: InventoryItem) => {
-    // Fill every editable field from the exact record before moving focus to the form.
     setEditingItemId(item.id);
-    setInventoryFormOpen(true);
     setName(item.name || '');
     setPriceDisplay(formatMoneyInput(item.price || 0));
     setStock(String(Math.max(1, item.stock || 1)));
@@ -273,22 +184,11 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     setVideoUrl(item.videoUrl || '');
     setProductionYear(item.productionYear || '');
     setWarranty(item.warranty || '');
-    const inferred = inferMachineCategory(item.name || '', classification.inventoryTypes);
-    const savedCategory = item.category?.trim() || inferred;
-    if (item.category?.trim() && !classification.inventoryTypes.some(c => c.name === item.category?.trim())) {
-      onClassificationChange({ ...classification, inventoryTypes: [...classification.inventoryTypes, { id: `legacy-${Date.now()}`, name: item.category.trim(), keywords: [] }] });
-    }
-    setCategory(savedCategory);
-    setCategoryManual(Boolean(item.categoryManual) || (Boolean(item.category) && savedCategory !== inferred));
     setMediaError('');
-    requestAnimationFrame(() => {
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      formRef.current?.querySelector<HTMLInputElement>('input[name="machine-name"]')?.focus({ preventScroll: true });
-    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const resetInventoryForm = () => {
-    setInventoryFormOpen(false);
     setEditingItemId(null);
     setName('');
     setPriceDisplay('0');
@@ -298,8 +198,6 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     setVideoUrl('');
     setProductionYear('');
     setWarranty('');
-    setCategory('Khác');
-    setCategoryManual(false);
     setMediaError('');
   };
 
@@ -317,8 +215,6 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
       productionYear: productionYear.trim() || undefined,
       warranty: warranty.trim() || undefined,
       condition: condition.trim() || undefined,
-      category: category.trim() || 'Khác',
-      categoryManual,
     };
     if (editingItemId) {
       onUpdateItem(editingItemId, payload);
@@ -329,30 +225,24 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     resetInventoryForm();
   };
 
-  const searchClean = stripAccentsLower(search).replace(/\s+/g, ' ').trim();
-  const filtered = inventory.filter((item) => {
-    const matchesSearch = !searchClean || [item.name, item.condition, item.productionYear, item.warranty, item.category]
-      .some((value) => stripAccentsLower(String(value || '')).replace(/\s+/g, ' ').includes(searchClean));
-    const itemCategory = item.category?.trim() || inferMachineCategory(item.name, classification.inventoryTypes);
-    return matchesSearch && (selectedCategory === 'Tất cả' || itemCategory === selectedCategory);
-  });
+  const filtered = inventory.filter(
+    (item) =>
+      item.name.toLowerCase().includes(search.toLowerCase()) ||
+      (item.condition || '').toLowerCase().includes(search.toLowerCase()) ||
+      (item.productionYear || '').includes(search) ||
+      (item.warranty || '').toLowerCase().includes(search.toLowerCase())
+  );
 
   return (
-    <div className="space-y-4 pb-28">
-      {/* Add Machine form: independent Liquid Glass portal, closed by default */}
-      {inventoryFormOpen && createPortal(
-        <div className="fixed inset-0 z-[2147483002] flex items-center justify-center bg-slate-950/50 backdrop-blur-md p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) setInventoryFormOpen(false); }}>
-          <div role="dialog" aria-modal="true" aria-label={editingItemId ? 'Sửa máy trong kho' : 'Thêm máy vào kho'} className="relative w-full max-w-2xl max-h-[88dvh] overflow-y-auto overscroll-contain rounded-[28px] p-3 sm:p-5 pb-[max(24px,env(safe-area-inset-bottom))] shadow-2xl" style={{ background: 'var(--app-card-bg, rgba(235,244,255,.94))', border: '1px solid rgba(255,255,255,.72)', backdropFilter: 'blur(28px)' }}>
-      <form ref={formRef} onSubmit={handleSubmit} className="app-card p-4 sm:p-5 space-y-4 scroll-mt-4">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+      {/* Add Machine Liquid Glass Form */}
+      <form onSubmit={handleSubmit} className="app-card p-5 space-y-4">
+        <div className="flex items-center gap-3">
           <Icon3D name="inventory" size={48} />
           <div>
             <h2 className="text-lg font-extrabold">{editingItemId ? 'Sửa thông tin máy trong kho' : 'Thêm máy vào kho'}</h2>
             <p className="text-xs app-text-muted">Lưu máy ngành giày da, ba lô, túi xách để tạo đơn nhanh.</p>
           </div>
-          </div>
-          <button type="button" onClick={() => setInventoryFormOpen(false)} className="btn-glass-secondary shrink-0 min-h-[40px] px-3 text-xs font-bold">Đóng</button>
         </div>
 
         <div className="space-y-1.5">
@@ -385,9 +275,8 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
             type="text"
             required
             list="inventory-machine-suggestions"
-            name="machine-name"
             value={name}
-            onChange={(e) => handleNameChange(e.target.value)}
+            onChange={(e) => setName(e.target.value)}
             placeholder="Nhập tên máy anh bán..."
             className="w-full min-h-[44px] px-3.5 text-sm app-input"
           />
@@ -433,29 +322,10 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           <input
             type="text"
             value={condition}
-            onChange={(e) => { const next = e.target.value; setCondition(next); if (!categoryManual) setCategory(inferInventoryCategory({ name, condition: next, warranty }, classification.inventoryTypes)); }}
+            onChange={(e) => setCondition(e.target.value)}
             placeholder="VD: Mới 100%, mô tơ liền trục, bảo hành 12 tháng"
             className="w-full min-h-[44px] px-3.5 text-sm app-input"
           />
-        </div>
-
-        <div className="space-y-1.5">
-          <label className="text-xs font-bold">Phân loại máy</label>
-          <div className="flex gap-2">
-          <select
-            value={availableCategories.includes(category) ? category : 'Khác'}
-            onChange={(e) => {
-              const next = e.target.value;
-              setCategoryManual(true);
-              setCategory(next);
-            }}
-            className="flex-1 min-w-0 min-h-[44px] px-3.5 text-sm app-input"
-          >
-            {availableCategories.map((value) => <option key={value} value={value}>{value}</option>)}
-          </select>
-          <button type="button" onClick={() => setCategoryManagerOpen(true)} className="btn-glass-secondary px-3 text-xs font-bold">+ Thêm</button>
-          </div>
-          {!categoryManual && <p className="text-[11px] app-text-muted">Tự nhận diện theo tên máy. Anh có thể chọn phân loại khác để ghi đè.</p>}
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -477,7 +347,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
             <input
               type="text"
               value={warranty}
-              onChange={(e) => { const next = e.target.value; setWarranty(next); if (!categoryManual) setCategory(inferInventoryCategory({ name, condition, warranty: next }, classification.inventoryTypes)); }}
+              onChange={(e) => setWarranty(e.target.value)}
               placeholder="Để trống nếu không có"
               className="w-full min-h-[44px] px-3.5 text-sm app-input"
             />
@@ -527,26 +397,15 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           </button>
         )}
       </form>
-          </div>
-        </div>,
-        document.body
-      )}
 
-      {/* Saved inventory is the default view */}
-      <div className="space-y-4">
+      {/* Inventory Grid */}
+      <div className="lg:col-span-2 space-y-4">
         <div className="app-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-extrabold">Danh sách máy trong kho ({inventory.length})</h2>
             <p className="text-xs app-text-muted">
               Tổng số lượng: {inventory.reduce((s, i) => s + i.stock, 0)} máy
             </p>
-          </div>
-          <div className="flex items-center gap-2 justify-end flex-wrap">
-            <button type="button" onClick={() => { resetInventoryForm(); setInventoryFormOpen(true); }} className="btn-glass-3d min-h-[38px] px-4 text-xs font-extrabold">+ Thêm máy</button>
-            <div className="inline-flex rounded-full border border-white/40 bg-white/35 p-1 shadow-inner" role="group" aria-label="Chế độ hiển thị kho hàng">
-              <button type="button" onClick={() => setInventoryViewMode('list')} aria-pressed={inventoryViewMode === 'list'} className={`min-h-[34px] rounded-full px-3 text-[11px] font-bold ${inventoryViewMode === 'list' ? 'bg-violet-600 text-white shadow' : 'app-text-muted'}`}>1 cột</button>
-              <button type="button" onClick={() => setInventoryViewMode('grid')} aria-pressed={inventoryViewMode === 'grid'} className={`min-h-[34px] rounded-full px-3 text-[11px] font-bold ${inventoryViewMode === 'grid' ? 'bg-violet-600 text-white shadow' : 'app-text-muted'}`}>2 cột</button>
-            </div>
           </div>
           <div className="relative w-full sm:w-64 flex items-center gap-2">
             <Icon3D name="search" size={36} />
@@ -560,26 +419,16 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 -mx-1 px-1 touch-pan-x" role="group" aria-label="Lọc phân loại máy">
-          {['Tất cả', ...availableCategories].map((value) => {
-            const count = value === 'Tất cả' ? inventory.length : inventory.filter((item) => (item.category?.trim() || inferMachineCategory(item.name, classification.inventoryTypes)) === value).length;
-            return <button key={value} type="button" onClick={() => setSelectedCategory(value)} aria-pressed={selectedCategory === value} className={`shrink-0 min-h-[34px] rounded-full px-3 text-[11px] font-bold border ${selectedCategory === value ? 'bg-violet-600 text-white border-violet-600' : 'btn-glass-secondary'}`}>{value} ({count})</button>;
-          })}
-          <button type="button" onClick={() => setCategoryManagerOpen(true)} className="shrink-0 min-h-[34px] rounded-full px-3 text-[11px] font-extrabold btn-glass-3d">+ Thêm loại</button>
-          <button type="button" onClick={onRerunCategorization} className="shrink-0 min-h-[34px] rounded-full px-3 text-[11px] font-bold btn-glass-secondary">Chạy lại tự động phân loại</button>
-        </div>
-        <CategoryManagerModal open={categoryManagerOpen} title="Quản lý loại máy" categories={classification.inventoryTypes} onClose={() => setCategoryManagerOpen(false)} onSave={handleSaveInventoryTypes} />
-
         {filtered.length === 0 ? (
           <div className="app-card p-10 text-center space-y-3">
             <Icon3D name="inventory" size={48} />
             <p className="text-sm app-text-muted">Không tìm thấy máy nào phù hợp trong kho.</p>
           </div>
         ) : (
-          <div className={`grid gap-4 ${inventoryViewMode === 'grid' ? 'grid-cols-2 sm:grid-cols-2' : 'grid-cols-1'}`}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {filtered.map((item) => (
               <div key={item.id} className="app-card app-card-interactive overflow-hidden flex flex-col">
-                <div className={`${inventoryViewMode === 'grid' ? 'aspect-[5/4]' : 'aspect-[4/3]'} w-full bg-white/30 relative overflow-hidden`}>
+                <div className="aspect-[4/3] w-full bg-white/30 relative overflow-hidden">
                   {(item.imageUrls?.[0] || item.imageUrl) ? (
                     <img
                       src={item.imageUrls?.[0] || item.imageUrl}
@@ -602,14 +451,13 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                   </div>
                 )}
 
-                <div className={`${inventoryViewMode === 'grid' ? 'p-2.5 gap-2' : 'p-4 gap-3'} flex-1 flex flex-col justify-between min-w-0`}>
+                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                   <div>
                     <div className="text-xs app-text-muted font-semibold">
                       Còn {item.stock} máy{item.condition ? ` · ${item.condition}` : ''}
                     </div>
-                    <div className="mt-1"><span className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold bg-violet-100/70 text-violet-800">{item.category?.trim() || inferMachineCategory(item.name, classification.inventoryTypes)}</span></div>
-                    <h3 className={`font-extrabold mt-1 leading-snug break-words ${inventoryViewMode === 'grid' ? 'text-sm' : 'text-base'}`}>{item.name}</h3>
-                    <p className={`font-extrabold font-mono tabular-nums mt-1.5 text-purple-700 dark:text-purple-300 break-words ${inventoryViewMode === 'grid' ? 'text-sm' : 'text-lg'}`}>
+                    <h3 className="font-extrabold text-base mt-1 leading-snug">{item.name}</h3>
+                    <p className="text-lg font-extrabold font-mono tabular-nums mt-1.5 text-purple-700 dark:text-purple-300">
                       {formatVND(item.price)}
                     </p>
                     {(item.productionYear || item.warranty) && (
@@ -620,32 +468,34 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                     {item.videoUrl && <video src={item.videoUrl} controls playsInline preload="metadata" className="mt-2 w-full max-h-36 rounded-xl bg-black" />}
                   </div>
 
-                  <div className={`flex items-center gap-2 pt-2 border-t border-white/40 ${inventoryViewMode === 'grid' ? 'flex-wrap' : ''}`}>
+                  <div className="flex items-center gap-2 pt-2 border-t border-white/40">
                     <button
                       type="button"
                       onClick={() => {
                         onSpeakAction(`Chọn ${item.name} để tạo đơn`);
                         onQuickCreateOrder(item);
                       }}
-                      className={`btn-glass-3d flex-1 min-h-[42px] px-2 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer ${inventoryViewMode === 'grid' ? 'basis-full whitespace-normal' : 'whitespace-nowrap'}`}
+                      className="btn-glass-3d flex-1 min-h-[42px] px-3 text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
                       <Icon3D name="orders" size={28} />
                       <span>Tạo đơn ngay</span>
                     </button>
                     <button
                       type="button"
-                      onClick={(event) => { event.preventDefault(); event.stopPropagation(); handleEditItem(item); }}
+                      onClick={() => handleEditItem(item)}
                       aria-label={`Sửa ${item.name}`}
                       title={`Sửa ${item.name}`}
-                      className="btn-glass-secondary relative z-20 pointer-events-auto touch-manipulation min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer"
+                      className="btn-glass-secondary min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer"
                     >
                       <Icon3D name="edit" size={28} />
                     </button>
                     <button
                       type="button"
-                      onClick={() => setPendingDeleteItem(item)}
+                      onClick={() => {
+                        onDeleteItem(item.id);
+                      }}
                       aria-label={`Xóa ${item.name}`}
-                      className="btn-glass-secondary min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer border border-red-300/60 bg-red-100/60 text-red-600"
+                      className="btn-glass-secondary min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer"
                     >
                       <Icon3D name="trash" size={28} />
                     </button>
@@ -656,25 +506,6 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           </div>
         )}
       </div>
-      {pendingDeleteItem && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/45 backdrop-blur-md p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setPendingDeleteItem(null); }}>
-          <div role="dialog" aria-modal="true" aria-labelledby="inventory-delete-title" className="w-full max-w-md rounded-[28px] border border-white/60 bg-white/85 dark:bg-slate-900/90 p-5 shadow-[0_24px_80px_rgba(30,20,80,0.35)] backdrop-blur-2xl">
-            <div className="flex items-center gap-3">
-              <div className="h-12 w-12 shrink-0 rounded-2xl bg-red-500/15 flex items-center justify-center"><Icon3D name="trash" size={34} /></div>
-              <div className="min-w-0"><h3 id="inventory-delete-title" className="text-base font-extrabold">Xác nhận xóa máy?</h3><p className="text-xs app-text-muted">Máy chỉ bị xóa sau khi anh xác nhận.</p></div>
-            </div>
-            <div className="mt-4 rounded-2xl border border-white/50 bg-white/45 dark:bg-white/5 p-3">
-              <p className="font-extrabold break-words">{pendingDeleteItem.name}</p>
-              <p className="mt-1 text-sm app-text-muted">Mã: {pendingDeleteItem.id} · Giá: {formatVND(pendingDeleteItem.price)}</p>
-              <p className="text-xs app-text-muted">Tồn kho: {pendingDeleteItem.stock} máy</p>
-            </div>
-            <div className="mt-5 grid grid-cols-2 gap-3">
-              <button type="button" onClick={() => setPendingDeleteItem(null)} className="btn-glass-secondary min-h-[44px] rounded-full px-4 text-sm font-bold">Hủy</button>
-              <button type="button" onClick={() => { const target = pendingDeleteItem; setPendingDeleteItem(null); onDeleteItem(target.id); }} className="min-h-[44px] rounded-full bg-gradient-to-r from-red-600 to-rose-500 px-4 text-sm font-extrabold text-white shadow-lg shadow-red-500/25">Xác nhận xóa</button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

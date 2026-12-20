@@ -1155,30 +1155,18 @@ public final class AudioCoordinator implements TextToSpeech.OnInitListener {
         });
     }
 
-    private void discardNotificationQueueWithoutCompletionCallbacks() {
-        SpeechItem item;
-        while ((item = notificationQueue.poll()) != null) {
-            if (item.isGroupEnd && item.groupToken != null) {
-                ViLuongBridgePlugin.emitNativeTtsState(false, TtsChannel.NOTIFICATION.name().toLowerCase(Locale.ROOT), item.groupToken, "");
-            }
-        }
-    }
-
     public void stopNotificationTtsOnly() {
         mainHandler.post(() -> {
-            discardNotificationQueueWithoutCompletionCallbacks();
+            flushCallbacksForClearedQueue(notificationQueue, TtsChannel.NOTIFICATION);
             isReplayBatchActive = false;
             if (nativeTtsSpeaking && activeTtsChannel == TtsChannel.NOTIFICATION) {
-                // A notification completion callback may open the assistant mic. Suppress it
-                // when this channel is disabled; never stop an active assistant utterance.
-                activeUtteranceOnFinished = null;
                 stopCurrentUtteranceOnlyOnMain();
-            }
-            if (assistantQueue.isEmpty() && !nativeTtsSpeaking) {
-                abandonAudioFocus();
-                releaseSpeechWakeLock();
-            } else {
-                scheduleDrainSpeechQueue();
+                if (assistantQueue.isEmpty()) {
+                    abandonAudioFocus();
+                    releaseSpeechWakeLock();
+                } else {
+                    scheduleDrainSpeechQueue();
+                }
             }
         });
     }

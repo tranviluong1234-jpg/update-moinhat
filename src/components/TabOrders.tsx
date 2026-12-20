@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { Contacts } from '@capacitor-community/contacts';
@@ -230,7 +229,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   const [editingOrderId, setEditingOrderId] = useState<string | null>(
     initialDraft?.editingOrderId ?? null
   );
-  const [orderFormOpen, setOrderFormOpen] = useState(false);
   const [editingOrderCode, setEditingOrderCode] = useState<string | null>(
     initialDraft?.editingOrderCode ?? null
   );
@@ -293,7 +291,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   const [deviceContacts, setDeviceContacts] = useState<Array<{ name: string; phone: string }>>([]);
   const [loadingContacts, setLoadingContacts] = useState(false);
   const [contactError, setContactError] = useState('');
-  const [contactsPermissionDenied, setContactsPermissionDenied] = useState(false);
 
   useEffect(() => {
     if (!activePaymentSheet) return;
@@ -309,19 +306,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       setContactPickerOpen(false);
       return true;
     });
-  }, [contactPickerOpen]);
-
-  useEffect(() => {
-    if (!contactPickerOpen) return;
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        setContactPickerOpen(false);
-      }
-    };
-    window.addEventListener('keydown', handleEscape, true);
-    return () => window.removeEventListener('keydown', handleEscape, true);
   }, [contactPickerOpen]);
 
   const applyPickedContact = (pickedName: string, pickedPhone: string) => {
@@ -340,72 +324,79 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
     );
   };
 
-  const getShopContactFallback = () => customers
-    .filter((c) => Boolean(c.phone && c.phone.trim()))
-    .map((c) => ({ name: c.name, phone: c.phone }));
-
-  const loadDeviceContacts = async (requestPermission: boolean) => {
-    const shopList = getShopContactFallback();
+  const handlePickPhoneFromContacts = async () => {
     setContactError('');
-    setContactsPermissionDenied(false);
-    setLoadingContacts(true);
-    setContactPickerOpen(true);
+    setContactSearch('');
+    const shopList = customers
+      .filter((c) => Boolean(c.phone && c.phone.trim()))
+      .map((c) => ({ name: c.name, phone: c.phone }));
 
-    if (!Capacitor.isNativePlatform()) {
-      setDeviceContacts(shopList);
-      setLoadingContacts(false);
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const perm = await Contacts.checkPermissions();
+        if (perm.contacts !== 'granted') {
+          const req = await Contacts.requestPermissions();
+          if (req.contacts !== 'granted') {
+            setDeviceContacts(shopList);
+            setContactError('Chưa cấp quyền Danh bạ trên máy — đang hiển thị danh sách khách của shop.');
+            setContactPickerOpen(true);
+            return;
+          }
+        }
+
+        // Try native OS 1-tap Contact Picker first
+        try {
+          const picked = await Contacts.pickContact({
+            projection: { name: true, phones: true },
+          });
+          const rawPhone = picked?.contact?.phones?.[0]?.number || '';
+          const rawName = picked?.contact?.name?.display || '';
+          if (rawPhone.trim()) {
+            applyPickedContact(rawName, rawPhone);
+            return;
+          }
+        } catch {
+          // Some ROMs require Contacts.getContacts list modal instead of OS pickContact
+        }
+
+        setLoadingContacts(true);
+        setContactPickerOpen(true);
+        const res = await Contacts.getContacts({
+          projection: { name: true, phones: true },
+        });
+        const list: Array<{ name: string; phone: string }> = [];
+        const seen = new Set<string>();
+        for (const c of res.contacts || []) {
+          const display = c.name?.display || 'Liên hệ';
+          for (const p of c.phones || []) {
+            const num = normalizeVNPhoneInput(p.number || '');
+            if (num && !seen.has(num)) {
+              seen.add(num);
+              list.push({ name: display, phone: num });
+            }
+          }
+        }
+        for (const sc of shopList) {
+          const num = normalizeVNPhoneInput(sc.phone);
+          if (num && !seen.has(num)) {
+            seen.add(num);
+            list.push({ name: sc.name, phone: num });
+          }
+        }
+        setDeviceContacts(list);
+      } catch {
+        setDeviceContacts(shopList);
+        setContactError('Không đọc được danh bạ thiết bị — đang hiển thị danh sách khách của shop.');
+        setContactPickerOpen(true);
+      } finally {
+        setLoadingContacts(false);
+      }
       return;
     }
 
-    try {
-      let permission = await Contacts.checkPermissions();
-      if (permission.contacts !== 'granted' && requestPermission) {
-        permission = await Contacts.requestPermissions();
-      }
-      if (permission.contacts !== 'granted') {
-        setContactsPermissionDenied(true);
-        setDeviceContacts(shopList);
-        setContactError('Chưa có quyền đọc danh bạ thiết bị. Anh có thể cấp quyền hoặc chọn khách đã lưu của shop.');
-        return;
-      }
-
-      // Contacts plugin performs the native query asynchronously; keep the picker responsive.
-      const result = await Contacts.getContacts({
-        projection: { name: true, phones: true },
-      });
-      const list: Array<{ name: string; phone: string }> = [];
-      const seen = new Set<string>();
-      for (const contact of result.contacts || []) {
-        const displayName = contact.name?.display || 'Liên hệ';
-        for (const entry of contact.phones || []) {
-          const normalized = normalizeVNPhoneInput(entry.number || '');
-          if (normalized && !seen.has(normalized)) {
-            seen.add(normalized);
-            list.push({ name: displayName, phone: normalized });
-          }
-        }
-      }
-      for (const customer of shopList) {
-        const normalized = normalizeVNPhoneInput(customer.phone);
-        if (normalized && !seen.has(normalized)) {
-          seen.add(normalized);
-          list.push({ name: customer.name, phone: normalized });
-        }
-      }
-      setDeviceContacts(list);
-      if (list.length === 0) setContactError('Danh bạ thiết bị chưa có số điện thoại và shop chưa có khách lưu số.');
-    } catch (error) {
-      setDeviceContacts(shopList);
-      setContactsPermissionDenied(true);
-      setContactError('Không đọc được danh bạ thiết bị. Anh có thể cấp lại quyền hoặc chọn khách của shop.');
-    } finally {
-      setLoadingContacts(false);
-    }
-  };
-
-  const handlePickPhoneFromContacts = async () => {
-    setContactSearch('');
-    await loadDeviceContacts(true);
+    // Web preview fallback: pick from saved shop customer contacts
+    setDeviceContacts(shopList);
+    setContactPickerOpen(true);
   };
 
   // Real-time & submit validation state
@@ -419,18 +410,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   const skipInitialLiveSpeechRef = useRef(true);
 
   const { pressingOrderId, bubbleAnchor, closeBubble, getCardHandlers } = useLongPressOrder();
-
-  useEffect(() => {
-    if (!orderFormOpen) return;
-    return registerBackModalHandler('orders-create-form', () => { setOrderFormOpen(false); return true; });
-  }, [orderFormOpen]);
-
-  useEffect(() => {
-    if (!orderFormOpen) return;
-    const closeOnEscape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOrderFormOpen(false); };
-    window.addEventListener('keydown', closeOnEscape, true);
-    return () => window.removeEventListener('keydown', closeOnEscape, true);
-  }, [orderFormOpen]);
 
   useEffect(() => {
     if (!bubbleAnchor) return;
@@ -529,7 +508,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   ]);
 
   const resetOrderForm = () => {
-    setOrderFormOpen(false);
     setEditingOrderId(null);
     setEditingOrderCode(null);
     setPrefillNotice('');
@@ -565,7 +543,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
 
   useEffect(() => {
     if (prefill) {
-      setOrderFormOpen(true);
       const isEditingTarget = Boolean(prefill.editingOrderId);
       setEditingOrderId(prefill.editingOrderId || null);
       setEditingOrderCode(prefill.editingOrderCode || null);
@@ -633,7 +610,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   }, [prefill, onClearPrefill, savedBank]);
 
   const startEditingOrder = (order: Order) => {
-    setOrderFormOpen(true);
     setEditingOrderId(order.id);
     setEditingOrderCode(order.orderCode);
     setPrefillNotice(
@@ -926,7 +902,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   };
 
   const handleAiParseText = async (overrideText?: string) => {
-    setOrderFormOpen(true);
     const content = (overrideText ?? aiPasteText).trim();
     if (!content || aiParseLockRef.current) return;
     aiParseLockRef.current = true;
@@ -1001,7 +976,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   };
 
   const handleAiScanImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    setOrderFormOpen(true);
     const file = e.target.files?.[0];
     if (!file || aiParseLockRef.current) return;
     aiParseLockRef.current = true;
@@ -1068,7 +1042,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
   };
 
   const handleVoiceOrder = () => {
-    setOrderFormOpen(true);
     const SpeechRec = createUnifiedSpeechRecCtor();
 
     if (!SpeechRec) {
@@ -1358,11 +1331,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
         {aiError && <p className="text-xs text-red-600 font-bold">{aiError}</p>}
       </div>
 
-      {/* Saved orders are the default view; create/edit form opens in an isolated portal */}
-      <div className="space-y-4 pb-28">
-        {orderFormOpen && createPortal(
-          <div className="fixed inset-0 z-[2147483002] flex items-center justify-center bg-slate-950/50 backdrop-blur-md p-3 sm:p-5" onMouseDown={(event) => { if (event.target === event.currentTarget) setOrderFormOpen(false); }}>
-            <div role="dialog" aria-modal="true" aria-label={editingOrderId ? 'Sửa đơn hàng' : 'Tạo đơn hàng mới'} className="w-full max-w-3xl max-h-[88dvh] overflow-y-auto overscroll-contain rounded-[28px] p-3 sm:p-5 pb-[max(28px,env(safe-area-inset-bottom))] shadow-2xl" style={{ background: 'var(--app-card-bg, rgba(235,244,255,.96))', border: '1px solid rgba(255,255,255,.72)', backdropFilter: 'blur(28px)' }}>
+      {/* Main Order Form & Saved Orders */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         <form
           ref={formRef}
           noValidate
@@ -1405,7 +1375,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
               <span className="text-xs app-text-muted font-semibold">
                 {editingOrderId ? 'Lưu đè vào đơn cũ (không tạo trùng)' : 'Lưu xong tự đọc lại đơn'}
               </span>
-              <button type="button" onClick={() => setOrderFormOpen(false)} className="btn-glass-secondary min-h-[34px] px-3 text-xs font-bold">Đóng</button>
             </div>
           </div>
 
@@ -1815,12 +1784,8 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
             <span>{editingOrderId ? 'Cập nhật đơn hàng' : 'Lưu đơn & Đọc lại đơn'}</span>
           </button>
         </form>
-            </div>
-          </div>,
-          document.body
-        )}
 
-        {/* Saved Orders */}
+        {/* Order History Column */}
         <div className="app-card p-5 space-y-4">
           <div className="flex items-center gap-3">
             <Icon3D name="orders" size={36} />
@@ -1832,7 +1797,6 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                 </p>
               )}
             </div>
-            <button type="button" onClick={() => { setOrderFormOpen(true); }} className="btn-glass-3d min-h-[40px] px-4 text-xs font-extrabold shrink-0">+ Tạo đơn</button>
           </div>
 
           {orders.length === 0 ? (
@@ -1876,8 +1840,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
                         <p className="text-xs font-semibold leading-snug">{order.productName}</p>
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
                           <button type="button" onClick={(e) => { e.stopPropagation(); void nativeCallPhone(order.phone, order.customerName); }} className="min-h-[30px] px-2 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="phone" size={28} /> Gọi</button>
-                          <button type="button" onClick={(e) => { e.stopPropagation(); void nativeOpenZalo(order.phone); }} className="relative z-10 pointer-events-auto min-h-[30px] px-2 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="zalo" size={28} /> Zalo</button>
-                          <button type="button" title="Sao chép số điện thoại" onClick={(e) => { e.stopPropagation(); const value = (order.phone || '').trim(); if (navigator.clipboard?.writeText) { void navigator.clipboard.writeText(value); } else { const field = document.createElement('textarea'); field.value = value; field.style.position = 'fixed'; field.style.opacity = '0'; document.body.appendChild(field); field.select(); try { document.execCommand('copy'); } finally { document.body.removeChild(field); } } }} className="min-h-[30px] px-2 rounded-full bg-slate-500/10 text-slate-700 dark:text-slate-200 text-[10px] font-extrabold">SĐT</button>
+                          <button type="button" onClick={(e) => { e.stopPropagation(); void nativeOpenZalo(order.phone); }} className="min-h-[30px] px-2 rounded-full bg-blue-500/15 text-blue-700 dark:text-blue-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="zalo" size={28} /> Zalo</button>
                           <button type="button" onClick={(e) => { e.stopPropagation(); const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(order.address || order.customerName)}`; window.open(url, '_blank', 'noopener,noreferrer'); }} className="min-h-[30px] px-2 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 text-[10px] font-extrabold flex items-center gap-1"><Icon3D name="address" size={28} /> Maps</button>
                         </div>
                         <p className="text-sm font-extrabold font-mono tabular-nums text-purple-700 dark:text-purple-300">{formatVND(order.totalPrice)}</p>
@@ -1978,21 +1941,9 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
       />
 
       {/* Contact Picker Modal (fallback or multi-select when Contacts.getContacts is used) */}
-      {contactPickerOpen && createPortal(
-        <div
-          className="fixed inset-0 z-[2147483000] bg-slate-950/55 backdrop-blur-md flex items-center justify-center p-4 pointer-events-auto"
-          role="presentation"
-          onClick={() => setContactPickerOpen(false)}
-          onTouchMove={(event) => event.stopPropagation()}
-        >
-          <div
-            className="app-card relative z-[2147483001] max-w-md w-full p-5 space-y-3 max-h-[82dvh] flex flex-col pointer-events-auto shadow-2xl"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Chọn khách từ Danh bạ"
-            onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => { if (event.key === 'Escape') setContactPickerOpen(false); }}
-          >
+      {contactPickerOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="app-card max-w-md w-full p-5 space-y-3 max-h-[82vh] flex flex-col">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-extrabold">📒 Chọn khách từ Danh bạ</h3>
               <button
@@ -2011,19 +1962,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
               className="app-input w-full min-h-[40px] px-3 text-xs"
             />
             {contactError && (
-              <div className="space-y-2">
-                <p className="text-xs font-bold text-rose-600">{contactError}</p>
-                {contactsPermissionDenied && Capacitor.isNativePlatform() && (
-                  <button
-                    type="button"
-                    onClick={() => void loadDeviceContacts(true)}
-                    disabled={loadingContacts}
-                    className="btn-glass-secondary w-full min-h-[42px] px-3 text-xs font-extrabold disabled:opacity-50"
-                  >
-                    Cấp quyền Danh bạ / Thử lại
-                  </button>
-                )}
-              </div>
+              <p className="text-xs font-bold text-rose-600">{contactError}</p>
             )}
             <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
               {loadingContacts ? (
@@ -2060,8 +1999,7 @@ export const TabOrders: React.FC<TabOrdersProps> = ({
               )}
             </div>
           </div>
-        </div>,
-        document.body
+        </div>
       )}
     </div>
   );

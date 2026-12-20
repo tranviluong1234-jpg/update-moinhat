@@ -239,12 +239,11 @@ async function getQuickGpsForMaps(timeoutMs = 3000): Promise<{
   }
 }
 
-function buildMapFallbackUrl(coords?: { lat: number; lon: number }): string {
-  // Retained legacy field name for compatibility; TabWeb renders Leaflet locally.
-  // This URL is only an external fallback and is never loaded in an iframe.
+function buildOsmEmbedUrl(coords?: { lat: number; lon: number }): string {
   const lat = coords?.lat ?? 10.7626;
   const lon = coords?.lon ?? 106.6022;
-  return `https://www.google.com/maps/@${lat},${lon},14z`;
+  const pad = 0.035;
+  return `https://www.openstreetmap.org/export/embed.html?bbox=${(lon - pad).toFixed(4)}%2C${(lat - pad).toFixed(4)}%2C${(lon + pad).toFixed(4)}%2C${(lat + pad).toFixed(4)}&layer=mapnik&marker=${lat.toFixed(4)}%2C${lon.toFixed(4)}`;
 }
 
 function extractLotteryStationSlugOrQuery(rawText: string): string {
@@ -2276,7 +2275,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
         try {
           const gps = await getQuickGpsForMaps(3000);
           const destEnc = encodeURIComponent(localIntent.destination);
-          const embedUrl = buildMapFallbackUrl(gps.coords);
+          const embedUrl = buildOsmEmbedUrl(gps.coords);
           const externalUrl = gps.coords
             ? `https://www.google.com/maps/dir/?api=1&origin=${gps.coords.lat},${gps.coords.lon}&destination=${destEnc}`
             : localIntent.mapsUrl;
@@ -2330,7 +2329,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
               ? pubPlaces.places
               : buildPlaceCardsFromQuery(localIntent.query, []);
           const qEnc = encodeURIComponent(localIntent.query);
-          const embedUrl = buildMapFallbackUrl(gps.coords);
+          const embedUrl = buildOsmEmbedUrl(gps.coords);
           const externalUrl =
             pubPlaces?.googleMapsSearchUrl || `https://www.google.com/maps/search/?api=1&query=${qEnc}`;
           const deepLinkUrl = gps.coords
@@ -3071,7 +3070,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
 
         if (isMapSearch) {
           const gps = await getQuickGpsForMaps(2200);
-          const mapUrl = buildMapFallbackUrl(gps.coords);
+          const mapUrl = buildOsmEmbedUrl(gps.coords);
           setActiveEmbed({
             type: 'maps_search',
             title: `Kết quả: ${searchQuery}`,
@@ -4575,7 +4574,7 @@ export const TabAssistant: React.FC<TabAssistantProps> = ({
                         setActiveEmbed({
                           type: msg.embedType === 'maps_directions' ? 'maps_directions' : 'maps_search',
                           title: `Kết quả: ${msg.webQuery}`,
-                          embedUrl: msg.embedUrl || buildMapFallbackUrl(),
+                          embedUrl: msg.embedUrl || buildOsmEmbedUrl(),
                           externalUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(msg.webQuery!)}`,
                           placeCards: msg.placeCards,
                           expanded: true,

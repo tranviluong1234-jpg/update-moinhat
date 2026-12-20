@@ -3,7 +3,6 @@ package com.viluong.ai.business;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.DownloadManager;
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.app.SearchManager;
@@ -37,7 +36,6 @@ import android.media.MediaRecorder;
 import android.media.AudioRecord;
 import android.media.AudioFormat;
 import android.net.Uri;
-import android.net.wifi.WifiManager;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.os.Build;
@@ -50,7 +48,6 @@ import android.os.UserHandle;
 import android.print.PrintAttributes;
 import android.print.PrintManager;
 import android.provider.ContactsContract;
-import android.provider.AlarmClock;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.provider.Telephony;
@@ -60,7 +57,6 @@ import android.speech.SpeechRecognizer;
 import android.telephony.SmsManager;
 import android.util.Base64;
 import android.util.Log;
-import android.webkit.CookieManager;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
@@ -94,9 +90,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.text.Normalizer;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -244,10 +238,7 @@ public class ViLuongBridgePlugin extends Plugin {
         super.handleOnResume();
         try {
             QuickAssistantTileService.requestTileSync(getContext());
-            NotificationReaderTileService.requestTileSync(getContext());
-            AiForegroundService.reconcileBackgroundService(getContext(), "plugin_resume");
             emitAssistantBackgroundStateChanged(getContext(), "plugin_resume");
-            emitQuickSettingsFeatureStateChanged(getContext(), "plugin_resume");
         } catch (Throwable ignored) {
         }
     }
@@ -458,17 +449,6 @@ public class ViLuongBridgePlugin extends Plugin {
         }
     }
 
-    public static void emitNativeMusicState(JSONObject payload) {
-        if (payload == null) return;
-        ViLuongBridgePlugin inst = getLiveBridgeInstance();
-        if (inst != null) {
-            try {
-                inst.notifyListeners("nativeMusicState", JSObject.fromJSONObject(payload));
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
     public static void emitMediaSessionAction(String action) {
         emitMediaSessionAction(action, -1L);
     }
@@ -503,22 +483,6 @@ public class ViLuongBridgePlugin extends Plugin {
             } catch (Throwable ignored) {
             }
         }
-    }
-
-    public static void emitQuickSettingsFeatureStateChanged(Context context, String reason) {
-        if (context == null) return;
-        ViLuongBridgePlugin inst = getLiveBridgeInstance();
-        if (inst == null) return;
-        try {
-            AiForegroundService.loadConfig(context);
-            JSObject data = new JSObject();
-            data.put("assistantEnabled", AiForegroundService.isBackgroundAssistantToggleActive());
-            data.put("notificationReaderEnabled", NotificationReaderService.isReaderEnabled(context));
-            data.put("notificationAccessGranted", NotificationReaderService.isNotificationAccessGranted(context));
-            data.put("reason", reason != null ? reason : "state_changed");
-            data.put("timestamp", System.currentTimeMillis());
-            inst.notifyListeners("quickSettingsFeatureStateChanged", data, true);
-        } catch (Throwable ignored) { }
     }
 
     @PluginMethod
@@ -913,11 +877,8 @@ public class ViLuongBridgePlugin extends Plugin {
         } else {
             AiForegroundService.syncWakePauseFromSavedState();
         }
-        AiForegroundService.reconcileBackgroundService(getContext(), "assistant_config_updated");
         QuickAssistantTileService.requestTileSync(getContext());
-        NotificationReaderTileService.requestTileSync(getContext());
         emitAssistantBackgroundStateChanged(getContext(), "config_updated");
-        emitQuickSettingsFeatureStateChanged(getContext(), "config_updated");
 
         JSObject ret = new JSObject();
         ret.put("ok", true);
@@ -993,76 +954,6 @@ public class ViLuongBridgePlugin extends Plugin {
         ret.put("enabled", AiForegroundService.pocketDetectionEnabled);
         ret.put("inPocket", AiForegroundService.inPocketPaused);
         call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void startNativeMusicPlayback(PluginCall call) {
-        String tracksJson = call.getString("tracksJson", "[]");
-        int startIndex = call.getInt("startIndex", 0);
-        int volume = call.getInt("volume", 100);
-        try {
-            Context app = getContext().getApplicationContext();
-            Intent intent = new Intent(app, NativeMusicPlaybackService.class)
-                .setAction(NativeMusicPlaybackService.ACTION_START_QUEUE)
-                .putExtra(NativeMusicPlaybackService.EXTRA_QUEUE_JSON, tracksJson)
-                .putExtra(NativeMusicPlaybackService.EXTRA_START_INDEX, startIndex)
-                .putExtra(NativeMusicPlaybackService.EXTRA_VOLUME, volume);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent);
-            else app.startService(intent);
-            JSObject result = new JSObject();
-            result.put("ok", true);
-            result.put("service", "NativeMusicPlaybackService");
-            call.resolve(result);
-        } catch (Exception error) {
-            JSObject result = new JSObject();
-            result.put("ok", false);
-            result.put("error", error.getMessage() == null ? "Không khởi chạy được trình phát nhạc nền." : error.getMessage());
-            call.resolve(result);
-        }
-    }
-
-    @PluginMethod
-    public void controlNativeMusicPlayback(PluginCall call) {
-        String action = call.getString("action", "pause");
-        long positionMs = call.getLong("positionMs", 0L);
-        int volume = call.getInt("volume", 100);
-        boolean byUser = call.getBoolean("byUser", false);
-        String nativeAction;
-        switch (action) {
-            case "play": nativeAction = NativeMusicPlaybackService.ACTION_PLAY; break;
-            case "pause": nativeAction = NativeMusicPlaybackService.ACTION_PAUSE; break;
-            case "next": nativeAction = NativeMusicPlaybackService.ACTION_NEXT; break;
-            case "previous": nativeAction = NativeMusicPlaybackService.ACTION_PREVIOUS; break;
-            case "stop": nativeAction = NativeMusicPlaybackService.ACTION_STOP; break;
-            case "seek": nativeAction = NativeMusicPlaybackService.ACTION_SEEK; break;
-            case "volume": nativeAction = NativeMusicPlaybackService.ACTION_VOLUME; break;
-            default:
-                call.reject("Lệnh điều khiển nhạc nền không hợp lệ.");
-                return;
-        }
-        try {
-            Context app = getContext().getApplicationContext();
-            Intent intent = new Intent(app, NativeMusicPlaybackService.class)
-                .setAction(nativeAction)
-                .putExtra(NativeMusicPlaybackService.EXTRA_POSITION_MS, positionMs)
-                .putExtra(NativeMusicPlaybackService.EXTRA_VOLUME, volume)
-                .putExtra(NativeMusicPlaybackService.EXTRA_BY_USER, byUser);
-            app.startService(intent);
-            JSObject result = new JSObject();
-            result.put("ok", true);
-            call.resolve(result);
-        } catch (Exception error) {
-            JSObject result = new JSObject();
-            result.put("ok", false);
-            result.put("error", error.getMessage() == null ? "Không gửi được lệnh điều khiển nhạc." : error.getMessage());
-            call.resolve(result);
-        }
-    }
-
-    @PluginMethod
-    public void getNativeMusicPlaybackState(PluginCall call) {
-        JSObject result = JSObject.fromJSONObject(NativeMusicPlaybackService.getSnapshot(getContext()));
-        call.resolve(result);
     }
 
     @PluginMethod
@@ -1805,279 +1696,6 @@ public class ViLuongBridgePlugin extends Plugin {
         call.resolve(ret);
     }
 
-    /** Opens a focused Android settings screen. OEMs may hide individual panels,
-     * so every action falls back to the general Settings screen. */
-    @PluginMethod
-    public void openSystemSettings(PluginCall call) {
-        String screen = call.getString("screen", "general");
-        Intent intent;
-        switch (screen) {
-            case "wifi":
-                intent = Build.VERSION.SDK_INT >= 29
-                    ? new Intent(Settings.Panel.ACTION_WIFI)
-                    : new Intent(Settings.ACTION_WIFI_SETTINGS);
-                break;
-            case "bluetooth": intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS); break;
-            case "mobile_data": intent = new Intent(Settings.ACTION_DATA_ROAMING_SETTINGS); break;
-            case "hotspot": intent = new Intent("android.settings.TETHER_SETTINGS"); break;
-            case "airplane": intent = new Intent(Settings.ACTION_AIRPLANE_MODE_SETTINGS); break;
-            case "nfc": intent = new Intent(Settings.ACTION_NFC_SETTINGS); break;
-            case "location": intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS); break;
-            case "battery_saver": intent = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS); break;
-            case "dnd": intent = new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS); break;
-            case "display":
-            case "auto_rotate":
-            case "always_on_display":
-            case "night_mode":
-            case "auto_brightness": intent = new Intent(Settings.ACTION_DISPLAY_SETTINGS); break;
-            case "sound": intent = new Intent(Settings.ACTION_SOUND_SETTINGS); break;
-            case "battery": intent = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS); break;
-            case "apps": intent = new Intent(Settings.ACTION_APPLICATION_SETTINGS); break;
-            case "google_accounts": intent = new Intent(Settings.ACTION_SYNC_SETTINGS); break;
-            case "system_update": intent = new Intent("android.settings.SYSTEM_UPDATE_SETTINGS"); break;
-            case "general":
-            default: intent = new Intent(Settings.ACTION_SETTINGS); break;
-        }
-
-        boolean opened = false;
-        String error = null;
-        try {
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-            opened = true;
-        } catch (Exception firstError) {
-            error = firstError.getMessage();
-            try {
-                Intent fallback = new Intent(Settings.ACTION_SETTINGS);
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(fallback);
-                opened = true;
-            } catch (Exception fallbackError) {
-                error = fallbackError.getMessage() != null ? fallbackError.getMessage() : error;
-            }
-        }
-        JSObject ret = new JSObject();
-        ret.put("opened", opened);
-        if (error != null) ret.put("error", error);
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void getSystemVolume(PluginCall call) {
-        JSObject ret = new JSObject();
-        try {
-            AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-            if (audio == null) throw new IllegalStateException("AudioManager không khả dụng.");
-            String streamName = call.getString("stream", "media");
-            int stream;
-            switch (streamName) {
-                case "ring": stream = AudioManager.STREAM_RING; break;
-                case "notification": stream = AudioManager.STREAM_NOTIFICATION; break;
-                case "alarm": stream = AudioManager.STREAM_ALARM; break;
-                case "call": stream = AudioManager.STREAM_VOICE_CALL; break;
-                case "media":
-                default: stream = AudioManager.STREAM_MUSIC; break;
-            }
-            int max = Math.max(1, audio.getStreamMaxVolume(stream));
-            int current = audio.getStreamVolume(stream);
-            ret.put("ok", true);
-            ret.put("value", Math.round(current * 100f / max));
-            ret.put("index", current);
-            ret.put("max", max);
-        } catch (Exception e) {
-            ret.put("ok", false);
-            ret.put("error", e.getMessage() != null ? e.getMessage() : "Không đọc được âm lượng hệ thống.");
-        }
-        call.resolve(ret);
-    }
-
-    /** Set a hardware stream volume in percent without changing app TTS/media state. */
-    @PluginMethod
-    public void setSystemVolume(PluginCall call) {
-        JSObject ret = new JSObject();
-        try {
-            AudioManager audio = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-            if (audio == null) throw new IllegalStateException("AudioManager không khả dụng.");
-            String streamName = call.getString("stream", "media");
-            int stream;
-            switch (streamName) {
-                case "ring": stream = AudioManager.STREAM_RING; break;
-                case "notification": stream = AudioManager.STREAM_NOTIFICATION; break;
-                case "alarm": stream = AudioManager.STREAM_ALARM; break;
-                case "call": stream = AudioManager.STREAM_VOICE_CALL; break;
-                case "media":
-                default: stream = AudioManager.STREAM_MUSIC; break;
-            }
-            int max = Math.max(1, audio.getStreamMaxVolume(stream));
-            int requested = call.getInt("value", 50);
-            int target = Math.max(0, Math.min(max, Math.round(max * Math.max(0, Math.min(100, requested)) / 100f)));
-            audio.setStreamVolume(stream, target, 0);
-            int actual = audio.getStreamVolume(stream);
-            ret.put("ok", true);
-            ret.put("value", Math.round(actual * 100f / max));
-            ret.put("index", actual);
-            ret.put("max", max);
-        } catch (Exception e) {
-            ret.put("ok", false);
-            ret.put("error", e.getMessage() != null ? e.getMessage() : "Không đổi được âm lượng hệ thống.");
-        }
-        call.resolve(ret);
-    }
-
-    /** Delegates alarms/timers to the user's configured Clock app. */
-    @PluginMethod
-    public void setDeviceAlarm(PluginCall call) {
-        JSObject ret = new JSObject();
-        try {
-            int hour = call.getInt("hour", -1);
-            int minute = call.getInt("minute", 0);
-            if (hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-                throw new IllegalArgumentException("Giờ hoặc phút báo thức không hợp lệ.");
-            }
-            String message = call.getString("message", "Vĩ Lương Business");
-            int dayOffset = call.getInt("dayOffset", 0);
-            Intent intent = new Intent(AlarmClock.ACTION_SET_ALARM);
-            intent.putExtra(AlarmClock.EXTRA_HOUR, hour);
-            intent.putExtra(AlarmClock.EXTRA_MINUTES, minute);
-            String alarmMessage = message;
-            if (dayOffset == 1) {
-                // Calendar/DateFormat use the device timezone, including DST rules.
-                Calendar tomorrow = Calendar.getInstance();
-                tomorrow.add(Calendar.DAY_OF_YEAR, 1);
-                String localDate = new SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(tomorrow.getTime());
-                alarmMessage = "Ngày mai " + localDate + " - " + message;
-            }
-            intent.putExtra(AlarmClock.EXTRA_MESSAGE, alarmMessage);
-            // A one-off calendar date cannot be expressed by ACTION_SET_ALARM.
-            // For "tomorrow", show Clock UI so the user can confirm the date rather
-            // than silently creating a same-day alarm when the requested time is future.
-            intent.putExtra(AlarmClock.EXTRA_SKIP_UI, dayOffset != 1);
-            int weekday = call.getInt("weekday", 0);
-            if (weekday >= 1 && weekday <= 7) {
-                ArrayList<Integer> days = new ArrayList<>();
-                days.add(weekday);
-                intent.putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, days);
-            }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-            ret.put("ok", true);
-            ret.put("requested", true);
-            ret.put("dayOffset", dayOffset);
-            ret.put("dateSpecificSupported", false);
-        } catch (Exception e) {
-            ret.put("ok", false);
-            ret.put("requested", false);
-            ret.put("error", e.getMessage() != null ? e.getMessage() : "Không mở được ứng dụng Đồng hồ để đặt báo thức.");
-            try {
-                Intent fallback = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(fallback);
-                ret.put("fallbackOpened", true);
-            } catch (Exception fallbackError) {
-                ret.put("fallbackOpened", false);
-            }
-        }
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void setDeviceTimer(PluginCall call) {
-        JSObject ret = new JSObject();
-        try {
-            int seconds = call.getInt("seconds", 0);
-            if (seconds < 1 || seconds > 86400) {
-                throw new IllegalArgumentException("Hẹn giờ phải từ 1 giây đến 24 giờ.");
-            }
-            Intent intent = new Intent(AlarmClock.ACTION_SET_TIMER);
-            intent.putExtra(AlarmClock.EXTRA_LENGTH, seconds);
-            intent.putExtra(AlarmClock.EXTRA_MESSAGE, call.getString("message", "Vĩ Lương Business"));
-            intent.putExtra(AlarmClock.EXTRA_SKIP_UI, true);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-            ret.put("ok", true);
-            ret.put("requested", true);
-        } catch (Exception e) {
-            ret.put("ok", false);
-            ret.put("requested", false);
-            ret.put("error", e.getMessage() != null ? e.getMessage() : "Không mở được Đồng hồ để hẹn giờ.");
-            try {
-                Intent fallback = new Intent(AlarmClock.ACTION_SHOW_TIMERS);
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(fallback);
-                ret.put("fallbackOpened", true);
-            } catch (Exception ignored) { ret.put("fallbackOpened", false); }
-        }
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void openClockScreen(PluginCall call) {
-        String screen = call.getString("screen", "alarms");
-        boolean opened = false;
-        try {
-            Intent intent;
-            if ("timers".equals(screen)) {
-                intent = new Intent(AlarmClock.ACTION_SHOW_TIMERS);
-            } else if ("stopwatch".equals(screen)) {
-                intent = new Intent("android.intent.action.SHOW_STOPWATCH");
-            } else {
-                intent = new Intent(AlarmClock.ACTION_SHOW_ALARMS);
-            }
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-            opened = true;
-        } catch (Exception e) {
-            try {
-                Intent fallback = getContext().getPackageManager().getLaunchIntentForPackage("com.google.android.deskclock");
-                if (fallback != null) {
-                    fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    getContext().startActivity(fallback);
-                    opened = true;
-                }
-            } catch (Exception ignored) { }
-        }
-        JSObject ret = new JSObject();
-        ret.put("opened", opened);
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void getWifiStatus(PluginCall call) {
-        JSObject ret = new JSObject();
-        try {
-            WifiManager wifi = (WifiManager) getContext().getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            if (wifi == null) throw new IllegalStateException("Wi-Fi service không khả dụng.");
-            int state = wifi.getWifiState();
-            ret.put("supported", true);
-            ret.put("enabled", state == WifiManager.WIFI_STATE_ENABLED || state == WifiManager.WIFI_STATE_ENABLING);
-            ret.put("state", state);
-        } catch (Exception e) {
-            ret.put("supported", false);
-            ret.put("enabled", false);
-            ret.put("error", e.getMessage() != null ? e.getMessage() : "Không đọc được trạng thái Wi-Fi.");
-        }
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void openHomeScreen(PluginCall call) {
-        boolean opened = false;
-        String error = null;
-        try {
-            Intent intent = new Intent(Intent.ACTION_MAIN);
-            intent.addCategory(Intent.CATEGORY_HOME);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
-            opened = true;
-        } catch (Exception e) {
-            error = e.getMessage();
-        }
-        JSObject ret = new JSObject();
-        ret.put("opened", opened);
-        if (error != null) ret.put("error", error);
-        call.resolve(ret);
-    }
-
     @PluginMethod
     public void openWifiPanel(PluginCall call) {
         boolean opened = false;
@@ -2104,26 +1722,14 @@ public class ViLuongBridgePlugin extends Plugin {
     @PluginMethod
     public void openBluetoothSettings(PluginCall call) {
         boolean opened = false;
-        String error = null;
         try {
             Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             getContext().startActivity(intent);
             opened = true;
-        } catch (Exception firstError) {
-            error = firstError.getMessage();
-            try {
-                Intent fallback = new Intent(Settings.ACTION_SETTINGS);
-                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                getContext().startActivity(fallback);
-                opened = true;
-            } catch (Exception fallbackError) {
-                error = fallbackError.getMessage() != null ? fallbackError.getMessage() : error;
-            }
-        }
+        } catch (Exception ignored) { }
         JSObject ret = new JSObject();
         ret.put("opened", opened);
-        if (error != null) ret.put("error", error);
         call.resolve(ret);
     }
 
@@ -2214,39 +1820,12 @@ public class ViLuongBridgePlugin extends Plugin {
 
     @PluginMethod
     public void openZaloChat(PluginCall call) {
-        String rawPhone = call.getString("phone", "");
-        String digits = rawPhone == null ? "" : rawPhone.replaceAll("\\D", "");
-        if (digits.startsWith("84") && digits.length() >= 11) {
-            digits = "0" + digits.substring(2);
-        }
-        if (digits.length() == 9) digits = "0" + digits;
+        String phone = call.getString("phone", "");
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://zalo.me/" + phone));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
         JSObject ret = new JSObject();
-        if (digits.length() < 10) {
-            ret.put("opened", false);
-            ret.put("error", "Số điện thoại không hợp lệ.");
-            call.resolve(ret);
-            return;
-        }
-
-        Uri chatUri = Uri.parse("https://zalo.me/" + digits);
-        try {
-            // Ưu tiên mở trực tiếp Zalo, không đi qua WebView của ứng dụng.
-            Intent zaloIntent = new Intent(Intent.ACTION_VIEW, chatUri);
-            zaloIntent.setPackage("com.zing.zalo");
-            zaloIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(zaloIntent);
-            ret.put("opened", true);
-            ret.put("target", "zalo");
-        } catch (android.content.ActivityNotFoundException | SecurityException appUnavailable) {
-            // JavaScript sẽ mở URL bằng Android Browser/Custom Tabs.
-            ret.put("opened", false);
-            ret.put("target", "external");
-            ret.put("error", appUnavailable.getMessage() == null ? "Không mở được ứng dụng Zalo." : appUnavailable.getMessage());
-        } catch (Exception error) {
-            ret.put("opened", false);
-            ret.put("target", "external");
-            ret.put("error", error.getMessage() == null ? "Android từ chối mở Zalo." : error.getMessage());
-        }
+        ret.put("opened", true);
         call.resolve(ret);
     }
 
@@ -2540,27 +2119,6 @@ public class ViLuongBridgePlugin extends Plugin {
             ret.put("enabled", AiForegroundService.isBackgroundAssistantToggleActive());
             call.resolve(ret);
         }
-    }
-
-    @PluginMethod
-    public void setNotificationReaderEnabled(PluginCall call) {
-        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", true));
-        NotificationReaderService.setReaderEnabled(getContext(), enabled, "app_notification_reader_toggle");
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        ret.put("enabled", NotificationReaderService.isReaderEnabled(getContext()));
-        ret.put("assistantEnabled", AiForegroundService.isBackgroundAssistantToggleActive());
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void getQuickSettingsFeatureStates(PluginCall call) {
-        AiForegroundService.loadConfig(getContext());
-        JSObject ret = new JSObject();
-        ret.put("assistantEnabled", AiForegroundService.isBackgroundAssistantToggleActive());
-        ret.put("notificationReaderEnabled", NotificationReaderService.isReaderEnabled(getContext()));
-        ret.put("notificationAccessGranted", NotificationReaderService.isNotificationAccessGranted(getContext()));
-        call.resolve(ret);
     }
 
     @PluginMethod
@@ -3150,56 +2708,6 @@ public class ViLuongBridgePlugin extends Plugin {
                 call.resolve(ret);
             }
         });
-    }
-
-    @PluginMethod
-    public void downloadDirectMediaUrl(PluginCall call) {
-        String rawUrl = call.getString("url", "").trim();
-        String requestedName = call.getString("fileName", "media-download").trim();
-        JSObject ret = new JSObject();
-        try {
-            Uri uri = Uri.parse(rawUrl);
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(java.util.Locale.ROOT);
-            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(java.util.Locale.ROOT);
-            String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(java.util.Locale.ROOT);
-            if (!("https".equals(scheme) || "http".equals(scheme)) || rawUrl.length() > 4096) {
-                ret.put("started", false); ret.put("error", "URL tải không hợp lệ hoặc không an toàn."); call.resolve(ret); return;
-            }
-            String lowerUrl = rawUrl.toLowerCase(java.util.Locale.ROOT);
-            if (host.contains("youtube.com") || host.contains("youtu.be") || host.contains("googlevideo.com")
-                || path.endsWith(".m3u8") || path.endsWith(".mpd") || path.endsWith(".ism") || path.endsWith(".m4s")
-                || lowerUrl.contains("widevine") || lowerUrl.contains("playready") || lowerUrl.contains("fairplay")
-                || lowerUrl.contains("drm") || lowerUrl.contains("/license")) {
-                ret.put("started", false); ret.put("error", "Nguồn là nền tảng/luồng phát được bảo vệ hoặc streaming phân mảnh; ứng dụng không tải hay ghép luồng này."); call.resolve(ret); return;
-            }
-            boolean directMedia = path.matches(".*\\.(mp4|webm|mov|mp3|m4a|aac|wav|ogg|jpg|jpeg|png|webp|gif|avif)$");
-            if (!directMedia) {
-                ret.put("started", false); ret.put("error", "Chỉ hỗ trợ URL tệp media trực tiếp (video/nhạc/hình ảnh). Không tải trang HTML hoặc cache tạm."); call.resolve(ret); return;
-            }
-            Context context = getContext();
-            DownloadManager manager = (DownloadManager) context.getSystemService(Context.DOWNLOAD_SERVICE);
-            if (manager == null) throw new IllegalStateException("Android DownloadManager không khả dụng.");
-            DownloadManager.Request request = new DownloadManager.Request(uri);
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            request.setAllowedOverMetered(true);
-            request.setAllowedOverRoaming(false);
-            String cookie = CookieManager.getInstance().getCookie(rawUrl);
-            if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
-            String userAgent = System.getProperty("http.agent");
-            if (userAgent != null && !userAgent.isEmpty()) request.addRequestHeader("User-Agent", userAgent);
-            request.addRequestHeader("Referer", uri.getScheme() + "://" + uri.getAuthority() + "/");
-            String safeName = requestedName.replaceAll("[^A-Za-z0-9._-]", "_");
-            if (safeName.isEmpty()) safeName = "media-download" + path.substring(path.lastIndexOf('.'));
-            request.setTitle(safeName);
-            request.setDescription("Đang tải media về thư mục Download/ViLuongAI");
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "ViLuongAI/" + safeName);
-            long downloadId = manager.enqueue(request);
-            ret.put("started", true); ret.put("downloadId", downloadId); ret.put("fileName", safeName);
-            call.resolve(ret);
-        } catch (Exception error) {
-            ret.put("started", false); ret.put("error", error.getMessage() != null ? error.getMessage() : "Không thể bắt đầu tải media.");
-            call.resolve(ret);
-        }
     }
 
     @PluginMethod
@@ -3846,44 +3354,31 @@ public class ViLuongBridgePlugin extends Plugin {
             try {
                 android.app.StatusBarManager sbm = getContext().getSystemService(android.app.StatusBarManager.class);
                 if (sbm != null) {
-                    android.graphics.drawable.Icon assistantIcon = android.graphics.drawable.Icon.createWithResource(
-                        getContext(), android.R.drawable.ic_btn_speak_now
+                    ComponentName tileComponent = new ComponentName(getContext(), QuickAssistantTileService.class);
+                    android.graphics.drawable.Icon tileIcon = android.graphics.drawable.Icon.createWithResource(
+                        getContext(),
+                        android.R.drawable.ic_btn_speak_now
                     );
-                    android.graphics.drawable.Icon notificationIcon = android.graphics.drawable.Icon.createWithResource(
-                        getContext(), R.drawable.ic_tile_notification
-                    );
-                    String appName = getContext().getString(R.string.app_name);
-                    ComponentName assistantTile = new ComponentName(getContext(), QuickAssistantTileService.class);
-                    ComponentName notificationTile = new ComponentName(getContext(), NotificationReaderTileService.class);
                     sbm.requestAddTileService(
-                        assistantTile, appName, assistantIcon, getContext().getMainExecutor(), assistantResult -> {
-                            try {
-                                sbm.requestAddTileService(
-                                    notificationTile, appName, notificationIcon, getContext().getMainExecutor(), notificationResult -> {
-                                        JSObject ret = new JSObject();
-                                        ret.put("requested", true);
-                                        ret.put("assistantResult", assistantResult);
-                                        ret.put("notificationResult", notificationResult);
-                                        ret.put("message", "Đã gửi yêu cầu thêm cả hai ô OK Trợ lý AI và Đọc thông báo. Nếu ROM không hiện hộp xác nhận thứ hai, mở Sửa Quick Settings và kéo cả hai ô vào khu vực đang dùng.");
-                                        call.resolve(ret);
-                                    }
-                                );
-                            } catch (Exception secondError) {
-                                JSObject ret = new JSObject();
-                                ret.put("requested", true);
-                                ret.put("assistantResult", assistantResult);
-                                ret.put("message", "Đã yêu cầu thêm OK Trợ lý AI. Vui lòng kéo thêm ô Đọc thông báo trong danh sách ô của ứng dụng.");
-                                call.resolve(ret);
-                            }
+                        tileComponent,
+                        getContext().getString(R.string.quick_tile_label),
+                        tileIcon,
+                        getContext().getMainExecutor(),
+                        resultCode -> {
+                            JSObject ret = new JSObject();
+                            ret.put("requested", true);
+                            ret.put("message", "Đã gửi yêu cầu ghim ô OK Trợ lý AI vào thanh Quick Settings Android.");
+                            call.resolve(ret);
                         }
                     );
                     return;
                 }
-            } catch (Exception ignored) { }
+            } catch (Exception ignored) {
+            }
         }
         JSObject ret = new JSObject();
         ret.put("requested", false);
-        ret.put("message", "Kéo Quick Settings từ trên xuống, chọn Sửa và thêm cả OK Trợ lý AI cùng Đọc thông báo trong nhóm VĨ LƯƠNG Ai BUSINESS.");
+        ret.put("message", "Anh kéo thanh thông báo Android từ trên xuống, bấm Sửa (cây bút) và kéo ô OK Trợ lý AI lên nhé.");
         call.resolve(ret);
     }
 
@@ -5103,65 +4598,6 @@ public class ViLuongBridgePlugin extends Plugin {
     }
 
     @PluginMethod
-    public void setMediaFullscreenActive(PluginCall call) {
-        boolean active = Boolean.TRUE.equals(call.getBoolean("active", false));
-        FloatingBubbleService.setHiddenForMediaFullscreen(active);
-        JSObject ret = new JSObject(); ret.put("ok", true); ret.put("active", active); call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void getVideoScreenBrightness(PluginCall call) {
-        Activity activity = getActivity();
-        JSObject ret = new JSObject();
-        if (activity instanceof MainActivity) {
-            ret.put("ok", true);
-            ret.put("value", ((MainActivity) activity).getVideoScreenBrightnessPercent());
-        } else { ret.put("ok", false); ret.put("value", 100); }
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void setVideoOrientation(PluginCall call) {
-        String mode = call.getString("mode", "auto");
-        Activity activity = getActivity();
-        JSObject ret = new JSObject();
-        if (activity instanceof MainActivity) {
-            ((MainActivity) activity).setVideoOrientationMode(mode);
-            ret.put("ok", true);
-            ret.put("mode", "landscape".equalsIgnoreCase(mode) ? "landscape" : "auto");
-        } else {
-            ret.put("ok", false);
-            ret.put("error", "MainActivity không khả dụng.");
-        }
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void setVideoScreenBrightness(PluginCall call) {
-        int value = call.getInt("value", -1);
-        Activity activity = getActivity();
-        JSObject ret = new JSObject();
-        if (activity instanceof MainActivity) {
-            if (value < 0) ((MainActivity) activity).restoreVideoScreenBrightness();
-            else ((MainActivity) activity).setVideoScreenBrightnessPercent(value);
-            ret.put("ok", true);
-        } else { ret.put("ok", false); ret.put("error", "MainActivity không khả dụng."); }
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void setImmersiveVideoMode(PluginCall call) {
-        boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
-        Activity activity = getActivity();
-        if (activity instanceof MainActivity) {
-            ((MainActivity) activity).setImmersiveVideoMode(enabled);
-            JSObject ret = new JSObject(); ret.put("ok", true); ret.put("enabled", enabled); call.resolve(ret);
-        } else {
-            JSObject ret = new JSObject(); ret.put("ok", false); ret.put("error", "MainActivity không khả dụng."); call.resolve(ret);
-        }
-    }
-
-    @PluginMethod
     public void openEmbeddedBrowser(PluginCall call) {
         String url = call.getString("url", "");
         int x = call.getInt("x", 0);
@@ -5235,47 +4671,6 @@ public class ViLuongBridgePlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("opened", opened);
         call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void syncWeatherWidgetApiKey(PluginCall call) {
-        String key = call.getString("apiKey", "").trim();
-        WidgetSecretStore.save(getContext(), key);
-        WeatherCalendarWidgetProvider.refreshAll(getContext());
-        WeatherCalendarWidgetProvider.refreshWeather(getContext());
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void getWeatherWidgetStyle(PluginCall call) {
-        int style = getContext().getSharedPreferences("vl_weather_calendar_widget", Context.MODE_PRIVATE).getInt("style", 0);
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        ret.put("style", Math.max(0, Math.min(4, style)));
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void setWeatherWidgetStyle(PluginCall call) {
-        int style = Math.max(0, Math.min(4, call.getInt("style", 0)));
-        int widgetCount = WeatherCalendarWidgetProvider.setStyle(getContext(), style);
-        JSObject ret = new JSObject();
-        ret.put("ok", true);
-        ret.put("style", style);
-        ret.put("widgetCount", widgetCount);
-        call.resolve(ret);
-    }
-
-    @PluginMethod
-    public void syncWeatherWidgetReminder(PluginCall call) {
-        String text = call.getString("text", "Nhắc nợ · Lịch giao hàng");
-        if (text == null || text.trim().isEmpty()) text = "Nhắc nợ · Lịch giao hàng";
-        if (text.length() > 90) text = text.substring(0, 87) + "…";
-        getContext().getSharedPreferences("vl_weather_calendar_widget", Context.MODE_PRIVATE).edit().putString("reminder", text).apply();
-        WeatherCalendarWidgetProvider.refreshAll(getContext());
-        JSObject ret = new JSObject(); ret.put("ok", true); call.resolve(ret);
     }
 
     @PluginMethod

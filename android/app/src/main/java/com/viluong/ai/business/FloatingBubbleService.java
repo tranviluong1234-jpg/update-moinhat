@@ -12,8 +12,6 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
-import android.content.BroadcastReceiver;
-import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -24,8 +22,6 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.Path;
-import android.graphics.RadialGradient;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -36,7 +32,6 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.SpeechRecognizer;
 import android.text.TextUtils;
@@ -126,7 +121,6 @@ public class FloatingBubbleService extends Service {
     private static volatile BubbleState currentState = BubbleState.IDLE;
     private static volatile String currentCaption = "";
     private static volatile boolean overlayAttached = false;
-    private static volatile boolean hiddenForMediaFullscreen = false;
     private static volatile boolean sessionAcknowledgedByJs = false;
     private static volatile boolean nativeOwnedSpeechForSession = false;
 
@@ -136,12 +130,10 @@ public class FloatingBubbleService extends Service {
     private LinearLayout rootLayout;
     private LiquidGlassBubbleView orbView;
     private TextView captionView;
-    private TextView stopListeningView;
     // Drag-to-hide overlay shown while the floating bubble is dragged near the bottom edge.
     private TextView trashDropTarget;
     private boolean trashDropTargetAttached = false;
     private ValueAnimator hideAnimator;
-    private BroadcastReceiver screenPowerReceiver;
 
     private Runnable silenceTimeoutRunnable;
     private Runnable processingWatchdogRunnable;
@@ -168,22 +160,6 @@ public class FloatingBubbleService extends Service {
 
     public static boolean isOverlayVisible() {
         return overlayAttached && activeService != null;
-    }
-
-    public static void setHiddenForMediaFullscreen(boolean hidden) {
-        hiddenForMediaFullscreen = hidden;
-        FloatingBubbleService service = activeService;
-        if (service == null || service.mainHandler == null) return;
-        service.mainHandler.post(() -> {
-            try {
-                if (service.rootLayout != null) {
-                    service.rootLayout.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
-                }
-                if (service.trashDropTarget != null) {
-                    service.trashDropTarget.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
-                }
-            } catch (Throwable ignored) { }
-        });
     }
 
     public static long getCurrentSessionId() {
@@ -376,30 +352,6 @@ public class FloatingBubbleService extends Service {
             windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         } catch (Exception ignored) {
         }
-        screenPowerReceiver = new BroadcastReceiver() {
-            @Override public void onReceive(Context context, Intent intent) {
-                if (intent == null) return;
-                String action = intent.getAction();
-                if (Intent.ACTION_SCREEN_OFF.equals(action)) {
-                    if (orbView != null) orbView.stopAnimationLoop();
-                } else if (Intent.ACTION_SCREEN_ON.equals(action)) {
-                    if (overlayAttached && orbView != null) orbView.startAnimationLoop();
-                }
-            }
-        };
-        try {
-            IntentFilter powerFilter = new IntentFilter();
-            powerFilter.addAction(Intent.ACTION_SCREEN_OFF);
-            powerFilter.addAction(Intent.ACTION_SCREEN_ON);
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(screenPowerReceiver, powerFilter, Context.RECEIVER_NOT_EXPORTED);
-            } else {
-                registerReceiver(screenPowerReceiver, powerFilter);
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Could not register screen power receiver: " + e.getMessage());
-            screenPowerReceiver = null;
-        }
     }
 
     @Override
@@ -440,14 +392,6 @@ public class FloatingBubbleService extends Service {
 
     @Override
     public void onDestroy() {
-        if (hideAnimator != null) {
-            try { hideAnimator.cancel(); } catch (Exception ignored) { }
-            hideAnimator = null;
-        }
-        if (screenPowerReceiver != null) {
-            try { unregisterReceiver(screenPowerReceiver); } catch (Exception ignored) { }
-            screenPowerReceiver = null;
-        }
         cancelAllSessionTimersOnMain();
         cancelResumeWakeTimerOnMain();
         AudioCoordinator.getInstance(this).stopBackgroundCommandRecognition();
@@ -456,7 +400,6 @@ public class FloatingBubbleService extends Service {
         currentState = BubbleState.IDLE;
         currentCaption = "";
         overlayAttached = false;
-        ViLuongBridgePlugin.emitFloatingBubbleState(0L, "idle", "");
         activeService = null;
         AiForegroundService.syncWakePauseFromSavedState();
         super.onDestroy();
@@ -978,6 +921,8 @@ public class FloatingBubbleService extends Service {
         sessionAcknowledgedByJs = false;
         nativeOwnedSpeechForSession = false;
 
+        ViLuongBridgePlugin.emitFloatingBubbleState(closingSessionId, "idle", "");
+
         if (rootLayout != null && overlayAttached) {
             if (hideAnimator != null) {
                 hideAnimator.cancel();
@@ -1000,16 +945,12 @@ public class FloatingBubbleService extends Service {
                     // Only remove if no newer wake session started during the 220ms fade-out
                     if (currentSessionId == 0L && rootLayout == target) {
                         removeOverlayImmediatelyOnMain();
-                        // Tell WebView only after the native window is gone; otherwise its
-                        // React bubble appears during the native fade and both overlap.
-                        ViLuongBridgePlugin.emitFloatingBubbleState(closingSessionId, "idle", "");
                     }
                 }
             });
             hideAnimator.start();
         } else {
             removeOverlayImmediatelyOnMain();
-            ViLuongBridgePlugin.emitFloatingBubbleState(closingSessionId, "idle", "");
         }
 
         if (resumeWakeListener) {
@@ -1032,9 +973,6 @@ public class FloatingBubbleService extends Service {
         currentCaption = caption != null ? caption : "";
         if (orbView != null) {
             orbView.setBubbleState(state);
-        }
-        if (stopListeningView != null) {
-            stopListeningView.setVisibility(state == BubbleState.LISTENING ? View.VISIBLE : View.GONE);
         }
         if (captionView != null) {
             if (currentCaption.isEmpty()) {
@@ -1067,27 +1005,7 @@ public class FloatingBubbleService extends Service {
             } catch (Exception ignored) {
             }
         }
-        String eventState = state == BubbleState.IDLE && overlayAttached
-            ? "standby"
-            : state.name().toLowerCase(Locale.ROOT);
-        ViLuongBridgePlugin.emitFloatingBubbleState(currentSessionId, eventState, currentCaption);
-    }
-
-    /**
-     * Stops only the current command-capture window. The one native orb remains
-     * visible in standby so the user can still close it or wait for the next wake word.
-     */
-    private void stopListeningKeepBubbleOnMain() {
-        if (currentState != BubbleState.LISTENING) return;
-        cancelAllSessionTimersOnMain();
-        AudioCoordinator.getInstance(this).stopBackgroundCommandRecognition();
-        currentSessionId = 0L;
-        currentState = BubbleState.IDLE;
-        speechDetectedInSession = false;
-        sessionAcknowledgedByJs = false;
-        nativeOwnedSpeechForSession = false;
-        applyVisualStateOnMain(BubbleState.IDLE, "Đang chờ OK Trợ lý");
-        scheduleResumeWakeOnMain();
+        ViLuongBridgePlugin.emitFloatingBubbleState(currentSessionId, state.name().toLowerCase(Locale.ROOT), currentCaption);
     }
 
     // -------------------------------------------------------------------------
@@ -1114,7 +1032,7 @@ public class FloatingBubbleService extends Service {
         root.setClipToPadding(false);
         root.setPadding(dp(4), dp(4), dp(4), dp(4));
 
-        int orbContainerSize = dp(100);
+        int orbContainerSize = dp(82);
         FrameLayout orbWrapper = new FrameLayout(this);
         orbWrapper.setClipChildren(false);
         orbWrapper.setClipToPadding(false);
@@ -1132,7 +1050,6 @@ public class FloatingBubbleService extends Service {
 
         TextView closeBtn = new TextView(this);
         closeBtn.setText("×");
-        closeBtn.setContentDescription("Đóng bong bóng Trợ lý");
         closeBtn.setTextColor(Color.WHITE);
         closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         closeBtn.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1158,10 +1075,9 @@ public class FloatingBubbleService extends Service {
         caption.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
         caption.setMaxLines(2);
         caption.setEllipsize(TextUtils.TruncateAt.END);
-        caption.setMaxWidth(dp(160));
+        caption.setMaxWidth(dp(200));
         caption.setPadding(dp(12), dp(8), dp(12), dp(8));
         caption.setElevation(dp(6));
-        caption.setContentDescription("Mở tab Trợ lý");
         caption.setOnClickListener(v -> {
             // Tapping the caption pill opens the main assistant UI smoothly
             try {
@@ -1180,27 +1096,6 @@ public class FloatingBubbleService extends Service {
         );
         capLp.leftMargin = dp(6);
         root.addView(caption, capLp);
-
-        TextView stopListeningBtn = new TextView(this);
-        stopListeningBtn.setText("Dừng nghe");
-        stopListeningBtn.setTextColor(Color.WHITE);
-        stopListeningBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
-        stopListeningBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        stopListeningBtn.setGravity(Gravity.CENTER);
-        stopListeningBtn.setPadding(dp(7), dp(7), dp(7), dp(7));
-        GradientDrawable stopBg = new GradientDrawable();
-        stopBg.setShape(GradientDrawable.RECTANGLE);
-        stopBg.setCornerRadius(dp(18));
-        stopBg.setColor(Color.argb(225, 88, 28, 135));
-        stopBg.setStroke(dp(1), Color.argb(235, 216, 180, 254));
-        stopListeningBtn.setBackground(stopBg);
-        stopListeningBtn.setContentDescription("Dừng nghe trợ lý");
-        stopListeningBtn.setVisibility(View.GONE);
-        stopListeningBtn.setOnClickListener(v -> stopListeningKeepBubbleOnMain());
-        LinearLayout.LayoutParams stopLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, dp(34));
-        stopLp.leftMargin = dp(5);
-        root.addView(stopListeningBtn, stopLp);
 
         int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -1277,13 +1172,9 @@ public class FloatingBubbleService extends Service {
                                 .putInt(KEY_POS_Y, params.y)
                                 .apply();
                         } else {
-                            // The one orb is also the visible Dừng nghe control while a command is active.
-                            if (currentState == BubbleState.LISTENING) {
-                                stopListeningKeepBubbleOnMain();
-                            } else {
-                                long nextSid = sessionCounter.incrementAndGet();
-                                beginWakeSessionOnMain(nextSid, "", isDeviceLocked(), "bubble_tap", true);
-                            }
+                            // Single tap starts a fresh active listening session
+                            long nextSid = sessionCounter.incrementAndGet();
+                            beginWakeSessionOnMain(nextSid, "", isDeviceLocked(), "bubble_tap", true);
                         }
                         return true;
                     case MotionEvent.ACTION_CANCEL:
@@ -1296,7 +1187,6 @@ public class FloatingBubbleService extends Service {
         });
 
         try {
-            root.setVisibility(hiddenForMediaFullscreen ? View.INVISIBLE : View.VISIBLE);
             root.setAlpha(0f);
             root.setScaleX(0.35f);
             root.setScaleY(0.35f);
@@ -1304,7 +1194,6 @@ public class FloatingBubbleService extends Service {
             rootLayout = root;
             orbView = orb;
             captionView = caption;
-            stopListeningView = stopListeningBtn;
             layoutParams = params;
             overlayAttached = true;
             orb.startAnimationLoop();
@@ -1321,7 +1210,6 @@ public class FloatingBubbleService extends Service {
             rootLayout = null;
             orbView = null;
             captionView = null;
-            stopListeningView = null;
             layoutParams = null;
             overlayAttached = false;
         }
@@ -1373,7 +1261,6 @@ public class FloatingBubbleService extends Service {
         rootLayout = null;
         orbView = null;
         captionView = null;
-        stopListeningView = null;
         layoutParams = null;
         overlayAttached = false;
     }
@@ -1462,81 +1349,50 @@ public class FloatingBubbleService extends Service {
 
     private static final class LiquidGlassBubbleView extends View {
         private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint spherePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint corePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint auroraPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint specularPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint highlightPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint pedestalPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint pedestalRimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint orbitPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint notePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint lightningPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint logoPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        private final Bitmap logoBitmap;
-        private final RectF sphereRect = new RectF();
-        private final RectF pedestalRect = new RectF();
-        private final RectF highlightRect = new RectF();
-        private final Path lightningPath = new Path();
-        private final Path sphereClipPath = new Path();
-        private final int[] rainbow = new int[] {
-            Color.rgb(255, 70, 115), Color.rgb(255, 147, 54), Color.rgb(255, 220, 65),
-            Color.rgb(85, 235, 125), Color.rgb(40, 220, 235), Color.rgb(65, 135, 255),
-            Color.rgb(190, 105, 255)
-        };
+        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint spinnerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint barPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint musicNotePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint imagePaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final Bitmap orbBitmap;
+        private final Matrix shaderMatrix = new Matrix();
+        private final RectF arcRect = new RectF();
+        private final RectF specRect = new RectF();
+
         private ValueAnimator loopAnimator;
         private float phase = 0f;
         private float targetLevel = 0f;
         private float smoothLevel = 0f;
         private BubbleState state = BubbleState.IDLE;
-        private long entranceAtMs = SystemClock.uptimeMillis();
-        private long lastInvalidateAtMs = 0L;
-
-        private float dp(float value) {
-            return TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP,
-                value,
-                getResources().getDisplayMetrics()
-            );
-        }
 
         LiquidGlassBubbleView(Context context) {
             super(context);
             Bitmap loaded = null;
-            try (java.io.InputStream in = context.getAssets().open("viluong_assistant_mark.png")) {
+            try (java.io.InputStream in = context.getAssets().open("viluong_business_icon.png")) {
                 loaded = BitmapFactory.decodeStream(in);
-            } catch (Exception e) {
-                Log.w("FloatingBubbleService", "Assistant logo asset unavailable: " + e.getMessage());
-            }
-            logoBitmap = loaded;
-            setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            } catch (Exception ignored) { }
+            orbBitmap = loaded;
+            imagePaint.setFilterBitmap(true);
             rimPaint.setStyle(Paint.Style.STROKE);
-            rimPaint.setStrokeWidth(dp(1.8f));
-            rimPaint.setColor(Color.argb(235, 235, 248, 255));
-            pedestalRimPaint.setStyle(Paint.Style.STROKE);
-            pedestalRimPaint.setStrokeWidth(dp(1.5f));
-            pedestalRimPaint.setColor(Color.argb(225, 216, 180, 254));
-            orbitPaint.setStyle(Paint.Style.STROKE);
-            orbitPaint.setStrokeWidth(dp(1.35f));
-            orbitPaint.setStrokeCap(Paint.Cap.ROUND);
-            wavePaint.setStyle(Paint.Style.STROKE);
-            wavePaint.setStrokeCap(Paint.Cap.ROUND);
-            notePaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-            notePaint.setTextAlign(Paint.Align.CENTER);
-            lightningPaint.setStyle(Paint.Style.STROKE);
-            lightningPaint.setStrokeCap(Paint.Cap.ROUND);
-            lightningPaint.setStrokeJoin(Paint.Join.ROUND);
-            logoPaint.setFilterBitmap(true);
+            ringPaint.setStyle(Paint.Style.STROKE);
+            spinnerPaint.setStyle(Paint.Style.STROKE);
+            spinnerPaint.setStrokeCap(Paint.Cap.ROUND);
+            barPaint.setStyle(Paint.Style.FILL);
+            barPaint.setColor(Color.argb(242, 255, 255, 255));
+            musicNotePaint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+            musicNotePaint.setTextAlign(Paint.Align.CENTER);
+            musicNotePaint.setShadowLayer(dp(3), 0f, 0f, Color.CYAN);
         }
 
         void setBubbleState(BubbleState next) {
             this.state = next != null ? next : BubbleState.IDLE;
-            if (this.state != BubbleState.LISTENING) this.targetLevel = 0f;
-            if (loopAnimator != null) {
-                loopAnimator.setDuration((this.state == BubbleState.LISTENING || this.state == BubbleState.SPEAKING) ? 5200L : 8200L);
+            if (this.state != BubbleState.LISTENING) {
+                this.targetLevel = 0f;
             }
-            setContentDescription(this.state == BubbleState.LISTENING
-                ? "Trợ lý đang nghe. Chạm quả cầu để Dừng nghe."
-                : "Bong bóng Trợ lý Vĩ Lương. Chạm để nói lệnh.");
             invalidate();
         }
 
@@ -1546,21 +1402,14 @@ public class FloatingBubbleService extends Service {
 
         void startAnimationLoop() {
             if (loopAnimator != null && loopAnimator.isRunning()) return;
-            if (entranceAtMs <= 0L) entranceAtMs = SystemClock.uptimeMillis();
             loopAnimator = ValueAnimator.ofFloat(0f, (float) (Math.PI * 2.0));
-            loopAnimator.setDuration(state == BubbleState.LISTENING ? 5200L : 8200L);
+            loopAnimator.setDuration(2600L);
             loopAnimator.setRepeatCount(ValueAnimator.INFINITE);
             loopAnimator.setInterpolator(new LinearInterpolator());
             loopAnimator.addUpdateListener(anim -> {
                 phase = (float) anim.getAnimatedValue();
-                smoothLevel += (targetLevel - smoothLevel) * 0.22f;
-                long now = SystemClock.uptimeMillis();
-                // Cap active animation to ~30 FPS and idle/standby to ~18 FPS.
-                long minFrameIntervalMs = (state == BubbleState.LISTENING || state == BubbleState.SPEAKING) ? 33L : 56L;
-                if (now - lastInvalidateAtMs >= minFrameIntervalMs) {
-                    lastInvalidateAtMs = now;
-                    invalidate();
-                }
+                smoothLevel += (targetLevel - smoothLevel) * 0.28f;
+                invalidate();
             });
             loopAnimator.start();
         }
@@ -1573,202 +1422,173 @@ public class FloatingBubbleService extends Service {
         }
 
         @Override
-        protected void onAttachedToWindow() {
-            super.onAttachedToWindow();
-            entranceAtMs = SystemClock.uptimeMillis();
-            if (getDisplay() == null || getDisplay().getState() == android.view.Display.STATE_ON) startAnimationLoop();
-        }
-
-        @Override
-        protected void onDetachedFromWindow() {
-            stopAnimationLoop();
-            super.onDetachedFromWindow();
-        }
-
-        @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float w = getWidth(), h = getHeight();
-            if (w <= 0f || h <= 0f) return;
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) return;
+
+            if (orbBitmap != null) {
+                float pulse = state == BubbleState.LISTENING ? 1.0f + 0.018f * smoothLevel : 1.0f + 0.008f * (float) Math.sin(phase * 2f);
+                float dw = w * pulse;
+                float dh = h * pulse;
+                RectF imageRect = new RectF((w - dw) * 0.5f, (h - dh) * 0.5f, (w + dw) * 0.5f, (h + dh) * 0.5f);
+                canvas.drawBitmap(orbBitmap, null, imageRect, imagePaint);
+                float centerX = w * 0.5f;
+                float baseline = h * 0.73f;
+                int count = 9;
+                float barWidth = Math.max(1.8f, w * 0.025f);
+                float gap = w * 0.025f;
+                float total = count * barWidth + (count - 1) * gap;
+                float start = centerX - total * 0.5f;
+                for (int i = 0; i < count; i++) {
+                    float wave = 0.5f + 0.5f * (float) Math.sin(phase * (state == BubbleState.SPEAKING ? 5.2f : 3.8f) + i * 0.72f);
+                    float height = state == BubbleState.LISTENING ? h * (0.035f + 0.12f * wave + 0.08f * smoothLevel) : state == BubbleState.SPEAKING ? h * (0.04f + 0.16f * wave) : h * (0.035f + 0.06f * wave);
+                    int[] colors = new int[]{Color.rgb(66,133,244), Color.rgb(234,67,53), Color.rgb(251,188,5), Color.rgb(52,168,83)};
+                    barPaint.setColor(colors[i % colors.length]);
+                    canvas.drawRoundRect(start + i * (barWidth + gap), baseline - height, start + i * (barWidth + gap) + barWidth, baseline, barWidth, barWidth, barPaint);
+                }
+                // Small orbiting music notes give the assistant bubble a live audio identity.
+                float orbit = Math.min(w, h) * 0.39f;
+                float noteAlpha = 150f + 80f * (0.5f + 0.5f * (float) Math.sin(phase * 2.4f));
+                musicNotePaint.setColor(Color.argb((int) noteAlpha, 226, 232, 255));
+                musicNotePaint.setTextSize(Math.max(dp(12), w * 0.19f));
+                float noteOffset = (float) Math.sin(phase * 1.4f) * dp(2);
+                canvas.drawText("♪", w * 0.5f - orbit, h * 0.27f + noteOffset, musicNotePaint);
+                canvas.drawText("♫", w * 0.5f + orbit, h * 0.62f - noteOffset, musicNotePaint);
+                return;
+            }
             float cx = w * 0.5f;
-            float cy = h * 0.405f;
-            float r = Math.min(w * 0.345f, h * 0.345f);
-            boolean active = state == BubbleState.LISTENING || state == BubbleState.SPEAKING;
-            float idlePulse = 1f + 0.008f * (float) Math.sin(phase * 1.7f);
-            float listenPulse = 1f + (0.012f + smoothLevel * 0.018f) * (0.5f + 0.5f * (float) Math.sin(phase * 3f));
-            float radius = r * (state == BubbleState.LISTENING ? listenPulse : idlePulse);
+            float floatOffset = (float) Math.sin(phase) * (state == BubbleState.IDLE ? 2.2f : 1.1f);
+            float cy = h * 0.5f + floatOffset;
+            float baseRadius = Math.min(w, h) * 0.365f;
+            float pulse = 0f;
+            if (state == BubbleState.LISTENING) {
+                pulse = (0.04f + smoothLevel * 0.08f) * baseRadius * (0.7f + 0.3f * (float) Math.sin(phase * 3f));
+            } else if (state == BubbleState.SPEAKING) {
+                pulse = 0.055f * baseRadius * (float) Math.sin(phase * 4f);
+            } else if (state == BubbleState.THINKING) {
+                pulse = 0.03f * baseRadius * (float) Math.sin(phase * 2.5f);
+            }
+            float r = baseRadius + pulse;
 
-            // Purple circuit pedestal below the transparent crystal.
-            pedestalRect.set(cx - r * 1.08f, cy + r * 0.91f, cx + r * 1.08f, cy + r * 1.50f);
-            pedestalPaint.setShader(new LinearGradient(
-                0f, pedestalRect.top, 0f, pedestalRect.bottom,
-                new int[]{Color.argb(235, 211, 170, 255), Color.argb(245, 109, 47, 207), Color.argb(250, 21, 15, 65)},
-                new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
-            pedestalPaint.setShadowLayer(dp(7), 0f, dp(2), Color.argb(190, 147, 51, 234));
-            canvas.drawRoundRect(pedestalRect, dp(15), dp(15), pedestalPaint);
-            pedestalPaint.clearShadowLayer();
-            pedestalPaint.setShader(null);
-            canvas.drawOval(cx - r * 1.07f, cy + r * 0.82f, cx + r * 1.07f, cy + r * 1.10f, pedestalRimPaint);
-            canvas.drawOval(cx - r * 0.84f, cy + r * 0.99f, cx + r * 0.84f, cy + r * 1.19f, pedestalRimPaint);
-
-            // Soft electric aura and crystal glass body.
-            glowPaint.setShader(new RadialGradient(cx, cy, radius * 1.42f,
-                new int[]{Color.argb(active ? 100 : 62, 125, 211, 252), Color.argb(36, 168, 85, 247), Color.TRANSPARENT},
-                null, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, radius * 1.42f, glowPaint);
-            glowPaint.setShader(null);
-
-            // Back half of the rainbow music bars travels behind the sphere.
-            drawOrbitingWave(canvas, cx, cy, radius, false);
-
-            sphereRect.set(cx - radius, cy - radius, cx + radius, cy + radius);
-            spherePaint.setShader(new RadialGradient(cx - radius * 0.28f, cy - radius * 0.36f, radius * 1.55f,
-                new int[]{Color.argb(42, 255, 255, 255), Color.argb(23, 125, 211, 252), Color.argb(37, 91, 33, 182), Color.argb(15, 15, 23, 42)},
-                new float[]{0f, 0.42f, 0.78f, 1f}, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, radius, spherePaint);
-            spherePaint.setShader(null);
-            rimPaint.setStrokeWidth(dp(2.0f));
-            rimPaint.setShadowLayer(dp(4), 0f, 0f, Color.argb(180, 125, 211, 252));
-            canvas.drawCircle(cx, cy, radius - dp(1), rimPaint);
-            rimPaint.clearShadowLayer();
-            rimPaint.setStrokeWidth(dp(0.9f));
-            rimPaint.setColor(Color.argb(125, 255, 255, 255));
-            canvas.drawCircle(cx, cy, radius * 0.91f, rimPaint);
-            rimPaint.setColor(Color.argb(235, 235, 248, 255));
-
-            // Actual Vĩ Lương logo mark, clipped inside the glass ball.
-            if (logoBitmap != null && !logoBitmap.isRecycled()) {
-                canvas.save();
-                sphereClipPath.reset();
-                sphereClipPath.addCircle(cx, cy, radius * 0.79f, Path.Direction.CW);
-                canvas.clipPath(sphereClipPath);
-                RectF logoRect = new RectF(cx - radius * 0.73f, cy - radius * 0.72f, cx + radius * 0.73f, cy + radius * 0.51f);
-                logoPaint.setAlpha(246);
-                canvas.drawBitmap(logoBitmap, null, logoRect, logoPaint);
-                canvas.restore();
+            // 1. Expanding outer glass ripple rings (active on LISTENING & SPEAKING)
+            if (state == BubbleState.LISTENING || state == BubbleState.SPEAKING) {
+                int ringColor = state == BubbleState.SPEAKING
+                    ? Color.rgb(45, 212, 191)
+                    : Color.rgb(56, 189, 248);
+                for (int i = 0; i < 2; i++) {
+                    float t = ((phase / (float) (Math.PI * 2.0)) + i * 0.5f) % 1f;
+                    float ringRadius = r + t * (baseRadius * (0.34f + smoothLevel * 0.14f));
+                    int alpha = Math.round((1f - t) * (state == BubbleState.LISTENING ? 165 : 135));
+                    ringPaint.setColor(Color.argb(Math.max(0, alpha), Color.red(ringColor), Color.green(ringColor), Color.blue(ringColor)));
+                    ringPaint.setStrokeWidth(Math.max(2f, baseRadius * 0.08f * (1f - t * 0.5f)));
+                    canvas.drawCircle(cx, cy, ringRadius, ringPaint);
+                }
             }
 
-            // Rainbow audio ribbon/equalizer inside the lower glass hemisphere.
-            int innerBars = 15;
-            float totalWidth = radius * 1.52f;
-            float innerY = cy + radius * 0.43f;
-            float barW = Math.max(dp(1.2f), radius * 0.055f);
-            float gap = (totalWidth - innerBars * barW) / (innerBars - 1);
-            for (int i = 0; i < innerBars; i++) {
-                float wave = 0.5f + 0.5f * (float) Math.sin(phase * (state == BubbleState.SPEAKING ? 5.1f : 3.8f) + i * 0.82f);
-                float strength = state == BubbleState.LISTENING ? (0.12f + 0.42f * wave + 0.22f * smoothLevel)
-                    : state == BubbleState.SPEAKING ? (0.14f + 0.52f * wave) : (0.08f + 0.18f * wave);
-                float bh = radius * strength;
-                wavePaint.setColor(rainbow[i % rainbow.length]);
-                wavePaint.setStrokeWidth(barW);
-                wavePaint.setShadowLayer(dp(2), 0f, 0f, rainbow[i % rainbow.length]);
-                float x = cx - totalWidth * 0.5f + i * (barW + gap);
-                canvas.drawLine(x, innerY - bh * 0.5f, x, innerY + bh * 0.5f, wavePaint);
+            // 2. Soft ambient translucent halo
+            int haloColor = state == BubbleState.ERROR
+                ? Color.argb(95, 248, 113, 113)
+                : state == BubbleState.SPEAKING
+                    ? Color.argb(105, 45, 212, 191)
+                    : state == BubbleState.THINKING
+                        ? Color.argb(110, 139, 92, 246)
+                        : Color.argb(100, 56, 189, 248);
+            glowPaint.setColor(haloColor);
+            canvas.drawCircle(cx, cy, r * 1.14f, glowPaint);
+
+            // 3. Base Liquid Glass 3D sphere gradient (Blue -> Teal -> Violet)
+            int[] baseColors = state == BubbleState.ERROR
+                ? new int[]{Color.parseColor("#FB7185"), Color.parseColor("#E11D48"), Color.parseColor("#7C3AED")}
+                : new int[]{Color.parseColor("#38BDF8"), Color.parseColor("#2563EB"), Color.parseColor("#7C3AED")};
+            LinearGradient baseGrad = new LinearGradient(
+                cx - r, cy - r, cx + r, cy + r,
+                baseColors,
+                new float[]{0f, 0.52f, 1f},
+                Shader.TileMode.CLAMP
+            );
+            corePaint.setShader(baseGrad);
+            corePaint.setAlpha(238);
+            canvas.drawCircle(cx, cy, r, corePaint);
+
+            // 4. Rotating translucent aurora sheen inside the sphere
+            SweepGradient aurora = new SweepGradient(
+                cx, cy,
+                new int[]{
+                    Color.argb(0, 45, 212, 191),
+                    Color.argb(145, 45, 212, 191),
+                    Color.argb(135, 167, 139, 250),
+                    Color.argb(120, 56, 189, 248),
+                    Color.argb(0, 45, 212, 191)
+                },
+                null
+            );
+            float rotDeg = (float) Math.toDegrees(phase * (state == BubbleState.THINKING ? 2f : 1f));
+            shaderMatrix.reset();
+            shaderMatrix.postRotate(rotDeg, cx, cy);
+            aurora.setLocalMatrix(shaderMatrix);
+            auroraPaint.setShader(aurora);
+            canvas.drawCircle(cx, cy, r * 0.92f, auroraPaint);
+
+            // 5. Curved top-left specular glass reflection highlight for 3D depth
+            specRect.set(cx - r * 0.68f, cy - r * 0.76f, cx + r * 0.52f, cy - r * 0.04f);
+            LinearGradient specGrad = new LinearGradient(
+                cx, cy - r * 0.8f, cx, cy,
+                Color.argb(175, 255, 255, 255),
+                Color.argb(12, 255, 255, 255),
+                Shader.TileMode.CLAMP
+            );
+            specularPaint.setShader(specGrad);
+            canvas.drawOval(specRect, specularPaint);
+
+            // 6. Frosted glass outer rim
+            LinearGradient rimGrad = new LinearGradient(
+                cx - r, cy - r, cx + r, cy + r,
+                Color.argb(235, 255, 255, 255),
+                Color.argb(115, 125, 211, 252),
+                Shader.TileMode.CLAMP
+            );
+            rimPaint.setShader(rimGrad);
+            rimPaint.setStrokeWidth(Math.max(2.5f, r * 0.075f));
+            canvas.drawCircle(cx, cy, r - rimPaint.getStrokeWidth() * 0.5f, rimPaint);
+
+            // 7. Orbiting luminous thinking arc
+            if (state == BubbleState.THINKING) {
+                arcRect.set(cx - r * 1.09f, cy - r * 1.09f, cx + r * 1.09f, cy + r * 1.09f);
+                spinnerPaint.setStrokeWidth(Math.max(3f, r * 0.1f));
+                spinnerPaint.setColor(Color.argb(235, 165, 243, 252));
+                canvas.drawArc(arcRect, rotDeg * 1.4f, 110f, false, spinnerPaint);
+                spinnerPaint.setColor(Color.argb(210, 196, 181, 253));
+                canvas.drawArc(arcRect, rotDeg * 1.4f + 180f, 80f, false, spinnerPaint);
             }
-            wavePaint.clearShadowLayer();
 
-            // Front half of the orbit completes the circular/elliptical rotation around the sphere.
-            drawOrbitingWave(canvas, cx, cy, radius, true);
-            drawOrbitRing(canvas, cx, cy, radius);
-            drawOrbitingNotes(canvas, cx, cy, radius);
-            drawEntranceLightning(canvas, cx, cy, radius);
-
-            // Crystal highlight glints.
-            highlightRect.set(cx - radius * 0.73f, cy - radius * 0.83f, cx + radius * 0.05f, cy - radius * 0.38f);
-            highlightPaint.setShader(new LinearGradient(highlightRect.left, highlightRect.top, highlightRect.right, highlightRect.bottom,
-                Color.argb(175, 255, 255, 255), Color.argb(8, 255, 255, 255), Shader.TileMode.CLAMP));
-            canvas.drawOval(highlightRect, highlightPaint);
-            highlightPaint.setShader(null);
-        }
-
-        private void drawOrbitingWave(Canvas canvas, float cx, float cy, float r, boolean frontHalf) {
-            int count = 28;
-            float rx = r * 1.12f, ry = r * 0.58f;
-            for (int i = 0; i < count; i++) {
-                float a = phase * (state == BubbleState.LISTENING ? 1.35f : 0.72f) + (float) (Math.PI * 2.0 * i / count);
-                boolean isFront = Math.sin(a) >= 0f;
-                if (isFront != frontHalf) continue;
-                float wave = 0.5f + 0.5f * (float) Math.sin(phase * 3.8f + i * 0.91f);
-                float amp = state == BubbleState.LISTENING ? dp(2.2f) + dp(6.2f) * wave + dp(3f) * smoothLevel
-                    : state == BubbleState.SPEAKING ? dp(2.5f) + dp(7f) * wave : dp(2f) + dp(2.8f) * wave;
-                float x = cx + rx * (float) Math.cos(a);
-                float y = cy + ry * (float) Math.sin(a);
-                float nx = (float) Math.cos(a), ny = (float) Math.sin(a);
-                wavePaint.setColor(rainbow[i % rainbow.length]);
-                wavePaint.setStrokeWidth(dp(1.8f) + (state == BubbleState.LISTENING ? dp(0.35f) : 0f));
-                wavePaint.setShadowLayer(dp(3), 0f, 0f, rainbow[i % rainbow.length]);
-                canvas.drawLine(x - nx * amp * 0.5f, y - ny * amp * 0.5f, x + nx * amp * 0.5f, y + ny * amp * 0.5f, wavePaint);
+            // 8. Center animated audio bars (driven by real mic RMS during LISTENING)
+            int barCount = 5;
+            float barWidth = r * 0.125f;
+            float barGap = r * 0.095f;
+            float totalW = barCount * barWidth + (barCount - 1) * barGap;
+            float startX = cx - totalW * 0.5f;
+            for (int i = 0; i < barCount; i++) {
+                float weight = (i == 2) ? 1.0f : (i == 1 || i == 3) ? 0.78f : 0.52f;
+                float wave = 0.5f + 0.5f * (float) Math.sin(phase * (state == BubbleState.SPEAKING ? 5f : 4f) + i * 0.9f);
+                float barH;
+                if (state == BubbleState.LISTENING) {
+                    barH = r * (0.22f + (0.28f * wave + 0.52f * smoothLevel) * weight);
+                } else if (state == BubbleState.SPEAKING) {
+                    barH = r * (0.22f + 0.58f * wave * weight);
+                } else if (state == BubbleState.THINKING) {
+                    float dotWave = 0.5f + 0.5f * (float) Math.sin(phase * 3.5f - i * 0.75f);
+                    barH = r * (0.16f + 0.26f * dotWave);
+                } else if (state == BubbleState.ERROR) {
+                    barH = (i == 2) ? r * 0.56f : r * 0.14f;
+                } else {
+                    barH = r * (0.18f + 0.16f * wave * weight);
+                }
+                float left = startX + i * (barWidth + barGap);
+                float top = cy - barH * 0.5f;
+                canvas.drawRoundRect(left, top, left + barWidth, top + barH, barWidth * 0.5f, barWidth * 0.5f, barPaint);
             }
-            wavePaint.clearShadowLayer();
-        }
-
-        private void drawOrbitRing(Canvas canvas, float cx, float cy, float r) {
-            orbitPaint.setShader(new SweepGradient(cx, cy,
-                new int[]{Color.CYAN, Color.BLUE, Color.MAGENTA, Color.YELLOW, Color.GREEN, Color.CYAN}, null));
-            canvas.save();
-            canvas.rotate((float) Math.toDegrees(phase * 0.55f), cx, cy);
-            RectF orbit = new RectF(cx - r * 1.13f, cy - r * 0.57f, cx + r * 1.13f, cy + r * 0.57f);
-            canvas.drawOval(orbit, orbitPaint);
-            canvas.restore();
-            orbitPaint.setShader(null);
-        }
-
-        private void drawOrbitingNotes(Canvas canvas, float cx, float cy, float r) {
-            String[] notes = new String[]{"♪", "♫", "♬", "♪", "♫"};
-            int[] colors = new int[]{Color.CYAN, Color.rgb(74, 222, 128), Color.YELLOW, Color.rgb(244, 114, 182), Color.rgb(192, 132, 252)};
-            for (int i = 0; i < notes.length; i++) {
-                float a = phase * (state == BubbleState.LISTENING ? 0.82f : 0.42f) + (float) (Math.PI * 2.0 * i / notes.length);
-                float x = cx + r * 1.22f * (float) Math.cos(a);
-                float y = cy + r * 0.77f * (float) Math.sin(a);
-                int alpha = 115 + (int) (140 * (0.5f + 0.5f * Math.sin(phase * 2.1f + i)));
-                notePaint.setColor(Color.argb(Math.min(255, alpha), Color.red(colors[i]), Color.green(colors[i]), Color.blue(colors[i])));
-                notePaint.setTextSize(dp(10f + (i % 2) * 2f));
-                notePaint.setShadowLayer(dp(4), 0f, 0f, colors[i]);
-                canvas.save();
-                canvas.rotate((float) Math.toDegrees(a) + (float) Math.sin(phase + i) * 18f, x, y);
-                canvas.drawText(notes[i], x, y, notePaint);
-                canvas.restore();
-            }
-            notePaint.clearShadowLayer();
-        }
-
-        private void drawEntranceLightning(Canvas canvas, float cx, float cy, float r) {
-            long elapsed = SystemClock.uptimeMillis() - entranceAtMs;
-            float progress = Math.max(0f, 1f - elapsed / 1650f);
-            if (progress <= 0f && state != BubbleState.LISTENING) return;
-            float flicker = 0.52f + 0.48f * (float) Math.sin(phase * 8.5f);
-            int alpha = Math.round(255f * (progress > 0f ? progress * flicker : 0.20f * flicker));
-            if (state == BubbleState.LISTENING) alpha = Math.max(alpha, (int) (55f + 80f * flicker));
-            lightningPaint.setColor(Color.argb(Math.min(255, alpha), 125, 211, 252));
-            lightningPaint.setStrokeWidth(dp(1.35f));
-            lightningPaint.setShadowLayer(dp(4), 0f, 0f, Color.rgb(34, 211, 238));
-            lightningPath.reset();
-            lightningPath.moveTo(cx - r * 0.62f, cy - r * 0.69f);
-            lightningPath.lineTo(cx - r * 0.86f, cy - r * 0.97f);
-            lightningPath.lineTo(cx - r * 0.77f, cy - r * 1.02f);
-            lightningPath.lineTo(cx - r * 0.94f, cy - r * 1.30f);
-            lightningPath.lineTo(cx - r * 0.60f, cy - r * 1.08f);
-            lightningPath.lineTo(cx - r * 0.70f, cy - r * 0.94f);
-            lightningPath.moveTo(cx + r * 0.60f, cy - r * 0.62f);
-            lightningPath.lineTo(cx + r * 0.84f, cy - r * 0.93f);
-            lightningPath.lineTo(cx + r * 0.72f, cy - r * 0.98f);
-            lightningPath.lineTo(cx + r * 1.01f, cy - r * 1.24f);
-            lightningPath.lineTo(cx + r * 0.91f, cy - r * 0.88f);
-            canvas.drawPath(lightningPath, lightningPaint);
-            lightningPaint.setColor(Color.argb(alpha / 2, 196, 181, 253));
-            lightningPaint.setStrokeWidth(dp(1f));
-            lightningPath.reset();
-            lightningPath.moveTo(cx - r * 0.9f, cy + r * 0.1f);
-            lightningPath.lineTo(cx - r * 1.22f, cy + r * 0.23f);
-            lightningPath.lineTo(cx - r * 1.08f, cy + r * 0.30f);
-            lightningPath.lineTo(cx - r * 1.26f, cy + r * 0.52f);
-            lightningPath.moveTo(cx + r * 0.88f, cy + r * 0.08f);
-            lightningPath.lineTo(cx + r * 1.18f, cy + r * 0.18f);
-            lightningPath.lineTo(cx + r * 1.08f, cy + r * 0.27f);
-            lightningPath.lineTo(cx + r * 1.25f, cy + r * 0.48f);
-            canvas.drawPath(lightningPath, lightningPaint);
-            lightningPaint.clearShadowLayer();
         }
     }
-
 }

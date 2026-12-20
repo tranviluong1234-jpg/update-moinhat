@@ -5,8 +5,6 @@
     <!-- Network & Web -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Allow ACTION_SET_ALARM / ACTION_SET_TIMER intents to the configured Clock app. -->
-    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
 
     <!-- Voice Assistant & Audio -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -220,14 +218,6 @@
             </intent-filter>
         </service>
 
-        <!-- Independent native mediaPlayback service. It owns direct audio streams and survives WebView/UI lifecycle changes. -->
-        <service
-            android:name=".NativeMusicPlaybackService"
-            android:enabled="true"
-            android:exported="false"
-            android:stopWithTask="false"
-            android:foregroundServiceType="mediaPlayback" />
-
         <!-- 24/7 Foreground Keep-Alive Service for Chinese ROMs & Notification Listener -->
         <service
             android:name=".AiForegroundService"
@@ -254,43 +244,6 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
-
-        <!-- Independent Quick Settings Tile for notification reading. -->
-        <service
-            android:name=".NotificationReaderTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_tile_notification"
-            android:label="@string/quick_tile_notification_label"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <!-- Offline Vietnamese lunar + weather home-screen widget (one provider, five glass styles) -->
-        <receiver
-            android:name=".WeatherCalendarWidgetProvider"
-            android:label="@string/widget_weather_calendar_label"
-            android:enabled="true"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-            </intent-filter>
-            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_lunar_weather" />
-        </receiver>
-        <receiver
-            android:name=".WidgetActionReceiver"
-            android:enabled="true"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="android.intent.action.USER_PRESENT" />
-                <action android:name="android.intent.action.DATE_CHANGED" />
-                <action android:name="android.intent.action.TIME_SET" />
-                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
-                <action android:name="com.viluong.ai.business.WIDGET_MIC" />
-                <action android:name="com.viluong.ai.business.WIDGET_NEXT_STYLE" />
-            </intent-filter>
-        </receiver>
 
         <!-- Auto-start after reboot or app update -->
         <receiver

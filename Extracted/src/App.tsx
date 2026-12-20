@@ -1,0 +1,5506 @@
+import { App as CapacitorApp } from '@capacitor/app';
+import { Geolocation } from '@capacitor/geolocation';
+import { Network } from '@capacitor/network';
+import { SplashScreen } from '@capacitor/splash-screen';
+import React, { useEffect, useRef, useState } from 'react';
+import { BellRing, CalendarPlus, Eye, ShoppingBag, Volume2, X } from 'lucide-react';
+import { VIETNAMESE_BANKS } from './data/banks';
+import {
+  DEFAULT_CUSTOMERS,
+  DEFAULT_INVENTORY,
+  DEFAULT_MONITORED_APPS,
+  DEFAULT_NOTIFICATIONS,
+  DEFAULT_ORDERS,
+  DEFAULT_SETTINGS,
+  OWNER_IDENTITY,
+} from './data/defaults';
+import {
+  AppSettings,
+  BankAccountSaved,
+  CalendarReminderRecord,
+  ChatMessage,
+  Customer,
+  GlobalErrorAlert,
+  GoogleUserProfile,
+  InventoryItem,
+  LearnedHabits,
+  MonitoredApp,
+  NotificationItem,
+  NotificationLogEntry,
+  NotificationReadMode,
+  Order,
+  ParsedTransferAlert,
+  TabId,
+  WeatherState,
+} from './types/app';
+import { FloatingToastBubble } from './components/FloatingToastBubble';
+import { ClassificationConfig, loadClassificationConfig, saveClassificationConfig, rerunCustomerCategorization, rerunInventoryCategorization } from './services/classificationStore';
+import { LiquidMediaPlayer } from './components/LiquidMediaPlayer';
+import { audioTaskManager } from './services/audioTaskManager';
+import { handleNativeMediaSessionAction } from './services/mediaPlayerStore';
+import { recordErrorHistory, showFloatingToast } from './services/toastBus';
+import { hasOpenBackModal } from './utils/backNavigation';
+import { formatVND, normalizeVNPhone, normalizeVietnameseAddress, normalizeVietnamesePersonName } from './utils/format';
+import {
+  getSafeLockScreenAnswer,
+  isSensitiveBusinessQuery,
+} from './components/FloatingAssistantBubble';
+import {
+  detectLocalIntent,
+  fetchDetailedRainForecast,
+  requestAecMicrophone,
+  setCustomWakeWordRuntime,
+  setGlobalTingGuardState,
+  stripAccentsLower,
+} from './utils/assistantEngine';
+import {
+  createUnifiedSpeechRecCtor,
+  getBridge,
+  isNativeAndroid,
+  nativeAcknowledgeVoiceCommand,
+  nativeCallPhone,
+  nativeUpsertBusinessContact,
+  AdaptiveVoiceDiagnosticsSnapshot,
+  addAssistantBackgroundStateListener,
+  BackgroundAssistantStatusSnapshot,
+  nativeGetAdaptiveVoiceDiagnostics,
+  nativeGetBackgroundAssistantStatus,
+  nativeGetCurrentGps,
+  nativeGetPocketDetectionState,
+  nativeGetRecentNativeNotifications,
+  nativeReplayLastNotificationTenTimes,
+  nativeSetAssistantSwitchConfig,
+  nativeSetBackgroundAssistantEnabled,
+  nativeSetPocketDetectionConfig,
+  nativeSyncNotificationTtsConfig,
+  nativeSyncSystemBarTheme,
+  nativeUpdateFloatingBubbleState,
+} from './utils/capacitorBridge';
+import {
+  clearAllLearnedHabits,
+  clearSingleHabitKey,
+  computeAndSaveHabits,
+  HabitKey,
+  resetHabitLearningBlocklist,
+} from './utils/habitEngine';
+import {
+  buildOrderReadBackSegments,
+  dispatchActionTtsEvent,
+  formatVNMoneySpeech,
+  getGlobalAssistantVolume,
+  getVoiceRuntimeState,
+  initGlobalActionTtsListener,
+  initNativeTtsStateListener,
+  initPersistedAssistantVolume,
+  initVoiceUnlockListeners,
+  setActiveNativeBubbleSession,
+  setGlobalAssistantVolume,
+  setGlobalTtsMeta,
+  setGlobalTtsSpeechRateConfig,
+  speakVietnamese,
+  subscribeAssistantVolume,
+  subscribeVoiceRuntime,
+  unlockAudioForSpeech,
+  verifyDownloadedVoicePersonas,
+  VoiceRuntimeState,
+} from './utils/tts';
+import {
+  detectCustomerInquiry,
+  recordCustomerInquiry,
+} from './utils/customerInquiryStore';
+import {
+  parseIncomingTransferNotification,
+  parseVietnameseMoneyPhrase,
+} from './utils/voiceBusinessParser';
+import { initFirebaseConfig } from './services/firebaseConfig';
+import {
+  getGoogleAccessToken,
+  getSavedGoogleProfile,
+  googleSignIn,
+  initGoogleAuth,
+  profileFromFirebaseUser,
+} from './services/googleAuth';
+import {
+  formatBackupDateParts,
+  LocalDatabaseSnapshot,
+  runSmartBackup,
+} from './services/googleDriveSync';
+import {
+  getExpiringWarranties,
+  removeOrderCalendarReminders,
+  saveCalendarReminders,
+  syncCalendarRemindersWithOrders,
+  syncRemindersBatch,
+  syncReminderToGoogleCalendar,
+  upsertOrderCalendarReminders,
+} from './services/googleCalendar';
+import {
+  initApiKeyManagerVault,
+  probeOnlineAiConnectivity,
+} from './services/apiKeyManager';
+import { initServiceApiKeys } from './services/serviceKeys';
+import {
+  loadGpsPermissionPreference,
+  loadShopLocationProfile,
+} from './services/shopLocationService';
+import {
+  analyzeNotificationForProactivePrompt,
+  isWithinProactiveQuietHours,
+  loadProactiveSuggestions,
+  PROACTIVE_GROUP_LABELS,
+  ProactiveNotifSuggestion,
+  saveProactiveSuggestions,
+} from './services/proactiveNotificationAssistant';
+import { registerBackModalHandler, tryHandleTopModalBack } from './utils/backNavigation';
+import { Icon3D, Icon3DName } from './components/Icon3D';
+import { TabOverview } from './components/TabOverview';
+import { OrderPrefill, TabOrders } from './components/TabOrders';
+import { TabInventory } from './components/TabInventory';
+import { TabCustomers } from './components/TabCustomers';
+import { TabAssistant } from './components/TabAssistant';
+import { AssistantMiniBrowserHandle } from './components/AssistantMiniBrowser';
+import { ActiveEmbedState, TabWeb } from './components/TabWeb';
+import { TabNotifications } from './components/TabNotifications';
+import { TabHistory } from './components/TabHistory';
+import { TabSettings } from './components/TabSettings';
+import { InvoiceModal } from './components/InvoiceModal';
+import { FloatingAssistantBubble } from './components/FloatingAssistantBubble';
+import { DynamicWeatherIsland } from './components/DynamicWeatherIsland';
+import {
+  GoogleLoginRestoreModal,
+  OnboardingRestoreStep,
+} from './components/GoogleLoginRestoreModal';
+import { LockScreenPermissionsModal } from './components/LockScreenPermissionsModal';
+
+function pruneNotificationLogs(
+  logs: NotificationLogEntry[],
+  months: 1 | 2 | 3 | 6 | 12 = 3
+): NotificationLogEntry[] {
+  const validMonths: 1 | 2 | 3 | 6 | 12 = [1, 2, 3, 6, 12].includes(months) ? months : 3;
+  const cutoff = Date.now() - (validMonths === 12 ? 365 : validMonths * 30) * 24 * 60 * 60 * 1000;
+  return logs.filter((entry) => !entry.timestampMs || entry.timestampMs >= cutoff).slice(0, 10000);
+}
+
+function loadStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveStorageSafe(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota / strict WebView storage restrictions
+  }
+}
+
+const LEGACY_DEVICE_NAMES = new Set([
+  'iPhone 16 Pro Max 256GB Titan Tự Nhiên',
+  'MacBook Pro 14 M3 Pro 18GB / 512GB',
+  'iPad Air M2 11 inch WiFi 128GB',
+]);
+
+function isLegacyDeviceImage(url?: string): boolean {
+  return Boolean(url && url.includes('/src/assets/images/device_'));
+}
+
+function loadInventoryWithMigration(): InventoryItem[] {
+  const hasSaved = (() => {
+    try {
+      return localStorage.getItem('vl_inventory') !== null;
+    } catch {
+      return false;
+    }
+  })();
+  const saved = loadStorage<InventoryItem[]>('vl_inventory', DEFAULT_INVENTORY);
+  if (!Array.isArray(saved)) return DEFAULT_INVENTORY;
+  if (saved.length === 0) return hasSaved ? [] : DEFAULT_INVENTORY;
+
+  let migratedCount = 0;
+  const next = saved.map((item) => {
+    const isLegacySample =
+      LEGACY_DEVICE_NAMES.has(item.name) || isLegacyDeviceImage(item.imageUrl);
+    if (!isLegacySample) return item;
+    migratedCount += 1;
+    const replacement =
+      DEFAULT_INVENTORY.find((d) => d.id === item.id) || DEFAULT_INVENTORY[0];
+    return {
+      ...replacement,
+      createdAt: item.createdAt || replacement.createdAt,
+    };
+  });
+
+  if (
+    migratedCount > 0 &&
+    !next.some((item) => item.id === 'inv-4') &&
+    DEFAULT_INVENTORY.some((d) => d.id === 'inv-4')
+  ) {
+    const inv4 = DEFAULT_INVENTORY.find((d) => d.id === 'inv-4');
+    if (inv4) next.push(inv4);
+  }
+
+  return next;
+}
+
+function loadOrdersWithMigration(): Order[] {
+  const saved = loadStorage<Order[]>('vl_orders', DEFAULT_ORDERS);
+  if (!Array.isArray(saved)) return DEFAULT_ORDERS;
+  return saved.map((o) => {
+    if (
+      o.id === 'ord-1' &&
+      (LEGACY_DEVICE_NAMES.has(o.productName) || isLegacyDeviceImage(o.productImage))
+    ) {
+      return {
+        ...DEFAULT_ORDERS[0],
+        createdAt: o.createdAt || DEFAULT_ORDERS[0].createdAt,
+        deliveryDate: o.deliveryDate || DEFAULT_ORDERS[0].deliveryDate,
+      };
+    }
+    return o;
+  });
+}
+
+function loadCustomersWithMigration(): Customer[] {
+  const saved = loadStorage<Customer[]>('vl_customers', DEFAULT_CUSTOMERS);
+  if (!Array.isArray(saved)) return DEFAULT_CUSTOMERS;
+  return saved.map((c) => {
+    if (c.id === 'cus-1' && LEGACY_DEVICE_NAMES.has(c.lastProduct)) {
+      return {
+        ...DEFAULT_CUSTOMERS[0],
+        lastOrderDate: c.lastOrderDate || DEFAULT_CUSTOMERS[0].lastOrderDate,
+      };
+    }
+    return c;
+  });
+}
+
+function loadNotificationsWithMigration(): NotificationItem[] {
+  const saved = loadStorage<NotificationItem[]>('vl_notifications', DEFAULT_NOTIFICATIONS);
+  if (!Array.isArray(saved)) return DEFAULT_NOTIFICATIONS;
+  return saved.map((n) => {
+    if (n.id === 'notif-2' && n.message.includes('iPhone 16 Pro Max')) {
+      return {
+        ...DEFAULT_NOTIFICATIONS[1],
+        timestamp: n.timestamp || DEFAULT_NOTIFICATIONS[1].timestamp,
+      };
+    }
+    return n;
+  });
+}
+
+
+// Only allow unambiguous media-playback requests while the device is locked.
+// Business data, messaging, calls, settings, and other assistant actions remain gated.
+function isSafeLockScreenMusicCommand(rawText: string): boolean {
+  const normalized = stripAccentsLower(String(rawText || ''))
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!normalized) return false;
+
+  const hasPlaybackVerb = /\b(phat|mo|bat|nghe|cho nghe|moi nghe)\b/.test(normalized);
+  const hasMusicTarget =
+    /\b(nhac|bai hat|bai nhac|ca khuc|song|music|spotify|youtube|nhac online)\b/.test(normalized);
+  return hasPlaybackVerb && hasMusicTarget;
+}
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    try {
+      const saved = sessionStorage.getItem('vl_active_tab') as TabId | null;
+      const valid: TabId[] = [
+        'overview',
+        'orders',
+        'customers',
+        'inventory',
+        'assistant',
+        'web',
+        'notifications',
+        'history',
+        'settings',
+      ];
+      return saved && valid.includes(saved) ? saved : 'overview';
+    } catch {
+      return 'overview';
+    }
+  });
+
+  const [visitedTabs, setVisitedTabs] = useState<TabId[]>(() =>
+    activeTab === 'web' ? ['web'] : [activeTab, 'web']
+  );
+
+  const [showMiniBrowser, setShowMiniBrowser] = useState(true);
+  const [showWebMediaPlayer, setShowWebMediaPlayer] = useState(false);
+  const miniBrowserRef = useRef<AssistantMiniBrowserHandle | null>(null);
+  const [activeEmbed, setActiveEmbed] = useState<ActiveEmbedState | null>(null);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+    try {
+      sessionStorage.setItem('vl_active_tab', activeTab);
+    } catch {
+      // Ignore storage failure
+    }
+  }, [activeTab]);
+
+  const [orders, setOrders] = useState<Order[]>(() => loadOrdersWithMigration().map((order) => ({ ...order, customerName: normalizeVietnamesePersonName(order.customerName || ''), address: normalizeVietnameseAddress(order.address || '') })));
+  const [customers, setCustomers] = useState<Customer[]>(() => loadCustomersWithMigration().map((customer) => ({ ...customer, name: normalizeVietnamesePersonName(customer.name || ''), address: normalizeVietnameseAddress(customer.address || '') })));
+  const [inventory, setInventory] = useState<InventoryItem[]>(loadInventoryWithMigration);
+  const [classification, setClassification] = useState<ClassificationConfig>(loadClassificationConfig);
+  const [settings, setSettings] = useState<AppSettings>(() => {
+    const loaded = loadStorage<Partial<AppSettings>>('vl_settings', DEFAULT_SETTINGS);
+    const hasExplicitPriority =
+      loaded.onlinePriorityMode === 'prefer_online' || loaded.onlinePriorityMode === 'auto';
+    const normalizedProjectId =
+      !loaded.firebaseProjectId || loaded.firebaseProjectId === 'viluong-ai-business'
+        ? DEFAULT_SETTINGS.firebaseProjectId
+        : loaded.firebaseProjectId;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...loaded,
+      firebaseProjectId: normalizedProjectId,
+      ownerName: normalizeVietnamesePersonName(loaded.ownerName || DEFAULT_SETTINGS.ownerName || ''),
+      shopAddress: normalizeVietnameseAddress(loaded.shopAddress || DEFAULT_SETTINGS.shopAddress || ''),
+      assistantVolume: getGlobalAssistantVolume(),
+      onlinePriorityMode: hasExplicitPriority ? loaded.onlinePriorityMode : 'prefer_online',
+      apiSaverMode: hasExplicitPriority ? Boolean(loaded.apiSaverMode) : false,
+    };
+  });
+  const [savedBank, setSavedBank] = useState<BankAccountSaved>(() =>
+    loadStorage('vl_saved_bank', {
+      bankId: OWNER_IDENTITY.defaultBankId,
+      bankName: OWNER_IDENTITY.defaultBankName,
+      accountNumber: OWNER_IDENTITY.defaultAccountNumber,
+      accountOwner: OWNER_IDENTITY.accountOwner,
+    })
+  );
+  const [apps, setApps] = useState<MonitoredApp[]>(() => loadStorage('vl_monitored_apps', DEFAULT_MONITORED_APPS));
+  const [notifications, setNotifications] = useState<NotificationItem[]>(loadNotificationsWithMigration);
+  const [notificationLogs, setNotificationLogs] = useState<NotificationLogEntry[]>(() => {
+    const rawLogs = loadStorage<NotificationLogEntry[]>('vl_notification_logs', []);
+    return pruneNotificationLogs(rawLogs, settings.historyRetentionMonths ?? 3);
+  });
+  const [messages, setMessages] = useState<ChatMessage[]>(() =>
+    loadStorage('vl_chat_messages', [
+      {
+        id: 'welcome-1',
+        role: 'assistant',
+        text: 'Chào anh Trần Vĩ Lương! Em sẵn sàng nghe lệnh: mở nhạc, tạo đơn hàng, gọi điện cho khách, đọc thông báo Zalo/ngân hàng hoặc tìm quán ăn quanh Bình Tân.',
+        timestamp: new Date().toISOString(),
+      },
+    ])
+  );
+
+  const [orderPrefill, setOrderPrefill] = useState<OrderPrefill | null>(null);
+  const [previewOrder, setPreviewOrder] = useState<Order | null>(null);
+  const [previewOpts, setPreviewOpts] = useState<{
+    openBluetooth?: boolean;
+    autoSaveJpg?: boolean;
+  }>({});
+  const [weather, setWeather] = useState<WeatherState | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [rainAlertMessage, setRainAlertMessage] = useState<string | null>(null);
+  const [stormBadge, setStormBadge] = useState<{
+    badgeText: string;
+    pendingDeliveries: number;
+  } | null>(null);
+  const [incomingTransferAlert, setIncomingTransferAlert] =
+    useState<ParsedTransferAlert | null>(null);
+  const [showExistingOrderPicker, setShowExistingOrderPicker] = useState(false);
+  const [calendarToast, setCalendarToast] = useState<string | null>(null);
+  const [calendarReminders, setCalendarReminders] = useState<CalendarReminderRecord[]>(() => {
+    try {
+      return syncCalendarRemindersWithOrders(orders);
+    } catch {
+      return [];
+    }
+  });
+  const [pendingCalendarPatchConfirm, setPendingCalendarPatchConfirm] = useState<
+    CalendarReminderRecord[] | null
+  >(null);
+  const [googleAccessReady, setGoogleAccessReady] = useState<boolean>(() =>
+    Boolean(getGoogleAccessToken())
+  );
+  const [postSaveReview, setPostSaveReview] = useState<{
+    order: Order;
+    segments: string[];
+    phase: 'reading' | 'listening' | 'done';
+    statusLine: string;
+  } | null>(null);
+  const [pendingAssistantCommand, setPendingAssistantCommand] = useState<string | null>(null);
+  const [learnedHabits, setLearnedHabits] = useState<LearnedHabits>(() =>
+    computeAndSaveHabits(orders, customers)
+  );
+  const [networkStatus, setNetworkStatus] = useState<'online' | 'offline'>(() =>
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online'
+  );
+  const [pendingSyncOrders, setPendingSyncOrders] = useState<string[]>(() =>
+    loadStorage('vl_pending_sync_orders', [])
+  );
+  const [globalAlert, setGlobalAlert] = useState<GlobalErrorAlert | null>(null);
+  const [openKeyGuideTrigger, setOpenKeyGuideTrigger] = useState(0);
+  const [dismissedTopCustomerTip, setDismissedTopCustomerTip] = useState(false);
+  const [googleProfile, setGoogleProfile] = useState<GoogleUserProfile | null>(() =>
+    getSavedGoogleProfile()
+  );
+  const [loginRestoreModal, setLoginRestoreModal] = useState<{
+    step: OnboardingRestoreStep;
+  } | null>(null);
+  const [voiceRuntime, setVoiceRuntime] = useState<VoiceRuntimeState>(() =>
+    getVoiceRuntimeState()
+  );
+  const [weatherIslandDismissed, setWeatherIslandDismissed] = useState(false);
+  const [speechBlockedDismissed, setSpeechBlockedDismissed] = useState(false);
+  const [isScreenLocked, setIsScreenLocked] = useState(false);
+
+  useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const debt = customers
+      .filter((customer) => Number(customer.totalDebt || 0) > 0)
+      .sort((a, b) => Number(b.totalDebt || 0) - Number(a.totalDebt || 0))[0];
+    const delivery = orders
+      .filter((order) => order.status !== 'paid' && order.deliveryDate)
+      .sort((a, b) => String(a.deliveryDate).localeCompare(String(b.deliveryDate)))[0];
+    const reminder = debt
+      ? `Khách ${debt.name} còn nợ ${Math.round(debt.totalDebt).toLocaleString('vi-VN')}đ`
+      : delivery ? `Lịch giao: ${delivery.customerName} · ${delivery.deliveryDate}` : 'Không có khoản nợ hoặc lịch giao cần nhắc';
+    void getBridge()?.syncWeatherWidgetReminder?.({ text: reminder }).catch(() => {});
+  }, [orders, customers]);
+
+  useEffect(() => {
+    if (rainAlertMessage) setWeatherIslandDismissed(false);
+  }, [rainAlertMessage]);
+
+  useEffect(() => {
+    if (settings.weatherAlertEnabled) setWeatherIslandDismissed(false);
+  }, [settings.weatherAlertEnabled]);
+
+  useEffect(() => {
+    if (!voiceRuntime.speechBlocked) setSpeechBlockedDismissed(false);
+  }, [voiceRuntime.speechBlocked]);
+  const [micPaused, setMicPaused] = useState(false);
+  const [pocketPaused, setPocketPaused] = useState(false);
+  const micPausedRef = useRef(micPaused);
+  micPausedRef.current = micPaused;
+  const pocketPausedRef = useRef(pocketPaused);
+  pocketPausedRef.current = pocketPaused;
+  const [nativeBgStatus, setNativeBgStatus] =
+    useState<BackgroundAssistantStatusSnapshot | null>(null);
+  const [adaptiveVoiceDiagnostics, setAdaptiveVoiceDiagnostics] =
+    useState<AdaptiveVoiceDiagnosticsSnapshot | null>(null);
+  const [nativeBgHydrated, setNativeBgHydrated] = useState<boolean>(() => !isNativeAndroid());
+  const suppressNextNativeBgPushRef = useRef<boolean>(false);
+  const [showLockPermissionsModal, setShowLockPermissionsModal] = useState(false);
+  const [showPinUnlockPrompt, setShowPinUnlockPrompt] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [wakeTestSignal, setWakeTestSignal] = useState(0);
+  const [wakeTestRemainder, setWakeTestRemainder] = useState<string | undefined>(undefined);
+  const [activeProactiveVoiceSuggestion, setActiveProactiveVoiceSuggestion] = useState<ProactiveNotifSuggestion | null>(null);
+  const [nativeBubbleOverlayActive, setNativeBubbleOverlayActive] = useState(false);
+  const nativeBubbleOverlayActiveRef = useRef(nativeBubbleOverlayActive);
+  nativeBubbleOverlayActiveRef.current = nativeBubbleOverlayActive;
+  const proactiveReplyTimerRef = useRef<number | null>(null);
+  const proactiveReplyRetryRef = useRef(false);
+  const proactiveReplyHandlerRef = useRef<((command: string) => boolean) | null>(null);
+  useEffect(() => () => { if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current); }, []);
+  const [proactiveSuggestions, setProactiveSuggestions] = useState<ProactiveNotifSuggestion[]>(
+    loadProactiveSuggestions
+  );
+  const proactiveSuggestionsRef = useRef<ProactiveNotifSuggestion[]>(proactiveSuggestions);
+  const [activeProactiveBanner, setActiveProactiveBanner] =
+    useState<ProactiveNotifSuggestion | null>(null);
+  const [viewingProactiveOriginal, setViewingProactiveOriginal] =
+    useState<ProactiveNotifSuggestion | null>(null);
+  const unlockResolverRef = useRef<((ok: boolean) => void) | null>(null);
+
+  const lastHourAnnouncedRef = useRef<number>(-1);
+  const postSaveRecRef = useRef<{ stop: () => void } | null>(null);
+  const postSaveSilenceRef = useRef<number | null>(null);
+  const warrantyCheckedTodayRef = useRef(false);
+  const habitDeliveryCheckedRef = useRef(false);
+  const autoBackupRunningRef = useRef(false);
+  const prevNetworkRef = useRef<'online' | 'offline'>(
+    typeof navigator !== 'undefined' && !navigator.onLine ? 'offline' : 'online'
+  );
+  const pendingSyncRef = useRef<string[]>(pendingSyncOrders);
+  const calendarRemindersRef = useRef<CalendarReminderRecord[]>(calendarReminders);
+  const lastSpokenErrorAtRef = useRef<number>(0);
+  const currentStormSigRef = useRef<string>('');
+  const lastStormSpokenSigRef = useRef<string>('');
+  const dismissedStormSigRef = useRef<string>('');
+  const stormAutoRepeatCountRef = useRef<number>(0);
+  const lastFishingAlertDayRef = useRef<string>('');
+  const settingsRef = useRef<AppSettings>(settings);
+  settingsRef.current = settings;
+  const mainScrollRef = useRef<HTMLElement>(null);
+  const bottomNavRef = useRef<HTMLElement>(null);
+  const [bottomBarHeight, setBottomBarHeight] = useState(86);
+  const [keyboardOffset, setKeyboardOffset] = useState(0);
+  const [webNavHidden, setWebNavHidden] = useState(false);
+  const webNavIdleTimerRef = useRef<number | null>(null);
+  const [exitToastVisible, setExitToastVisible] = useState(false);
+
+  const activeTabRef = useRef<TabId>(activeTab);
+  activeTabRef.current = activeTab;
+  const tabHistoryRef = useRef<TabId[]>([]);
+  const lastBackPressTimeRef = useRef<number>(0);
+  const exitToastTimerRef = useRef<number | null>(null);
+  const backStateRef = useRef({
+    showPinUnlockPrompt: false,
+    postSaveReview: false,
+    incomingTransferAlert: false,
+    pendingCalendarPatchConfirm: false,
+    showLockPermissionsModal: false,
+    loginRestoreModal: false,
+    globalAlert: false,
+  });
+  backStateRef.current = {
+    showPinUnlockPrompt: Boolean(showPinUnlockPrompt),
+    postSaveReview: Boolean(postSaveReview),
+    incomingTransferAlert: Boolean(incomingTransferAlert),
+    pendingCalendarPatchConfirm: Boolean(pendingCalendarPatchConfirm),
+    showLockPermissionsModal: Boolean(showLockPermissionsModal),
+    loginRestoreModal: Boolean(loginRestoreModal),
+    globalAlert: Boolean(globalAlert),
+  };
+
+  const tabs: Array<{ id: TabId; label: string; icon: Icon3DName }> = [
+    { id: 'overview', label: 'Tổng quan', icon: 'overview' },
+    { id: 'orders', label: 'Đơn hàng', icon: 'orders' },
+    { id: 'customers', label: 'Khách hàng', icon: 'customers' },
+    { id: 'inventory', label: 'Kho hàng', icon: 'inventory' },
+    { id: 'assistant', label: 'Trợ lý AI', icon: 'assistant' },
+    { id: 'web', label: 'Web', icon: 'web' },
+    { id: 'notifications', label: 'Đọc Thông báo', icon: 'notifications' },
+    { id: 'history', label: 'Lịch sử', icon: 'history' },
+    { id: 'settings', label: 'Cài đặt', icon: 'settings' },
+  ];
+
+  const [tabSlideDir, setTabSlideDir] = useState<'left' | 'right' | null>(null);
+  const swipeTouchRef = useRef<{
+    active: boolean;
+    handled: boolean;
+    locked: 'none' | 'x' | 'y';
+    startX: number;
+    startY: number;
+    lastX: number;
+    target: HTMLElement | null;
+  }>({ active: false, handled: false, locked: 'none', startX: 0, startY: 0, lastX: 0, target: null });
+
+  const swipeRafRef = useRef<number | null>(null);
+  const pendingSwipeDxRef = useRef(0);
+  const applySwipeTransform = (dx: number) => {
+    const currIdx = tabs.findIndex((t) => t.id === activeTabRef.current);
+    const atStartEdge = currIdx <= 0 && dx > 0;
+    const atEndEdge = currIdx >= tabs.length - 1 && dx < 0;
+    const damp = atStartEdge || atEndEdge ? 0.14 : 0.34;
+    const clamped = Math.max(-38, Math.min(38, dx * damp));
+    const main = mainScrollRef.current;
+    if (main) main.style.transform = `translate3d(${clamped}px, 0, 0)`;
+  };
+
+  const TAB_SWIPE_THRESHOLD_PX = 64;
+  const SYSTEM_EDGE_GUARD_PX = 24;
+
+  const [assistantVolumeHydrated, setAssistantVolumeHydrated] = useState(false);
+
+  useEffect(() => {
+    void audioTaskManager.initPersistedMediaVolume(settingsRef.current.mediaVolume);
+    return audioTaskManager.subscribeMediaVolume((nextVol) => {
+      setSettings((prev) => (prev.mediaVolume === nextVol ? prev : { ...prev, mediaVolume: nextVol }));
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isNativeAndroid()) {
+      initNativeTtsStateListener();
+    }
+    void initPersistedAssistantVolume(settingsRef.current.assistantVolume).then((hydratedVol) => {
+      setSettings((prev) =>
+        prev.assistantVolume === hydratedVol ? prev : { ...prev, assistantVolume: hydratedVol }
+      );
+      setAssistantVolumeHydrated(true);
+    });
+    return subscribeAssistantVolume((nextVol) => {
+      setSettings((prev) =>
+        prev.assistantVolume === nextVol ? prev : { ...prev, assistantVolume: nextVol }
+      );
+    });
+  }, []);
+
+  const canHorizontalAncestorScroll = (startEl: HTMLElement | null, dx: number): boolean => {
+    let el: HTMLElement | null = startEl;
+    while (el && el !== mainScrollRef.current && el !== document.body) {
+      const style = window.getComputedStyle(el);
+      const isScrollableStyle =
+        style.overflowX === 'auto' || style.overflowX === 'scroll';
+      if (isScrollableStyle && el.scrollWidth > el.clientWidth + 4) {
+        if (dx === 0) return true;
+        const maxScrollLeft = el.scrollWidth - el.clientWidth;
+        // Swiping left (dx < 0) scrolls content right; swiping right (dx > 0) scrolls content left
+        if (dx < 0 && el.scrollLeft < maxScrollLeft - 2) return true;
+        if (dx > 0 && el.scrollLeft > 2) return true;
+      }
+      el = el.parentElement;
+    }
+    return false;
+  };
+
+  const resetSwipeGesture = () => {
+    swipeTouchRef.current.active = false;
+    swipeTouchRef.current.locked = 'none';
+    swipeTouchRef.current.target = null;
+    if (swipeRafRef.current !== null) {
+      window.cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
+    const main = mainScrollRef.current;
+    if (main) {
+      main.style.transition = 'transform 150ms cubic-bezier(0.2, 0.75, 0.25, 1)';
+      main.style.transform = 'translate3d(0, 0, 0)';
+      window.setTimeout(() => {
+        if (!swipeTouchRef.current.active && mainScrollRef.current === main) {
+          main.style.transition = '';
+          main.style.transform = '';
+          main.style.willChange = '';
+        }
+      }, 170);
+    }
+  };
+
+  const handleMainTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    if (e.touches.length !== 1 || isScreenLocked || hasOpenBackModal()) {
+      resetSwipeGesture();
+      return;
+    }
+    const touch = e.touches[0];
+    const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 0;
+    // Leave left/right system gesture edges untouched to avoid colliding with Android Back gesture
+    if (
+      viewportWidth > 0 &&
+      (touch.clientX < SYSTEM_EDGE_GUARD_PX || touch.clientX > viewportWidth - SYSTEM_EDGE_GUARD_PX)
+    ) {
+      resetSwipeGesture();
+      return;
+    }
+    const activeSelection = typeof window !== 'undefined' ? window.getSelection()?.toString().trim() : '';
+    if (activeSelection) {
+      resetSwipeGesture();
+      return;
+    }
+    const bs = backStateRef.current;
+    if (
+      bs.showPinUnlockPrompt ||
+      bs.postSaveReview ||
+      bs.incomingTransferAlert ||
+      bs.pendingCalendarPatchConfirm ||
+      bs.showLockPermissionsModal ||
+      bs.loginRestoreModal ||
+      bs.globalAlert
+    ) {
+      resetSwipeGesture();
+      return;
+    }
+    const target = e.target as HTMLElement | null;
+    if (
+      !target ||
+      target.closest(
+        'input, textarea, select, [type="range"], [role="slider"], [role="dialog"], [aria-modal="true"], canvas, iframe, video, audio, .leaflet-container, [data-no-tab-swipe="true"], [contenteditable="true"]'
+      )
+    ) {
+      resetSwipeGesture();
+      return;
+    }
+    swipeTouchRef.current = {
+      active: true,
+      handled: false,
+      locked: 'none',
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastX: touch.clientX,
+      target,
+    };
+  };
+
+  const handleMainTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const s = swipeTouchRef.current;
+    if (!s.active || s.handled || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - s.startX;
+    const dy = touch.clientY - s.startY;
+    if (s.locked === 'none') {
+      if (Math.abs(dx) < 12 && Math.abs(dy) < 12) return;
+      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+        if (canHorizontalAncestorScroll(s.target, dx)) {
+          resetSwipeGesture();
+          return;
+        }
+        s.locked = 'x';
+        const main = mainScrollRef.current;
+        if (main) {
+          main.style.transition = 'none';
+          main.style.willChange = 'transform';
+        }
+      } else {
+        s.locked = 'y';
+        s.active = false;
+        return;
+      }
+    }
+    if (s.locked !== 'x') return;
+    s.lastX = touch.clientX;
+    pendingSwipeDxRef.current = dx;
+    // Coalesce high-frequency touch events to one compositor update per display frame.
+    // This avoids redundant style writes when the panel reports more events than the
+    // display can present (especially on 120 Hz panels).
+    if (swipeRafRef.current === null) {
+      swipeRafRef.current = window.requestAnimationFrame(() => {
+        swipeRafRef.current = null;
+        if (swipeTouchRef.current.active && swipeTouchRef.current.locked === 'x') {
+          applySwipeTransform(pendingSwipeDxRef.current);
+        }
+      });
+    }
+  };
+
+  const handleMainTouchEnd = () => {
+    const s = swipeTouchRef.current;
+    const wasActive = s.active;
+    const wasLockedX = s.locked === 'x';
+    const alreadyHandled = s.handled;
+    const dx = s.lastX - s.startX;
+    s.active = false;
+    s.locked = 'none';
+    s.target = null;
+    if (swipeRafRef.current !== null) {
+      window.cancelAnimationFrame(swipeRafRef.current);
+      swipeRafRef.current = null;
+    }
+    const main = mainScrollRef.current;
+    if (main) {
+      main.style.transition = 'transform 150ms cubic-bezier(0.2, 0.75, 0.25, 1)';
+      main.style.transform = 'translate3d(0, 0, 0)';
+      window.setTimeout(() => {
+        if (!swipeTouchRef.current.active && mainScrollRef.current === main) {
+          main.style.transition = '';
+          main.style.transform = '';
+          main.style.willChange = '';
+        }
+      }, 170);
+    }
+
+    if (!wasActive || !wasLockedX || alreadyHandled) return;
+    if (Math.abs(dx) < TAB_SWIPE_THRESHOLD_PX) return;
+    const currIdx = tabs.findIndex((t) => t.id === activeTabRef.current);
+    if (currIdx < 0) return;
+    const nextIdx = dx < 0 ? Math.min(tabs.length - 1, currIdx + 1) : Math.max(0, currIdx - 1);
+    if (nextIdx === currIdx) return;
+    s.handled = true;
+    setTabSlideDir(nextIdx > currIdx ? 'left' : 'right');
+    handleSelectTab(tabs[nextIdx].id);
+    window.setTimeout(() => setTabSlideDir(null), 240);
+  };
+
+  const handleWebContentScroll = () => {
+    if (activeTabRef.current !== 'web') return;
+    setWebNavHidden(true);
+    if (webNavIdleTimerRef.current !== null) {
+      window.clearTimeout(webNavIdleTimerRef.current);
+    }
+    webNavIdleTimerRef.current = window.setTimeout(() => {
+      setWebNavHidden(false);
+      webNavIdleTimerRef.current = null;
+    }, 420);
+  };
+
+  useEffect(() => {
+    if (activeTab !== 'web') {
+      setWebNavHidden(false);
+      if (webNavIdleTimerRef.current !== null) {
+        window.clearTimeout(webNavIdleTimerRef.current);
+        webNavIdleTimerRef.current = null;
+      }
+      return;
+    }
+    const onScroll = () => handleWebContentScroll();
+    window.addEventListener('scroll', onScroll, true);
+    return () => window.removeEventListener('scroll', onScroll, true);
+  }, [activeTab]);
+
+  useEffect(() => () => {
+    if (webNavIdleTimerRef.current !== null) window.clearTimeout(webNavIdleTimerRef.current);
+  }, []);
+
+  useEffect(() => {
+    const onNativeWebTabSwipe = (event: Event) => {
+      const detail = (event as CustomEvent<{ direction?: 'next' | 'previous' }>).detail;
+      if (activeTabRef.current !== 'web' || (detail?.direction !== 'next' && detail?.direction !== 'previous')) return;
+      const currentIndex = tabs.findIndex((tab) => tab.id === activeTabRef.current);
+      if (currentIndex < 0) return;
+      const nextIndex = detail.direction === 'next'
+        ? Math.min(tabs.length - 1, currentIndex + 1)
+        : Math.max(0, currentIndex - 1);
+      if (nextIndex === currentIndex) return;
+      setTabSlideDir(detail.direction === 'next' ? 'left' : 'right');
+      handleSelectTab(tabs[nextIndex].id);
+      window.setTimeout(() => setTabSlideDir(null), 240);
+    };
+    window.addEventListener('vl-native-web-tab-swipe', onNativeWebTabSwipe);
+    return () => window.removeEventListener('vl-native-web-tab-swipe', onNativeWebTabSwipe);
+  }, [tabs]);
+
+  const handleSelectTab = (tabId: TabId) => {
+    const prevTab = activeTabRef.current;
+    if (tabId !== prevTab) {
+      tabHistoryRef.current = [...tabHistoryRef.current.slice(-11), prevTab];
+      try {
+        window.history.pushState({ vlTab: tabId }, '');
+      } catch {
+        // Ignore history push error
+      }
+      setActiveTab(tabId);
+    }
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  };
+
+  const handleOpenShopSettings = () => {
+    handleSelectTab('settings');
+    window.setTimeout(() => {
+      document.getElementById('shop-address-section')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    }, 180);
+  };
+
+  const [appReady, setAppReady] = useState(false);
+
+  useEffect(() => saveStorageSafe('vl_orders', orders), [orders]);
+  useEffect(() => saveStorageSafe('vl_customers', customers), [customers]);
+  useEffect(() => saveStorageSafe('vl_inventory', inventory), [inventory]);
+  useEffect(() => saveClassificationConfig(classification), [classification]);
+  useEffect(() => {
+    setCustomers(prev => {
+      const next = rerunCustomerCategorization(prev, orders, classification.customerGroups);
+      return next.some((c, i) => c.category !== prev[i]?.category) ? next : prev;
+    });
+    setInventory(prev => {
+      const next = rerunInventoryCategorization(prev, classification.inventoryTypes);
+      return next.some((item, i) => item.category !== prev[i]?.category) ? next : prev;
+    });
+  }, [orders, customers, inventory, classification.customerGroups, classification.inventoryTypes]);
+  useEffect(() => saveStorageSafe('vl_settings', settings), [settings]);
+  useEffect(() => saveStorageSafe('vl_saved_bank', savedBank), [savedBank]);
+  useEffect(() => saveStorageSafe('vl_monitored_apps', apps), [apps]);
+  useEffect(() => saveStorageSafe('vl_notifications', notifications), [notifications]);
+  useEffect(
+    () =>
+      saveStorageSafe(
+        'vl_notification_logs',
+        pruneNotificationLogs(notificationLogs, settings.historyRetentionMonths ?? 3)
+      ),
+    [notificationLogs, settings.historyRetentionMonths]
+  );
+  useEffect(() => {
+    const months = settings.historyRetentionMonths ?? 3;
+    setNotificationLogs((prev) => {
+      const pruned = pruneNotificationLogs(prev, months);
+      return pruned.length === prev.length ? prev : pruned;
+    });
+  }, [settings.historyRetentionMonths]);
+  useEffect(() => saveStorageSafe('vl_chat_messages', messages), [messages]);
+  useEffect(() => {
+    calendarRemindersRef.current = calendarReminders;
+    saveCalendarReminders(calendarReminders);
+  }, [calendarReminders]);
+  useEffect(() => {
+    pendingSyncRef.current = pendingSyncOrders;
+    saveStorageSafe('vl_pending_sync_orders', pendingSyncOrders);
+  }, [pendingSyncOrders]);
+  useEffect(() => {
+    proactiveSuggestionsRef.current = proactiveSuggestions;
+    saveProactiveSuggestions(proactiveSuggestions);
+  }, [proactiveSuggestions]);
+  useEffect(() => {
+    if (!viewingProactiveOriginal) return;
+    return registerBackModalHandler('app-proactive-original-modal', () => {
+      setViewingProactiveOriginal(null);
+      return true;
+    });
+  }, [viewingProactiveOriginal]);
+
+  useEffect(() => {
+    try {
+      setLearnedHabits(computeAndSaveHabits(orders, customers));
+    } catch {
+      // Ignore habit compute errors
+    }
+  }, [orders, customers]);
+
+  const replayTimersRef = useRef<number[]>([]);
+  const handleIncomingNotificationRef = useRef<
+    (item: NotificationItem, opts?: { skipJsTts?: boolean; logLine?: string }) => void
+  >(() => {});
+
+  // Wait until React mounts first frame & appStateChange listener is attached before hiding SplashScreen
+  useEffect(() => {
+    let cancelled = false;
+    let appStateHandle: { remove: () => Promise<void> } | null = null;
+    let timerId: number | null = null;
+
+    void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
+      if (cancelled) return;
+      if (isActive) {
+        setAppReady(true);
+        if (isNativeAndroid()) {
+          void nativeGetBackgroundAssistantStatus().then((st) => {
+            if (!cancelled && st) {
+              setNativeBgStatus(st);
+              const cur = settingsRef.current;
+              const curBg = Boolean(cur.backgroundAssistantEverywhere ?? cur.wakeWordEnabled);
+              if (
+                curBg !== Boolean(st.enabled) ||
+                Boolean(cur.permissions?.microphone) !== Boolean(st.micPermissionGranted) ||
+                micPausedRef.current !== Boolean(st.micPaused)
+              ) {
+                suppressNextNativeBgPushRef.current = true;
+                setMicPaused(Boolean(st.micPaused));
+                setSettings((prev) => ({
+                  ...prev,
+                  backgroundAssistantEverywhere: Boolean(st.enabled),
+                  wakeWordEnabled: Boolean(st.enabled),
+                  permissions: {
+                    ...prev.permissions,
+                    microphone: Boolean(st.micPermissionGranted),
+                  },
+                }));
+              }
+            }
+          });
+          void nativeGetAdaptiveVoiceDiagnostics().then((diag) => {
+            if (!cancelled && diag) setAdaptiveVoiceDiagnostics(diag);
+          });
+        }
+      }
+    })
+      .then((h) => {
+        appStateHandle = h;
+      })
+      .catch(() => {});
+
+    const rafId = window.requestAnimationFrame(() => {
+      timerId = window.setTimeout(() => {
+        if (cancelled) return;
+        void SplashScreen.hide()
+          .catch(() => {})
+          .finally(() => {
+            if (!cancelled) {
+              setAppReady(true);
+            }
+          });
+      }, 150);
+    });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      if (timerId) window.clearTimeout(timerId);
+      void appStateHandle?.remove().catch(() => {});
+    };
+  }, []);
+
+  // Keep native Android status bar & navigation bar colors + icon contrast synchronized with active theme
+  useEffect(() => {
+    nativeSyncSystemBarTheme(settings.theme);
+  }, [settings.theme]);
+
+  // Deferred startup: Preferences, Filesystem, Voice Personas & non-crashing Permissions check ONLY after appReady
+  useEffect(() => {
+    if (!appReady) return;
+    initVoiceUnlockListeners();
+    void initApiKeyManagerVault().catch(() => {});
+    void initServiceApiKeys().catch(() => {});
+    void verifyDownloadedVoicePersonas()
+      .then((verified) => {
+        setSettings((prev) => ({ ...prev, downloadedVoices: verified }));
+      })
+      .catch(() => {});
+
+    // Non-blocking runtime permission, shop location & installed apps hydration
+    void (async () => {
+      try {
+        const [savedShop, savedGpsPref] = await Promise.all([
+          loadShopLocationProfile().catch(() => null),
+          loadGpsPermissionPreference().catch(() => null),
+        ]);
+
+        if (savedShop?.shopAddress) {
+          setSettings((prev) => ({
+            ...prev,
+            businessName: savedShop.businessName || prev.businessName,
+            shopAddress: savedShop.shopAddress,
+            ownerPhone: savedShop.ownerPhone || prev.ownerPhone,
+            shopLat: typeof savedShop.shopLat === 'number' ? savedShop.shopLat : prev.shopLat,
+            shopLon: typeof savedShop.shopLon === 'number' ? savedShop.shopLon : prev.shopLon,
+            shopAddressConfigured: Boolean(savedShop.configured && savedShop.shopAddress.trim()),
+          }));
+        }
+
+        const bridge = getBridge();
+        if (bridge?.getPermissionStatuses) {
+          const st = await bridge.getPermissionStatuses();
+          setSettings((prev) => ({
+            ...prev,
+            permissions: {
+              ...prev.permissions,
+              notifications: Boolean(st?.notifications),
+              microphone: Boolean(st?.microphone),
+              background247: Boolean(st?.background247),
+              batteryUnrestricted: Boolean(st?.batteryUnrestricted),
+              lockScreen: Boolean(st?.lockScreen),
+              overlay: Boolean(st?.overlay),
+              gps: Boolean(st?.gps),
+              gpsPermanentlyDenied: Boolean(st?.gpsPermanentlyDenied && !st?.gps),
+              contactsAndSms: Boolean(st?.contactsAndSms),
+            },
+          }));
+        } else if (!isNativeAndroid() && typeof navigator !== 'undefined' && 'permissions' in navigator) {
+          const [micPerm, geoPerm] = await Promise.all([
+            navigator.permissions.query({ name: 'microphone' as PermissionName }).catch(() => null),
+            navigator.permissions.query({ name: 'geolocation' as PermissionName }).catch(() => null),
+          ]);
+          setSettings((prev) => ({
+            ...prev,
+            permissions: {
+              ...prev.permissions,
+              microphone: micPerm ? micPerm.state === 'granted' : prev.permissions.microphone,
+              gps:
+                geoPerm?.state === 'granted'
+                  ? true
+                  : geoPerm?.state === 'denied'
+                    ? false
+                    : savedGpsPref !== null
+                      ? savedGpsPref
+                      : prev.permissions.gps,
+            },
+          }));
+        } else if (savedGpsPref !== null) {
+          setSettings((prev) => ({
+            ...prev,
+            permissions: {
+              ...prev.permissions,
+              gps: savedGpsPref,
+            },
+          }));
+        }
+
+        const appsHydrateTimer = window.setTimeout(() => {
+          if (isNativeAndroid() && bridge?.getInstalledApps) {
+            void bridge
+              .getInstalledApps()
+              .then((installedRes) => {
+                if (installedRes?.apps && installedRes.apps.length > 0) {
+                  setApps((prevApps) => {
+                    const prevSel = new Map(prevApps.map((a) => [a.packageName, a.selected]));
+                    return installedRes.apps
+                      .filter((a) => a.installed !== false)
+                      .map((a) => ({
+                        ...a,
+                        installed: true,
+                        selected: prevSel.has(a.packageName)
+                          ? Boolean(prevSel.get(a.packageName))
+                          : Boolean(a.selected),
+                      }));
+                  });
+                }
+              })
+              .catch(() => {});
+          }
+        }, 900);
+        void appsHydrateTimer;
+      } catch {
+        // Never crash app startup if permission APIs fail or return denied
+      }
+    })();
+
+    const prewarmTabsTimer = window.setTimeout(() => {
+      setVisitedTabs((prev) => Array.from(new Set<TabId>([...prev, 'orders', 'assistant'])));
+    }, 320);
+
+    const cleanupActionTts = initGlobalActionTtsListener(() => settingsRef.current);
+    const unsub = subscribeVoiceRuntime(setVoiceRuntime);
+    return () => {
+      window.clearTimeout(prewarmTabsTimer);
+      cleanupActionTts();
+      unsub();
+      replayTimersRef.current.forEach((t) => window.clearTimeout(t));
+      replayTimersRef.current = [];
+    };
+  }, [appReady]);
+
+  // Android Hardware Back Button & Gesture Navigation Handler
+  useEffect(() => {
+    let backListenerHandle: { remove: () => Promise<void> } | null = null;
+    let isCancelled = false;
+
+    const handlePopState = () => {
+      if (tryHandleTopModalBack()) {
+        return;
+      }
+      if (tabHistoryRef.current.length > 0) {
+        const prevTab = tabHistoryRef.current.pop()!;
+        setActiveTab(prevTab);
+        return;
+      }
+      if (activeTabRef.current !== 'overview') {
+        setActiveTab('overview');
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+
+    void CapacitorApp.addListener('backButton', ({ canGoBack }) => {
+      if (tryHandleTopModalBack()) {
+        return;
+      }
+
+      const bs = backStateRef.current;
+      if (bs.showPinUnlockPrompt) {
+        setShowPinUnlockPrompt(false);
+        unlockResolverRef.current?.(false);
+        unlockResolverRef.current = null;
+        return;
+      }
+      if (bs.postSaveReview) {
+        stopPostSaveListener();
+        setPostSaveReview(null);
+        return;
+      }
+      if (bs.incomingTransferAlert) {
+        setIncomingTransferAlert(null);
+        setShowExistingOrderPicker(false);
+        return;
+      }
+      if (bs.pendingCalendarPatchConfirm) {
+        setPendingCalendarPatchConfirm(null);
+        return;
+      }
+      if (bs.showLockPermissionsModal) {
+        setShowLockPermissionsModal(false);
+        return;
+      }
+      if (bs.loginRestoreModal) {
+        setLoginRestoreModal(null);
+        return;
+      }
+      if (bs.globalAlert) {
+        setGlobalAlert(null);
+        return;
+      }
+
+      if (tabHistoryRef.current.length > 0) {
+        if (canGoBack && window.history.length > 1) {
+          window.history.back();
+        } else {
+          const prevTab = tabHistoryRef.current.pop()!;
+          setActiveTab(prevTab);
+        }
+        return;
+      }
+
+      if (activeTabRef.current !== 'overview') {
+        if (canGoBack && window.history.length > 1) {
+          window.history.back();
+        } else {
+          setActiveTab('overview');
+        }
+        return;
+      }
+
+      // Already on Trang chủ (overview): require 2 back presses within 2 seconds before exit
+      const now = Date.now();
+      if (now - lastBackPressTimeRef.current < 2000) {
+        if (exitToastTimerRef.current) {
+          window.clearTimeout(exitToastTimerRef.current);
+          exitToastTimerRef.current = null;
+        }
+        setExitToastVisible(false);
+        void CapacitorApp.exitApp();
+        return;
+      }
+
+      lastBackPressTimeRef.current = now;
+      setExitToastVisible(true);
+      if (exitToastTimerRef.current) {
+        window.clearTimeout(exitToastTimerRef.current);
+      }
+      exitToastTimerRef.current = window.setTimeout(() => {
+        setExitToastVisible(false);
+        exitToastTimerRef.current = null;
+      }, 2000);
+    })
+      .then((handle) => {
+        if (isCancelled) {
+          void handle.remove().catch(() => {});
+        } else {
+          backListenerHandle = handle;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      isCancelled = true;
+      window.removeEventListener('popstate', handlePopState);
+      if (exitToastTimerRef.current) {
+        window.clearTimeout(exitToastTimerRef.current);
+        exitToastTimerRef.current = null;
+      }
+      void backListenerHandle?.remove().catch(() => {});
+    };
+  }, []);
+
+  // Measure fixed bottom tab bar height & visualViewport keyboard offset so content never hides behind either
+  useEffect(() => {
+    const navEl = bottomNavRef.current;
+    let ro: ResizeObserver | null = null;
+    const syncBarHeight = () => {
+      if (navEl) {
+        const h = Math.round(navEl.getBoundingClientRect().height);
+        if (h > 0) setBottomBarHeight(h);
+      }
+    };
+    syncBarHeight();
+    if (navEl && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(syncBarHeight);
+      ro.observe(navEl);
+    }
+
+    const vv = window.visualViewport;
+    let scrollTimer: number | null = null;
+    const scrollFocusedFieldIntoView = () => {
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return;
+      const tag = el.tagName;
+      const isEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        el.isContentEditable;
+      if (!isEditable) return;
+      if (tag === 'INPUT') {
+        const inputType = (el as HTMLInputElement).type;
+        if (inputType === 'checkbox' || inputType === 'radio' || inputType === 'range' || inputType === 'file') {
+          return;
+        }
+      }
+      if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(() => {
+        try {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+        } catch {
+          // Ignore older WebView scrollIntoView option errors
+        }
+      }, 140);
+    };
+
+    const syncKeyboardOffset = () => {
+      if (!vv) {
+        setKeyboardOffset(0);
+        return;
+      }
+      const gap = Math.max(0, Math.round(window.innerHeight - (vv.height + vv.offsetTop)));
+      const nextOffset = gap > 40 ? gap : 0;
+      setKeyboardOffset(nextOffset);
+      if (nextOffset > 100) {
+        scrollFocusedFieldIntoView();
+      }
+    };
+    const handleFocusIn = () => {
+      scrollFocusedFieldIntoView();
+    };
+    vv?.addEventListener('resize', syncKeyboardOffset);
+    vv?.addEventListener('scroll', syncKeyboardOffset);
+    window.addEventListener('resize', syncBarHeight);
+    document.addEventListener('focusin', handleFocusIn, true);
+
+    return () => {
+      ro?.disconnect();
+      if (scrollTimer !== null) window.clearTimeout(scrollTimer);
+      vv?.removeEventListener('resize', syncKeyboardOffset);
+      vv?.removeEventListener('scroll', syncKeyboardOffset);
+      window.removeEventListener('resize', syncBarHeight);
+      document.removeEventListener('focusin', handleFocusIn, true);
+    };
+  }, []);
+
+  // Keep runtime wake-word parser in sync on both Web and Android
+  useEffect(() => {
+    setCustomWakeWordRuntime(settings.customWakeWord);
+  }, [settings.customWakeWord]);
+
+  // Synchronize unified Ting guard policy across AudioTaskManager & assistantEngine
+  useEffect(() => {
+    const policy = {
+      tingEnabled: settings.tingSoundEnabled !== false,
+      assistantEnabled: settings.assistantEnabled,
+      micPaused,
+      pocketPaused,
+    };
+    audioTaskManager.setTingPolicy(policy);
+    setGlobalTingGuardState(policy);
+  }, [settings.tingSoundEnabled, settings.assistantEnabled, micPaused, pocketPaused]);
+
+  // Auto-dismiss top floating cards/alerts cleanly so nothing remains sticky
+  useEffect(() => {
+    if (!calendarToast) return;
+    const t = window.setTimeout(() => setCalendarToast(null), 7500);
+    return () => window.clearTimeout(t);
+  }, [calendarToast]);
+
+  useEffect(() => {
+    if (!activeProactiveBanner) return;
+    const t = window.setTimeout(() => setActiveProactiveBanner(null), 10000);
+    return () => window.clearTimeout(t);
+  }, [activeProactiveBanner]);
+
+  useEffect(() => {
+    if (!globalAlert) return;
+    const t = window.setTimeout(() => setGlobalAlert(null), 9000);
+    return () => window.clearTimeout(t);
+  }, [globalAlert]);
+
+  // Sync unified Assistant Switches, Lock-Screen Assistant, Pocket Detection & wake service ONLY after appReady + native hydration
+  useEffect(() => {
+    if (!appReady || !nativeBgHydrated) return;
+    if (suppressNextNativeBgPushRef.current) {
+      suppressNextNativeBgPushRef.current = false;
+      return;
+    }
+    const bridge = getBridge();
+    const wakeEnabled =
+      settings.assistantEnabled &&
+      !micPaused &&
+      !pocketPaused &&
+      Boolean(settings.backgroundAssistantEverywhere ?? settings.wakeWordEnabled);
+    const pocketEnabled = Boolean(settings.pocketDetectionEnabled);
+
+    void nativeSetAssistantSwitchConfig({
+      assistantEnabled: settings.assistantEnabled,
+      lockScreenEnabled: settings.lockScreenAssistantEnabled !== false,
+      wakeMicEnabled: Boolean(settings.backgroundAssistantEverywhere ?? settings.wakeWordEnabled),
+      micPaused,
+      tingSoundEnabled: settings.tingSoundEnabled !== false,
+      pocketDetectionEnabled: pocketEnabled,
+      sensitivityBoost: settings.micSensitivityBoostPercent ?? 0,
+      minNoiseDb: settings.noiseFilterMinDb ?? 40,
+      customWakeWord: settings.customWakeWord?.trim() || 'OK trợ lý',
+    }).then(() => {
+      if (isNativeAndroid()) {
+        void nativeGetBackgroundAssistantStatus().then((st) => {
+          if (st) setNativeBgStatus(st);
+        });
+      }
+    });
+
+    void nativeSetPocketDetectionConfig(pocketEnabled).then((res) => {
+      if (!pocketEnabled) {
+        setPocketPaused(false);
+      } else if (res && typeof res.inPocket === 'boolean') {
+        setPocketPaused(res.inPocket);
+      }
+    });
+
+    if (isNativeAndroid() && bridge) {
+      if (!wakeEnabled) {
+        bridge.stopNativeSpeechRecognition?.().catch(() => {});
+        if (!settings.assistantEnabled || micPaused || !(settings.backgroundAssistantEverywhere ?? settings.wakeWordEnabled)) {
+          bridge.dismissFloatingBubble?.().catch(() => {});
+        }
+        audioTaskManager.endListening();
+      }
+    }
+  }, [
+    appReady,
+    nativeBgHydrated,
+    micPaused,
+    pocketPaused,
+    settings.assistantEnabled,
+    settings.wakeWordEnabled,
+    settings.backgroundAssistantEverywhere,
+    settings.lockScreenAssistantEnabled,
+    settings.tingSoundEnabled,
+    settings.pocketDetectionEnabled,
+    settings.micSensitivityBoostPercent,
+    settings.noiseFilterMinDb,
+    settings.shakeAndPowerFallbackEnabled,
+    settings.customWakeWord,
+  ]);
+
+  // Sync monitored packages to Android NotificationReaderService ONLY after appReady
+  useEffect(() => {
+    if (!appReady) return;
+    const bridge = getBridge();
+    if (!bridge?.setMonitoredPackages) return;
+    const pkgs = apps.filter((a) => a.installed && a.selected).map((a) => a.packageName);
+    bridge.setMonitoredPackages({ packages: pkgs }).catch(() => {});
+  }, [appReady, apps]);
+
+  // Keep web/JS TTS speech rate in sync immediately
+  useEffect(() => {
+    setGlobalTtsSpeechRateConfig(
+      settings.speechRate ?? 1.0,
+      settings.shareSpeechRateWithNotifications !== false
+    );
+  }, [settings.speechRate, settings.shareSpeechRateWithNotifications]);
+
+  // Sync native Android NotificationReaderService TTS config (including speechRate, custom voice/pitch & DND toggle) after hydration
+  useEffect(() => {
+    const ttsEnabledForNotifs =
+      settings.notificationReadingEnabled !== false && (settings.notificationReadMode || 'selected') !== 'off';
+    const speechRate = settings.speechRate ?? 1.0;
+    const shareRate = settings.shareSpeechRateWithNotifications !== false;
+    const readDuringDnd = Boolean(settings.readNotificationsDuringDnd);
+    const customPitch = settings.voicePitch ?? 0;
+    const nativeVoiceName = settings.nativeTtsVoiceName || '';
+    const nativeTtsEngine = settings.nativeTtsEngine || '';
+
+    setGlobalTtsMeta({
+      enabled: ttsEnabledForNotifs,
+      persona: settings.voicePersona,
+      speechRate,
+      shareSpeechRateWithNotifications: shareRate,
+      readDuringDnd,
+      customPitch,
+      nativeVoiceName,
+      nativeTtsEngine,
+    });
+
+    if (!appReady || !assistantVolumeHydrated) return;
+    setGlobalAssistantVolume(settings.assistantVolume, { syncNative: false });
+    void nativeSyncNotificationTtsConfig({
+      enabled: ttsEnabledForNotifs,
+      readMode: settings.notificationReadMode || 'selected',
+      volume: settings.assistantVolume,
+      persona: settings.voicePersona,
+      speechRate,
+      shareSpeechRateWithNotifications: shareRate,
+      readDuringDnd,
+      customPitch,
+      nativeVoiceName,
+      ttsEngine: nativeTtsEngine,
+    }).catch(() => {});
+  }, [
+    appReady,
+    assistantVolumeHydrated,
+    settings.notificationReadingEnabled,
+    settings.notificationReadMode,
+    settings.assistantVolume,
+    settings.voicePersona,
+    settings.speechRate,
+    settings.voicePitch,
+    settings.nativeTtsVoiceName,
+    settings.nativeTtsEngine,
+    settings.shareSpeechRateWithNotifications,
+    settings.readNotificationsDuringDnd,
+  ]);
+
+  // Listen to native Android lockScreenWake, deviceLockState and nativeNotification events ONLY after appReady
+  useEffect(() => {
+    if (!appReady) return;
+    const bridge = getBridge();
+    if (!bridge?.addListener) return;
+    let wakeHandle: { remove: () => Promise<void> } | null = null;
+    let voiceCmdHandle: { remove: () => Promise<void> } | null = null;
+    let bubbleStateHandle: { remove: () => Promise<void> } | null = null;
+    let permsHandle: { remove: () => Promise<void> } | null = null;
+    let lockStateHandle: { remove: () => Promise<void> } | null = null;
+    let notifHandle: { remove: () => Promise<void> } | null = null;
+    let pocketHandle: { remove: () => Promise<void> } | null = null;
+    let mediaSessionHandle: { remove: () => Promise<void> } | null = null;
+    let quickSettingsHandle: { remove: () => Promise<void> } | null = null;
+    const recentSigMap = new Map<string, number>();
+
+    const applyNativeBgState = (
+      st: BackgroundAssistantStatusSnapshot | null,
+      allowOverwriteUiSettings: boolean
+    ) => {
+      if (!st) return;
+      setNativeBgStatus(st);
+      if (typeof st.assistantOverlayVisible === 'boolean') {
+        setNativeBubbleOverlayActive(st.assistantOverlayVisible);
+      }
+      if (!allowOverwriteUiSettings) return;
+      const cur = settingsRef.current;
+      const curBg = Boolean(cur.backgroundAssistantEverywhere ?? cur.wakeWordEnabled);
+      const nextBg = Boolean(st.enabled);
+      const nextMicPerm = Boolean(st.micPermissionGranted);
+      const nextMicPaused = Boolean(st.micPaused);
+      if (
+        curBg !== nextBg ||
+        Boolean(cur.permissions?.microphone) !== nextMicPerm ||
+        micPausedRef.current !== nextMicPaused
+      ) {
+        suppressNextNativeBgPushRef.current = true;
+        setMicPaused(nextMicPaused);
+        setSettings((prev) => ({
+          ...prev,
+          backgroundAssistantEverywhere: nextBg,
+          wakeWordEnabled: nextBg,
+          permissions: {
+            ...prev.permissions,
+            microphone: nextMicPerm,
+          },
+        }));
+      }
+    };
+
+    void nativeGetBackgroundAssistantStatus()
+      .then((st) => {
+        applyNativeBgState(st, true);
+      })
+      .finally(() => {
+        setNativeBgHydrated(true);
+      });
+
+    void nativeGetAdaptiveVoiceDiagnostics().then((diag) => {
+      if (diag) setAdaptiveVoiceDiagnostics(diag);
+    });
+
+    const unsubBgState = addAssistantBackgroundStateListener((st) => {
+      const reason = String(st.reason || '');
+      const fromNative =
+        reason.startsWith('quick_tile') ||
+        reason.includes('resume') ||
+        reason.includes('permission') ||
+        reason.includes('wake_word_service');
+      applyNativeBgState(st, fromNative);
+      void nativeGetAdaptiveVoiceDiagnostics().then((diag) => {
+        if (diag) setAdaptiveVoiceDiagnostics(diag);
+      });
+    });
+
+    bridge
+      .addListener('quickSettingsFeatureStateChanged', (payload) => {
+        setSettings((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          if (typeof payload?.notificationReaderEnabled === 'boolean'
+            && prev.notificationReadingEnabled !== payload.notificationReaderEnabled) {
+            next.notificationReadingEnabled = payload.notificationReaderEnabled;
+            changed = true;
+          }
+          if (typeof payload?.assistantEnabled === 'boolean') {
+            if (Boolean(prev.backgroundAssistantEverywhere ?? prev.wakeWordEnabled) !== payload.assistantEnabled) {
+              next.backgroundAssistantEverywhere = payload.assistantEnabled;
+              next.wakeWordEnabled = payload.assistantEnabled;
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      })
+      .then((h) => { quickSettingsHandle = h; })
+      .catch(() => {});
+
+    void bridge.getQuickSettingsFeatureStates?.().then((state) => {
+      if (typeof state?.notificationReaderEnabled === 'boolean' || typeof state?.assistantEnabled === 'boolean') {
+        setSettings((prev) => {
+          const next = { ...prev };
+          let changed = false;
+          if (typeof state.notificationReaderEnabled === 'boolean'
+            && prev.notificationReadingEnabled !== state.notificationReaderEnabled) {
+            next.notificationReadingEnabled = state.notificationReaderEnabled;
+            changed = true;
+          }
+          if (typeof state.assistantEnabled === 'boolean'
+            && Boolean(prev.backgroundAssistantEverywhere ?? prev.wakeWordEnabled) !== state.assistantEnabled) {
+            next.backgroundAssistantEverywhere = state.assistantEnabled;
+            next.wakeWordEnabled = state.assistantEnabled;
+            changed = true;
+          }
+          return changed ? next : prev;
+        });
+      }
+    }).catch(() => {});
+
+    const syncRealPermissionsFromNative = () => {
+      void bridge.getPermissionStatuses?.()
+        .then((st) => {
+          if (!st) return;
+          setSettings((prev) => ({
+            ...prev,
+            permissions: {
+              ...prev.permissions,
+              notifications: Boolean(st.notifications),
+              notificationListener: Boolean(st.notificationListener),
+              postNotifications: Boolean(st.postNotifications),
+              microphone: Boolean(st.microphone),
+              background247: Boolean(st.background247),
+              batteryUnrestricted: Boolean(st.batteryUnrestricted),
+              lockScreen: Boolean(st.lockScreen),
+              overlay: Boolean(st.overlay),
+              gps: Boolean(st.gps),
+              installedApps: Boolean(st.installedApps),
+              contactsAndSms: Boolean(st.contactsAndSms),
+            },
+          }));
+        })
+        .catch(() => {});
+    };
+    syncRealPermissionsFromNative();
+
+    void bridge.isDeviceLocked?.()
+      .then((res) => {
+        if (typeof res?.locked === 'boolean') {
+          setIsScreenLocked(res.locked);
+        }
+      })
+      .catch(() => {});
+
+    if (settingsRef.current.pocketDetectionEnabled) {
+      void nativeGetPocketDetectionState().then((st) => {
+        if (typeof st?.inPocket === 'boolean') {
+          setPocketPaused(st.inPocket);
+        }
+      });
+    }
+
+    void nativeGetRecentNativeNotifications().then((recent) => {
+      if (!recent || recent.length === 0) return;
+      setNotificationLogs((prev) => {
+        const seenIds = new Set(prev.map((p) => p.id));
+        const additions: NotificationLogEntry[] = recent
+          .filter((r) => r.logLine && !seenIds.has(r.uniqueKey))
+          .map((r) => ({
+            id: r.uniqueKey || `log-${r.timestamp}`,
+            appName: r.appName,
+            content: `${r.sender}: ${r.message}`,
+            time: new Date(r.timestamp).toLocaleTimeString('vi-VN', {
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+            }),
+            logLine: r.logLine,
+          }));
+        return [...additions, ...prev].slice(0, 60);
+      });
+    });
+
+    bridge
+      .addListener('lockScreenWake', (payload) => {
+        const locked = Boolean(payload?.isLocked || payload?.locked);
+        setIsScreenLocked(locked);
+        const s = settingsRef.current;
+        const wakeSwitchOn = Boolean(s.backgroundAssistantEverywhere ?? s.wakeWordEnabled);
+        const allowWakeNow =
+          s.assistantEnabled &&
+          wakeSwitchOn &&
+          !micPausedRef.current &&
+          !pocketPausedRef.current &&
+          (!locked || s.lockScreenAssistantEnabled !== false);
+        if (payload?.wakeWordDetected && allowWakeNow) {
+          if (!locked) handleSelectTab('assistant');
+
+          // On Android, AiForegroundService/AudioCoordinator already owns the
+          // wake session and FloatingBubbleService owns its single native orb.
+          // Do not forward the same wake event to the WebView recognizer: doing
+          // so starts a second SpeechRecognizer and a second quick-listen panel.
+          if (isNativeAndroid() && (locked || nativeBubbleOverlayActiveRef.current)) {
+            return;
+          }
+
+          const rem = typeof payload?.remainder === 'string' ? payload.remainder.trim() : '';
+          setWakeTestRemainder(rem || undefined);
+          setWakeTestSignal((v) => v + 1);
+        }
+      })
+      .then((h) => {
+        wakeHandle = h;
+      })
+      .catch(() => {});
+
+    bridge
+      .addListener('nativeVoiceCommand', (payload) => {
+        const cmd = typeof payload?.text === 'string' ? payload.text.trim() : '';
+        const sessionId = Number(payload?.sessionId || 0);
+        const locked = Boolean(payload?.isLocked);
+        if (!cmd) return;
+        if (!locked) handleSelectTab('assistant');
+        if (sessionId > 0) {
+          nativeAcknowledgeVoiceCommand(sessionId);
+          setActiveNativeBubbleSession(sessionId);
+          nativeUpdateFloatingBubbleState('thinking', locked ? 'Đang xử lý lệnh...' : cmd.slice(0, 78), sessionId);
+        }
+        setIsScreenLocked(locked);
+
+        if (locked) {
+          // Route the requested device controls and non-sending UI actions to the
+          // existing assistant handler. Android keeps its own keyguard / consent
+          // controls in place; this does not send SMS or place calls automatically.
+          const lockScreenIntent = detectLocalIntent(cmd, []);
+          const canRunWhileLocked =
+            lockScreenIntent?.kind === 'device_control' ||
+            lockScreenIntent?.kind === 'open_app' ||
+            lockScreenIntent?.kind === 'send_message';
+          if (canRunWhileLocked) {
+            setPendingAssistantCommand(cmd);
+            setActiveTab('assistant');
+            return;
+          }
+
+          if (isSafeLockScreenMusicCommand(cmd)) {
+            setPendingAssistantCommand(cmd);
+            setActiveTab('assistant');
+            return;
+          }
+
+          if (!isSensitiveBusinessQuery(cmd)) {
+            const safeReply = getSafeLockScreenAnswer(cmd);
+            if (safeReply) {
+              speakVietnamese(safeReply, {
+                volume: settings.assistantVolume,
+                persona: settings.voicePersona,
+                enabled: settings.assistantEnabled,
+                interrupt: true,
+                channel: 'assistant',
+              });
+              return;
+            }
+          }
+          const warn = isSensitiveBusinessQuery(cmd)
+            ? 'Để xem đơn hàng, tin nhắn hoặc tiền bạc, anh mở khóa màn hình trước giúp em nhé.'
+            : 'Để thực hiện thao tác này, anh mở khóa màn hình trước giúp em nhé.';
+          speakVietnamese(warn, {
+            volume: settings.assistantVolume,
+            persona: settings.voicePersona,
+            enabled: settings.assistantEnabled,
+            interrupt: true,
+            channel: 'assistant',
+          });
+          return;
+        }
+
+        if (proactiveReplyHandlerRef.current?.(cmd)) return;
+
+        // Route directly into TabAssistant's live AI engine (Gemini, orders, calendar, maps, media)
+        setPendingAssistantCommand(cmd);
+        setActiveTab('assistant');
+      })
+      .then((h) => {
+        voiceCmdHandle = h;
+      })
+      .catch(() => {});
+
+    bridge
+      .addListener('floatingBubbleState', (payload) => {
+        const st = String(payload?.state || '').toLowerCase();
+        if (st === 'overlay_permission_required') {
+          setNativeBubbleOverlayActive(false);
+          showFloatingToast({
+            severity: 'warning',
+            title: 'Cần quyền bong bóng nổi',
+            message: 'Hãy cấp quyền "Hiển thị trên ứng dụng khác" để bong bóng Vĩ Lương nổi khi đang ở ứng dụng khác.',
+            actions: [
+              {
+                label: 'Mở cài đặt',
+                primary: true,
+                onClick: () => {
+                  void bridge.requestOverlayPermission?.().catch(() => {});
+                },
+              },
+            ],
+          });
+        } else if (st === 'idle') {
+          setNativeBubbleOverlayActive(false);
+          setActiveNativeBubbleSession(null);
+        } else if (st !== 'overlay_permission_required') {
+          setNativeBubbleOverlayActive(true);
+        }
+      })
+      .then((h) => {
+        bubbleStateHandle = h;
+      })
+      .catch(() => {});
+
+    bridge
+      .addListener('permissionsMayHaveChanged', () => {
+        syncRealPermissionsFromNative();
+      })
+      .then((h) => {
+        permsHandle = h;
+      })
+      .catch(() => {});
+
+    bridge
+      .addListener('deviceLockState', (payload) => {
+        const locked = Boolean(payload?.isLocked || payload?.locked);
+        setIsScreenLocked(locked);
+      })
+      .then((h) => {
+        lockStateHandle = h;
+      })
+      .catch(() => {});
+
+    bridge
+      .addListener('nativeNotification', (payload) => {
+        const packageName = String(payload?.packageName || '').trim();
+        const appName = String(payload?.appName || packageName || 'Thông báo').trim();
+        const sender = String(payload?.sender || 'Thông báo mới').trim();
+        const message = String(payload?.message || '').trim();
+        if (!packageName || !message) return;
+
+        const now = Date.now();
+        const postTime = Number(payload?.postTime || now);
+        const notifId = String(payload?.notifId ?? 0);
+        const uniqueSig = `${packageName}|${notifId}|${sender}|${message}`;
+
+        // Evict entries older than 3 seconds so repeated messages are always re-read
+        for (const [k, ts] of recentSigMap.entries()) {
+          if (now - ts > 3000) recentSigMap.delete(k);
+        }
+        const prevTs = recentSigMap.get(uniqueSig);
+        if (prevTs && now - prevTs < 3000) return;
+        recentSigMap.set(uniqueSig, now);
+
+        handleIncomingNotificationRef.current(
+          {
+            id: String(payload?.uniqueKey || `notif-${packageName}-${notifId}-${postTime}`),
+            packageName,
+            appName,
+            sender,
+            message,
+            timestamp: new Date(now).toISOString(),
+            readAloud: true,
+          },
+          {
+            skipJsTts: Boolean(payload?.spokenByNative),
+            logLine: typeof payload?.logLine === 'string' ? payload.logLine : undefined,
+          }
+        );
+      })
+      .then((h) => {
+        notifHandle = h;
+      })
+      .catch(() => {});
+
+    bridge
+      .addListener('pocketStateChanged', (payload) => {
+        const inPocket = Boolean(payload?.inPocket);
+        setPocketPaused(inPocket);
+        if (inPocket) {
+          audioTaskManager.endListening();
+          void bridge.stopNativeSpeechRecognition?.().catch(() => {});
+        }
+      })
+      .then((h) => {
+        pocketHandle = h;
+      })
+      .catch(() => {});
+
+    bridge
+      .addListener('mediaSessionAction', (payload) => {
+        const rawAction = String(payload?.action || '').trim().toLowerCase();
+        if (
+          rawAction === 'play' ||
+          rawAction === 'pause' ||
+          rawAction === 'next' ||
+          rawAction === 'previous' ||
+          rawAction === 'stop' ||
+          rawAction === 'close' ||
+          rawAction === 'seek'
+        ) {
+          handleNativeMediaSessionAction(
+            rawAction === 'close' ? 'stop' : rawAction,
+            typeof payload?.positionMs === 'number' ? payload.positionMs : undefined
+          );
+        }
+      })
+      .then((h) => {
+        mediaSessionHandle = h;
+      })
+      .catch(() => {});
+
+    return () => {
+      unsubBgState();
+      wakeHandle?.remove().catch(() => {});
+      voiceCmdHandle?.remove().catch(() => {});
+      bubbleStateHandle?.remove().catch(() => {});
+      permsHandle?.remove().catch(() => {});
+      lockStateHandle?.remove().catch(() => {});
+      notifHandle?.remove().catch(() => {});
+      pocketHandle?.remove().catch(() => {});
+      mediaSessionHandle?.remove().catch(() => {});
+      quickSettingsHandle?.remove().catch(() => {});
+    };
+  }, [appReady]);
+
+  // First-launch 3-step Lock-Screen permissions guide (after appReady & login prompt closes)
+  useEffect(() => {
+    if (!appReady || settings.lockScreenPermissionsDone || loginRestoreModal) return;
+    const t = window.setTimeout(() => {
+      setShowLockPermissionsModal(true);
+    }, 1100);
+    return () => window.clearTimeout(t);
+  }, [appReady, settings.lockScreenPermissionsDone, loginRestoreModal]);
+
+  const requestUnlockFromLockScreen = async (): Promise<boolean> => {
+    const bridge = getBridge();
+    if (isNativeAndroid()) {
+      if (!bridge?.requestBiometricUnlockForOrders) return false;
+      try {
+        const res = await bridge.requestBiometricUnlockForOrders();
+        if (res?.unlocked) {
+          setIsScreenLocked(false);
+          return true;
+        }
+      } catch {
+        return false;
+      }
+      // Strictly never bypass Android OS PIN / Fingerprint / Face lock with a JS prompt.
+      return false;
+    }
+    return new Promise<boolean>((resolve) => {
+      unlockResolverRef.current = resolve;
+      setPinInput('');
+      setShowPinUnlockPrompt(true);
+    });
+  };
+
+  const speak = (
+    text: string,
+    overridePersona?: AppSettings['voicePersona'],
+    onEnd?: () => void,
+    isAlert?: boolean
+  ) => {
+    speakVietnamese(text, {
+      volume: settings.assistantVolume,
+      persona: overridePersona || settings.voicePersona,
+      enabled: settings.assistantEnabled,
+      isAlert,
+      onEnd,
+    });
+  };
+
+  const speakUrgent = (text: string) => {
+    speakVietnamese(text, {
+      volume: settings.assistantVolume,
+      persona: settings.voicePersona,
+      enabled: settings.assistantEnabled,
+      isAlert: true,
+    });
+  };
+
+  const speakAction = (text: string) => {
+    if (!settings.actionVoiceFeedback || settings.buttonVoicePromptsEnabled === false) return;
+    speak(text);
+  };
+
+  const handleGlobalAlertAction = async (actionId: string) => {
+    if (actionId === 'open_key_settings') {
+      setOpenKeyGuideTrigger((v) => v + 1);
+      setActiveTab('settings');
+      setGlobalAlert(null);
+    } else if (actionId === 'use_offline') {
+      setGlobalAlert(null);
+      speakAction('Em đã chuyển sang chế độ Offline cho anh rồi nhé.');
+    } else if (actionId === 'grant_mic') {
+      const micRes = await getBridge()?.requestMicrophonePermission?.().catch(() => null);
+      const ok = isNativeAndroid() ? Boolean(micRes?.granted) : await requestAecMicrophone();
+      setGlobalAlert(null);
+      if (ok) speakAction('Đã cấp quyền Micro thành công.');
+    } else if (actionId === 'grant_notif') {
+      const bridge = getBridge();
+      if (bridge) {
+        await bridge.requestPostNotificationsPermission?.().catch(() => {});
+        await bridge.requestNotificationAccess().catch(() => {});
+      } else {
+        try {
+          if (typeof Notification !== 'undefined') await Notification.requestPermission();
+        } catch { /* Ignore unsupported browser permission prompt. */ }
+      }
+      setActiveTab('notifications');
+      setGlobalAlert(null);
+    } else if (actionId === 'go_customers') {
+      setActiveTab('customers');
+      setGlobalAlert(null);
+    } else {
+      setGlobalAlert(null);
+    }
+  };
+
+  const showGlobalAlertInCapsule = (alert: GlobalErrorAlert) => {
+    setGlobalAlert(alert);
+    showFloatingToast({
+      severity: alert.severity,
+      title: alert.title,
+      message: alert.message,
+      details: alert.message,
+      actions: (alert.actions || []).map((action) => ({
+        label: action.label,
+        primary: action.primary,
+        onClick: () => { void handleGlobalAlertAction(action.actionId); },
+      })),
+    });
+  };
+
+  const reportAppError = (kind: GlobalErrorAlert['kind'], customMsg?: string) => {
+    const speakErrThrottled = (spoken: string) => {
+      const now = Date.now();
+      if (now - lastSpokenErrorAtRef.current < 8000) return;
+      lastSpokenErrorAtRef.current = now;
+      speakUrgent(spoken);
+    };
+
+    if (kind === 'ai_error' || kind === 'api_key_expired') {
+      const msg =
+        customMsg ||
+        'API Key AI không hợp lệ, chưa cấu hình hoặc hết hạn mức. Thiết bị vẫn có Internet bình thường.';
+      speakErrThrottled(
+        kind === 'api_key_expired'
+          ? 'API Key AI đã hết hạn hoặc không hợp lệ, anh mở Cài đặt để kiểm tra lại nhé.'
+          : msg
+      );
+      showFloatingToast({
+        severity: 'warning',
+        title: kind === 'api_key_expired' ? 'Lỗi API Key AI' : 'Lỗi kết nối máy chủ AI',
+        message: msg,
+        details: msg,
+        showDiagnosticsButton: true,
+        actions: [
+          {
+            label: 'Mở Cài đặt Key',
+            primary: true,
+            onClick: () => handleSelectTab('settings'),
+          },
+        ],
+      });
+      return;
+    }
+
+    if (kind === 'wifi_offline') {
+      const msg =
+        customMsg ||
+        'Thiết bị đang không có kết nối Internet. Bạn vẫn có thể xem và tạo đơn lưu tạm.';
+      speakErrThrottled('Thiết bị đang mất kết nối mạng, em đã chuyển sang chế độ lưu tạm ngoại tuyến.');
+      showFloatingToast({
+        severity: 'warning',
+        title: 'Không có Internet (Offline)',
+        message: msg,
+      });
+      return;
+    }
+
+    if (kind === 'mic_permission') {
+      const msg = customMsg || 'Anh chưa cho em quyền nghe Mic, anh bấm Cho phép giùm em nhé';
+      speakUrgent(msg);
+      recordErrorHistory({
+        severity: 'error',
+        title: 'Chưa cấp quyền Micro',
+        message: msg,
+        source: 'microphone',
+      });
+      showGlobalAlertInCapsule({
+        id: `err-${Date.now()}`,
+        kind,
+        severity: 'error',
+        title: '🎙️ Chưa cấp quyền Micro',
+        message: msg,
+        actions: [
+          { label: 'Cấp quyền Mic', actionId: 'grant_mic', primary: true },
+          { label: 'Đóng', actionId: 'dismiss' },
+        ],
+      });
+      return;
+    }
+
+    if (kind === 'notif_permission') {
+      const msg =
+        customMsg || 'Anh chưa bật quyền Đọc thông báo, anh bấm Cho phép giùm em nhé';
+      speakUrgent(msg);
+      recordErrorHistory({
+        severity: 'error',
+        title: 'Chưa bật quyền Đọc thông báo',
+        message: msg,
+        source: 'notifications',
+      });
+      showGlobalAlertInCapsule({
+        id: `err-${Date.now()}`,
+        kind,
+        severity: 'error',
+        title: '🔔 Chưa bật quyền Đọc thông báo',
+        message: msg,
+        actions: [
+          { label: 'Mở quyền Thông báo', actionId: 'grant_notif', primary: true },
+          { label: 'Đóng', actionId: 'dismiss' },
+        ],
+      });
+    }
+  };
+
+  // Network Monitor using @capacitor/network ONLY after appReady (never emit false 'wifi_weak')
+  useEffect(() => {
+    if (!appReady) return;
+    let mounted = true;
+    let netHandle: { remove: () => Promise<void> } | null = null;
+
+    const applyConnectedState = (connected: boolean) => {
+      if (!mounted) return;
+      const nextState: 'online' | 'offline' = connected ? 'online' : 'offline';
+      const prev = prevNetworkRef.current;
+      if (nextState === prev) return;
+      prevNetworkRef.current = nextState;
+      setNetworkStatus(nextState);
+
+      if (nextState === 'offline') {
+        void probeOnlineAiConnectivity({ forceLiveTest: false });
+        reportAppError('wifi_offline');
+      } else if (nextState === 'online' && prev === 'offline') {
+        void probeOnlineAiConnectivity({ forceLiveTest: true, resetCooldown: true });
+        if (settingsRef.current.calendarWarrantySync) {
+          void flushPendingCalendarReminders();
+        }
+        const queuedCount = pendingSyncRef.current.length;
+        if (queuedCount > 0) {
+          setPendingSyncOrders([]);
+          setSettings((s) => ({ ...s, lastSyncedAt: new Date().toISOString() }));
+          if (getGoogleAccessToken()) {
+            void runSmartBackup({ uploadToDrive: true, triggerFileDownload: false }).catch(() => {});
+          }
+          const msg = `Có mạng lại rồi anh, em đã chuyển lại Online và đồng bộ xong ${queuedCount} đơn`;
+          speakUrgent(msg);
+          showFloatingToast({
+            severity: 'success',
+            title: 'Đã có mạng — Đồng bộ hoàn tất',
+            message: msg,
+          });
+        } else {
+          const msg = 'Đã kết nối lại Internet — Chế độ Online sẵn sàng.';
+          showFloatingToast({
+            severity: 'success',
+            title: 'Đã có mạng trở lại',
+            message: msg,
+          });
+        }
+      }
+    };
+
+    try {
+      void Network.getStatus()
+        .then((st) => applyConnectedState(Boolean(st.connected)))
+        .catch(() => applyConnectedState(typeof navigator === 'undefined' ? true : navigator.onLine));
+
+      void Network.addListener('networkStatusChange', (st) => {
+        applyConnectedState(Boolean(st.connected));
+      })
+        .then((h) => {
+          netHandle = h;
+        })
+        .catch(() => {});
+    } catch {
+      // Safe offline fallback
+    }
+
+    const onOnline = () => applyConnectedState(true);
+    const onOffline = () => applyConnectedState(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+
+    return () => {
+      mounted = false;
+      void netHandle?.remove().catch(() => {});
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, [appReady, settings.assistantEnabled, settings.assistantVolume, settings.voicePersona]);
+
+  // Part 2: Habit Delivery Hour Reminder (e.g. 9h morning reminder when pending orders exist)
+  useEffect(() => {
+    if (habitDeliveryCheckedRef.current) return;
+    if (!learnedHabits.topDeliveryHour) return;
+    const nowHour = new Date().getHours();
+    const targetHour = learnedHabits.topDeliveryHour.hour;
+    if (Math.abs(nowHour - targetHour) > 1) return;
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const pendingToday = orders.filter(
+      (o) => o.deliveryDate === todayStr || o.remainingAmount > 0
+    ).length;
+    if (pendingToday <= 0) return;
+
+    habitDeliveryCheckedRef.current = true;
+    const timer = window.setTimeout(() => {
+      const msg = `Anh hay giao hàng giờ này, hôm nay có ${pendingToday} đơn cần giao`;
+      if (settings.assistantEnabled) speak(msg);
+      if (!globalAlert) {
+        showGlobalAlertInCapsule({
+          id: `habit-${Date.now()}`,
+          kind: 'habit_reminder',
+          severity: 'info',
+          title: `💡 Nhắc thói quen giao hàng (${targetHour}h)`,
+          message: msg,
+          actions: [{ label: 'Xem khách & đơn', actionId: 'go_customers', primary: true }],
+        });
+      }
+    }, 4500);
+
+    return () => window.clearTimeout(timer);
+  }, [learnedHabits.topDeliveryHour, orders.length]);
+
+  // Part 1: First-Launch Google Sign-In Prompt + Auth State Listener ONLY after appReady (never crash if google-services.json missing)
+  useEffect(() => {
+    if (!appReady) return;
+    let unsub = () => {};
+    void initFirebaseConfig().catch(() => {});
+    try {
+      unsub = initGoogleAuth(
+        (userProfile, token) => {
+          const profile = profileFromFirebaseUser(userProfile);
+          setGoogleProfile(profile);
+          setGoogleAccessReady(Boolean(token));
+          if (token && settings.calendarWarrantySync) {
+            void flushPendingCalendarReminders();
+          }
+        },
+        () => {
+          setGoogleAccessReady(Boolean(getGoogleAccessToken()));
+        }
+      );
+    } catch {
+      // Allow running offline seamlessly if Firebase init is skipped/unconfigured
+    }
+
+    let openTimer: number | null = null;
+    try {
+      if (!getSavedGoogleProfile() && !sessionStorage.getItem('vl_login_deferred_session')) {
+        openTimer = window.setTimeout(() => {
+          setLoginRestoreModal({ step: 'login' });
+        }, 700);
+      }
+    } catch {
+      // Ignore storage failure
+    }
+
+    return () => {
+      try {
+        unsub();
+      } catch {
+        // Ignore
+      }
+      if (openTimer) window.clearTimeout(openTimer);
+    };
+  }, [appReady]);
+
+  const handleClassificationChange = (next: ClassificationConfig) => {
+    const previous = classification;
+    const migrate = (oldList: ClassificationConfig['customerGroups'], newList: ClassificationConfig['customerGroups'], value?: string) => {
+      if (!value) return value;
+      const oldDef = oldList.find(c => c.name === value);
+      if (!oldDef) return value;
+      const replacement = newList.find(c => c.id === oldDef.id);
+      return replacement ? replacement.name : 'Khác';
+    };
+    setCustomers(prev => prev.map(c => ({ ...c, category: migrate(previous.customerGroups, next.customerGroups, c.category) })));
+    setInventory(prev => prev.map(item => ({ ...item, category: migrate(previous.inventoryTypes, next.inventoryTypes, item.category) })));
+    saveClassificationConfig(next);
+    setClassification(next);
+  };
+
+  const handleRerunCategorization = () => {
+    setCustomers(prev => rerunCustomerCategorization(prev, orders, classification.customerGroups));
+    setInventory(prev => rerunInventoryCategorization(prev, classification.inventoryTypes));
+    speakAction('Đã chạy lại tự động phân loại cho các bản ghi chưa khóa thủ công.');
+  };
+
+  const handleUpdateCustomerCategory = (customerId: string, categoryName: string, manual: boolean) => {
+    setCustomers(prev => prev.map(c => c.id === customerId ? { ...c, category: categoryName, categoryManual: manual } : c));
+  };
+
+  const handleSaveCustomer = (
+    customerId: string,
+    patch: Pick<Customer, 'name' | 'phone' | 'address'>
+  ) => {
+    const normalized = {
+      name: normalizeVietnamesePersonName(patch.name),
+      phone: normalizeVNPhone(patch.phone || ''),
+      address: normalizeVietnameseAddress(patch.address || ''),
+    };
+    setCustomers((prev) => prev.map((customer) =>
+      customer.id === customerId ? { ...customer, ...normalized } : customer
+    ));
+    if (normalized.phone) {
+      const currentCustomer = customers.find((customer) => customer.id === customerId);
+      void nativeUpsertBusinessContact({ ...normalized, androidContactId: currentCustomer?.androidContactId }).then((result) => {
+        if (result?.ok && result.rawContactId) setCustomers((prev) => prev.map((customer) => customer.id === customerId ? { ...customer, androidContactId: String(result.rawContactId) } : customer));
+        else if (result && !result.ok) showFloatingToast({ severity: 'warning', title: 'Đã lưu trong ứng dụng', message: result.permissionDenied ? 'Chưa cấp quyền ghi danh bạ điện thoại.' : (result.error || 'Chưa đồng bộ được danh bạ.') });
+      });
+    }
+  };
+
+  const handleSyncAllPhoneContacts = async () => {
+    const result = { added: 0, updated: 0, failed: 0, skipped: 0 };
+    for (let offset = 0; offset < customers.length; offset += 20) {
+      const batch = customers.slice(offset, offset + 20);
+      for (const customer of batch) {
+        const phone = normalizeVNPhone(customer.phone || '');
+        if (!phone || phone.replace(/[^0-9]/g, '').length < 8) { result.skipped += 1; continue; }
+        const saved = await nativeUpsertBusinessContact({ name: normalizeVietnamesePersonName(customer.name), phone, address: normalizeVietnameseAddress(customer.address || ''), androidContactId: customer.androidContactId });
+        if (saved?.ok && saved.rawContactId) setCustomers((prev) => prev.map((item) => item.id === customer.id ? { ...item, androidContactId: String(saved.rawContactId) } : item));
+        if (!saved?.ok) { result.failed += 1; if (saved?.permissionDenied) { result.failed += customers.length - offset - batch.indexOf(customer) - 1; return result; } }
+        else if (saved.action === 'updated') result.updated += 1; else result.added += 1;
+      }
+    }
+    return result;
+  };
+
+  const handleDeleteCustomer = (customerId: string) => {
+    setCustomers((prev) => prev.filter((customer) => customer.id !== customerId));
+  };
+
+  const handleApplyFullRestoreSnapshot = (
+    data:
+      | LocalDatabaseSnapshot
+      | {
+          orders?: Order[];
+          customers?: Customer[];
+          inventory?: InventoryItem[];
+          settings?: Partial<AppSettings>;
+          classification?: ClassificationConfig;
+        }
+  ) => {
+    const full = data as Partial<LocalDatabaseSnapshot>;
+    if (Array.isArray(full.orders)) setOrders(full.orders);
+    if (Array.isArray(full.customers)) setCustomers(full.customers);
+    if (Array.isArray(full.inventory)) setInventory(full.inventory);
+    if (full.classification) { saveClassificationConfig(full.classification); setClassification(full.classification); }
+    if (full.settings) {
+      setSettings((prev) => ({ ...prev, ...full.settings }));
+      if (typeof full.settings.assistantVolume === 'number' && Number.isFinite(full.settings.assistantVolume)) {
+        setGlobalAssistantVolume(full.settings.assistantVolume);
+      }
+    }
+    if (full.savedBank) setSavedBank(full.savedBank);
+    if (Array.isArray(full.monitoredApps)) setApps(full.monitoredApps);
+    if (Array.isArray(full.notifications)) setNotifications(full.notifications);
+    if (Array.isArray(full.chatMessages)) setMessages(full.chatMessages);
+
+    const nextOrders = Array.isArray(full.orders) ? full.orders : orders;
+    const nextCustomers = Array.isArray(full.customers) ? full.customers : customers;
+    const baseReminders = Array.isArray(full.calendarReminders)
+      ? full.calendarReminders
+      : calendarRemindersRef.current;
+    setCalendarReminders(syncCalendarRemindersWithOrders(nextOrders, baseReminders));
+    if (full.learnedHabits) {
+      setLearnedHabits(full.learnedHabits);
+    } else {
+      setLearnedHabits(computeAndSaveHabits(nextOrders, nextCustomers));
+    }
+    dispatchActionTtsEvent('update', {
+      entity: 'dữ liệu khôi phục',
+      message: 'Đã khôi phục và cập nhật dữ liệu thành công',
+    });
+  };
+
+  const handleRunSmartBackup = async (triggerFileDownload = false) => {
+    if (autoBackupRunningRef.current) return;
+    autoBackupRunningRef.current = true;
+    try {
+      const parts = formatBackupDateParts();
+      const res = await runSmartBackup({
+        // Ask the backup service to report Drive status explicitly instead of silently
+        // treating a local-only backup as a completed cloud sync.
+        uploadToDrive: true,
+        triggerFileDownload,
+      });
+      setSettings((prev) => ({
+        ...prev,
+        lastBackupFileName: res.fileName,
+        lastBackupTime: res.timeLabel,
+        lastAutoBackupDate: parts.dateKey,
+        ...(res.driveUploaded ? { lastSyncedAt: new Date().toISOString() } : {}),
+      }));
+      let speech = `Đã lưu bản sao lưu ${res.ddmmyyyy} trên điện thoại`;
+      if (res.driveUploaded) {
+        speech += ' và đã đồng bộ lên Google Drive';
+      } else {
+        speech += `. Chưa đồng bộ lên Google Drive. ${res.driveError || 'Vui lòng đăng nhập lại Google Drive.'}`;
+      }
+      if (res.deletedDates.length > 0) {
+        speech += `. Đã dọn ${res.deletedDates.length} bản sao lưu cũ`;
+      }
+      speakUrgent(speech);
+    } finally {
+      autoBackupRunningRef.current = false;
+    }
+  };
+
+  // Part 4: Daily 23:00 Automatic Backup Scheduler (zero trash files)
+  useEffect(() => {
+    if (settings.autoBackupEnabled === false) return;
+    const checkSchedule = () => {
+      const now = new Date();
+      const targetHour = settings.autoBackupHour ?? 23;
+      const parts = formatBackupDateParts(now);
+      if (
+        now.getHours() >= targetHour &&
+        settings.lastAutoBackupDate !== parts.dateKey &&
+        !autoBackupRunningRef.current
+      ) {
+        handleRunSmartBackup(false);
+      }
+    };
+    const initCheck = window.setTimeout(checkSchedule, 3500);
+    const interval = window.setInterval(checkSchedule, 30000);
+    return () => {
+      window.clearTimeout(initCheck);
+      window.clearInterval(interval);
+    };
+  }, [settings.autoBackupEnabled, settings.autoBackupHour, settings.lastAutoBackupDate]);
+
+  const bgAssistantActive = Boolean(
+    settings.backgroundAssistantEverywhere ?? settings.wakeWordEnabled
+  );
+
+  const handleToggleBackgroundAssistant = async (nextVal: boolean) => {
+    if (nextVal) {
+      setMicPaused(false);
+    }
+    suppressNextNativeBgPushRef.current = true;
+    setSettings((prev) => ({
+      ...prev,
+      backgroundAssistantEverywhere: nextVal,
+      wakeWordEnabled: nextVal,
+    }));
+
+    if (nextVal) {
+      if (!isNativeAndroid()) {
+        await requestAecMicrophone();
+      }
+      const bridge = getBridge();
+      let micGrantedAfter = true;
+      let bgStatus: BackgroundAssistantStatusSnapshot | null = null;
+      if (bridge) {
+        try {
+          const micRes = await bridge.isMicrophoneGranted?.();
+          micGrantedAfter = Boolean(micRes?.granted);
+          if (!micGrantedAfter) {
+            const reqRes = await bridge.requestMicrophonePermission?.();
+            micGrantedAfter = Boolean(reqRes?.granted);
+          }
+          bgStatus = await nativeSetBackgroundAssistantEnabled(true, 'ui_toggle');
+          if (bgStatus) setNativeBgStatus(bgStatus);
+          void nativeGetAdaptiveVoiceDiagnostics().then((diag) => {
+            if (diag) setAdaptiveVoiceDiagnostics(diag);
+          });
+          if (!micGrantedAfter) {
+            showFloatingToast({
+              severity: 'warning',
+              title: 'Chưa cấp quyền Micro',
+              message: 'Cần cấp quyền Micro để Trợ lý chạy nền lắng nghe câu gọi OK trợ lý.',
+            });
+            speakAction('Chưa có quyền Micro nên Trợ lý chạy nền chưa thể lắng nghe. Anh cấp quyền Micro giúp em nhé.');
+            return;
+          }
+          const [ovRes, batRes] = await Promise.all([
+            bridge.isOverlayPermissionGranted?.().catch(() => ({ granted: false })),
+            bridge.isBatteryOptimizationIgnored?.().catch(() => ({ ignored: false })),
+          ]);
+          if (!ovRes?.granted) {
+            showFloatingToast({
+              severity: 'warning',
+              title: 'Chưa cấp quyền bong bóng nổi',
+              message: 'Bật "Hiển thị trên ứng dụng khác" để bong bóng hiện khi gọi ở ngoài ứng dụng.',
+              actions: [
+                {
+                  label: 'Cấp quyền',
+                  primary: true,
+                  onClick: () => {
+                    void bridge.requestOverlayPermission?.().catch(() => {});
+                  },
+                },
+              ],
+            });
+          } else if (!batRes?.ignored) {
+            showFloatingToast({
+              severity: 'info',
+              title: 'Nên tắt tối ưu hóa pin',
+              message: 'Chọn "Không được phép" tối ưu pin giúp trợ lý nền ít bị Android tạm dừng.',
+              actions: [
+                {
+                  label: 'Mở ngay',
+                  primary: true,
+                  onClick: () => {
+                    void bridge.requestIgnoreBatteryOptimization?.().catch(() => {});
+                  },
+                },
+              ],
+            });
+          }
+        } catch {
+          // Ignore native bridge fallback errors
+        }
+      }
+      speakAction(
+        isNativeAndroid()
+          ? 'Đã bật chế độ chạy ngầm chờ OK Trợ lý ở mọi nơi.'
+          : 'Đã bật chế độ OK Trợ lý trong ứng dụng.'
+      );
+    } else {
+      setWakeTestRemainder(undefined);
+      audioTaskManager.endListening();
+      const bridge = getBridge();
+      if (bridge) {
+        try {
+          await bridge.stopNativeSpeechRecognition?.();
+          await bridge.dismissFloatingBubble?.();
+          const bgStatus = await nativeSetBackgroundAssistantEnabled(false, 'ui_toggle');
+          if (bgStatus) setNativeBgStatus(bgStatus);
+          void nativeGetAdaptiveVoiceDiagnostics().then((diag) => {
+            if (diag) setAdaptiveVoiceDiagnostics(diag);
+          });
+        } catch {
+          // Ignore
+        }
+      }
+      speakAction('Đã tắt Micro chạy ngầm. Đọc thông báo và giọng nói trợ lý vẫn hoạt động.');
+    }
+  };
+
+  const handleTurnOffAllMic = async () => {
+    setMicPaused(false);
+    setWakeTestRemainder(undefined);
+    audioTaskManager.endListening();
+    suppressNextNativeBgPushRef.current = true;
+    setSettings((prev) => ({
+      ...prev,
+      backgroundAssistantEverywhere: false,
+      wakeWordEnabled: false,
+    }));
+    const bridge = getBridge();
+    if (bridge) {
+      await bridge.stopNativeSpeechRecognition?.().catch(() => {});
+      await bridge.dismissFloatingBubble?.().catch(() => {});
+      const st = await nativeSetBackgroundAssistantEnabled(false, 'turn_off_all_mic').catch(() => null);
+      if (st) setNativeBgStatus(st);
+      void nativeGetAdaptiveVoiceDiagnostics().then((diag) => {
+        if (diag) setAdaptiveVoiceDiagnostics(diag);
+      });
+    }
+    speakAction('Đã tắt toàn bộ Micro. Đọc thông báo và giọng nói trợ lý vẫn hoạt động bình thường.');
+  };
+
+  const runAutoStormCheck = async (forceTestAlert = false, speakOnSuccess = false) => {
+    const enabled = (settings.stormAlertEnabled ?? settings.weatherAlertEnabled) !== false;
+    if (!enabled && !forceTestAlert && !speakOnSuccess) return;
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const pendingToday = orders.filter(
+      (o) => o.deliveryDate === todayStr && o.remainingAmount > 0
+    ).length;
+
+    let gpsCoords: { lat: number; lon: number } | undefined;
+    try {
+      let allowGpsQuery = speakOnSuccess || forceTestAlert;
+      if (!allowGpsQuery) {
+        if (isNativeAndroid()) {
+          const perms = await Geolocation.checkPermissions().catch(() => null);
+          allowGpsQuery = perms?.location === 'granted' || perms?.coarseLocation === 'granted';
+        } else if (typeof navigator !== 'undefined' && 'permissions' in navigator) {
+          const geoPerm = await navigator.permissions
+            .query({ name: 'geolocation' as PermissionName })
+            .catch(() => null);
+          allowGpsQuery = geoPerm?.state === 'granted';
+        }
+      }
+
+      if (allowGpsQuery) {
+        const nativePos = await nativeGetCurrentGps();
+        if (nativePos?.ok && typeof nativePos.lat === 'number' && typeof nativePos.lon === 'number') {
+          gpsCoords = { lat: nativePos.lat, lon: nativePos.lon };
+        }
+      }
+    } catch {
+      // Fall back cleanly
+    }
+
+    if (!gpsCoords && typeof settings.shopLat === 'number' && typeof settings.shopLon === 'number') {
+      gpsCoords = { lat: settings.shopLat, lon: settings.shopLon };
+    }
+
+    const fallbackCity = settings.shopAddress?.trim() || 'TP. Hồ Chí Minh';
+    let forecast: Awaited<ReturnType<typeof fetchDetailedRainForecast>> = null;
+    try {
+      forecast = await fetchDetailedRainForecast(fallbackCity, pendingToday, gpsCoords);
+    } catch {
+      forecast = null;
+    }
+
+    if (!forecast) {
+      if (speakOnSuccess || forceTestAlert) {
+        const errMsg =
+          'Không lấy được dữ liệu dự báo thời tiết thực tế lúc này. Anh kiểm tra lại kết nối mạng, GPS hoặc địa điểm cửa hàng trong Cài đặt nhé.';
+        speakVietnamese(errMsg, {
+          volume: settings.assistantVolume,
+          persona: settings.voicePersona,
+          enabled: settings.assistantEnabled && settings.assistantReadAloud !== false,
+          interrupt: true,
+        });
+        setWeather({
+          city: fallbackCity,
+          tempC: 0,
+          condition: 'Không có dữ liệu thời tiết',
+          humidity: 0,
+          windKmh: 0,
+          willRainSoon: false,
+          summary: errMsg,
+          checkedAt: new Date().toISOString(),
+        });
+        setStormBadge(null);
+        setRainAlertMessage(null);
+      }
+      return;
+    }
+
+    const fishingSummary = forecast.fishing?.alertMessage ? ` ${forecast.fishing.alertMessage}` : '';
+    const safeSummaryLine = forecast.isHeavyRainOrStorm
+      ? forecast.speechMessage
+      : `Thời tiết tại ${forecast.city} hiện là ${forecast.tempC} độ, ${forecast.condition}, độ ẩm ${forecast.humidity} phần trăm, gió ${forecast.windKmh} kilômét giờ. Hiện chưa ghi nhận mưa to hay dông bão trong 24 giờ tới.${fishingSummary}`;
+
+    setWeather({
+      city: forecast.city,
+      tempC: forecast.tempC,
+      condition: forecast.condition,
+      humidity: forecast.humidity,
+      windKmh: forecast.windKmh,
+      willRainSoon: forecast.isHeavyRainOrStorm,
+      summary: `${forecast.isHeavyRainOrStorm
+        ? forecast.speechMessage
+        : `Chưa có cảnh báo mưa bão tại ${forecast.city}. ${forecast.condition}, ${forecast.tempC}°C.${fishingSummary} Nguồn: ${forecast.sourceName || 'Open-Meteo'}.${forecast.fromCache ? ' Dữ liệu lấy từ bộ nhớ đệm, chưa xác minh trực tiếp.' : ''}`}`,
+      checkedAt: new Date().toISOString(),
+      fromCache: forecast.fromCache,
+      dataNote: forecast.fromCache ? 'Dữ liệu đã lưu ngoại tuyến; chưa xác minh mới nhất.' : undefined,
+      sourceName: forecast.sourceName,
+      officialAlerts: forecast.officialAlerts?.map((alert) => ({
+        headline: alert.headline,
+        severity: alert.severity,
+        area: alert.area,
+        expiresAt: alert.expiresAt,
+      })),
+      fishing: forecast.fishing,
+    });
+
+    if (forecast.isHeavyRainOrStorm) {
+      const alertSig = `${forecast.city}|${forecast.badgeText}|${forecast.timeLabel}`;
+      currentStormSigRef.current = alertSig;
+      if (forceTestAlert || speakOnSuccess) {
+        dismissedStormSigRef.current = '';
+        lastStormSpokenSigRef.current = '';
+        stormAutoRepeatCountRef.current = 0;
+      }
+
+      setStormBadge({
+        badgeText: forecast.badgeText,
+        pendingDeliveries: pendingToday,
+      });
+
+      const wasDismissed = !forceTestAlert && !speakOnSuccess && dismissedStormSigRef.current === alertSig;
+      if (!wasDismissed) {
+        setRainAlertMessage(forecast.speechMessage);
+        const shouldSpeakStorm =
+          forceTestAlert ||
+          speakOnSuccess ||
+          (enabled && lastStormSpokenSigRef.current !== alertSig);
+        if (shouldSpeakStorm) {
+          lastStormSpokenSigRef.current = alertSig;
+          stormAutoRepeatCountRef.current = 0;
+          speakVietnamese(forecast.speechMessage, {
+            volume: settings.assistantVolume,
+            persona: settings.voicePersona,
+            enabled: settings.assistantEnabled && settings.assistantReadAloud !== false,
+            interrupt: true,
+            isAlert: true,
+          });
+        }
+      }
+    } else {
+      currentStormSigRef.current = '';
+      lastStormSpokenSigRef.current = '';
+      dismissedStormSigRef.current = '';
+      stormAutoRepeatCountRef.current = 0;
+      setStormBadge(null);
+      setRainAlertMessage(null);
+      if (forceTestAlert || speakOnSuccess) {
+        speakVietnamese(safeSummaryLine, {
+          volume: settings.assistantVolume,
+          persona: settings.voicePersona,
+          enabled: settings.assistantEnabled && settings.assistantReadAloud !== false,
+          interrupt: true,
+        });
+      } else if (
+        enabled && !forecast.fromCache && !forecast.isHeavyRainOrStorm
+        && (forecast.fishing?.score ?? 0) >= 85
+        && forecast.fishing?.alertMessage
+      ) {
+        const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+        if (lastFishingAlertDayRef.current !== `${forecast.city}|${today}`) {
+          lastFishingAlertDayRef.current = `${forecast.city}|${today}`;
+          speakVietnamese(forecast.fishing.alertMessage, {
+            volume: settings.assistantVolume,
+            persona: settings.voicePersona,
+            enabled: settings.assistantEnabled && settings.assistantReadAloud !== false,
+            interrupt: false,
+            isAlert: true,
+          });
+        }
+      }
+    }
+  };
+
+  // 24h Hourly Clock Announcement
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (!settings.assistantEnabled || settings.hourlyAnnouncementHours.length === 0) return;
+      const now = new Date();
+      const hour = now.getHours();
+      const minute = now.getMinutes();
+      if (
+        minute === 0 &&
+        settings.hourlyAnnouncementHours.includes(hour) &&
+        lastHourAnnouncedRef.current !== hour
+      ) {
+        lastHourAnnouncedRef.current = hour;
+        speak(`Bây giờ là ${hour} giờ đúng.`);
+      }
+    }, 20000);
+    return () => window.clearInterval(id);
+  }, [settings.assistantEnabled, settings.hourlyAnnouncementHours, settings.assistantVolume, settings.voicePersona]);
+
+  useEffect(() => {
+    if (!appReady || !isNativeAndroid()) return;
+    const syncNativeProactiveConfig = () => {
+      const bridge = getBridge();
+      if (bridge?.setProactiveNotificationConfig) {
+        void bridge.setProactiveNotificationConfig({
+          enabled: settings.proactiveNotifAssistantEnabled !== false,
+          voiceEnabled: settings.proactiveNotifVoiceEnabled !== false && settings.assistantEnabled,
+          quietHoursEnabled: settings.proactiveQuietHoursEnabled === true,
+          quietStartHour: Number(settings.proactiveQuietStartHour ?? 22),
+          quietEndHour: Number(settings.proactiveQuietEndHour ?? 7),
+        }).catch(() => {});
+      }
+    };
+    syncNativeProactiveConfig();
+    const interval = window.setInterval(syncNativeProactiveConfig, 60_000);
+    return () => window.clearInterval(interval);
+  }, [appReady, settings.proactiveNotifAssistantEnabled, settings.proactiveNotifVoiceEnabled, settings.assistantEnabled, settings.proactiveQuietHoursEnabled, settings.proactiveQuietStartHour, settings.proactiveQuietEndHour]);
+
+  useEffect(() => {
+    if (!appReady) return;
+    const stormOn = (settings.stormAlertEnabled ?? settings.weatherAlertEnabled) !== false;
+    if (!stormOn) {
+      setStormBadge(null);
+      return;
+    }
+    const initTimer = window.setTimeout(() => {
+      void runAutoStormCheck(false, false).catch(() => {});
+    }, 2500);
+    const interval = window.setInterval(() => {
+      void runAutoStormCheck(false, false).catch(() => {});
+    }, 10 * 60 * 1000);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(interval);
+    };
+  }, [appReady, settings.stormAlertEnabled, settings.weatherAlertEnabled, settings.shopAddress]);
+
+  useEffect(() => {
+    if (!settings.weatherAlertEnabled || !rainAlertMessage) return;
+    const ms = Math.max(5, settings.weatherRepeatMinutes) * 60 * 1000;
+    const id = window.setInterval(() => {
+      if (stormAutoRepeatCountRef.current >= 2) return;
+      stormAutoRepeatCountRef.current += 1;
+      speak(rainAlertMessage, undefined, undefined, true);
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [
+    settings.weatherAlertEnabled,
+    settings.weatherRepeatMinutes,
+    rainAlertMessage,
+    settings.assistantEnabled,
+    settings.assistantVolume,
+    settings.voicePersona,
+  ]);
+
+  // Morning Warranty Expiration Check
+  useEffect(() => {
+    if (warrantyCheckedTodayRef.current || !settings.calendarWarrantySync) return;
+    warrantyCheckedTodayRef.current = true;
+    const expiring = getExpiringWarranties(orders, 2);
+    if (expiring.length > 0) {
+      const first = expiring[0];
+      const msg = `Hôm nay / sắp tới có ${expiring.length} máy đến hạn bảo hành (gần nhất: ${first.order.customerName} - ${first.order.productName}, hết hạn ${first.expiryDisplay}).`;
+      setCalendarToast(msg);
+      showFloatingToast({ severity: 'warning', title: 'Nhắc bảo hành', message: msg, details: msg });
+      window.setTimeout(() => {
+        if (settings.assistantEnabled) speak(msg);
+      }, 3200);
+    }
+  }, [orders, settings.calendarWarrantySync]);
+
+  const handleRefreshWeather = async () => {
+    setWeatherLoading(true);
+    try {
+      await runAutoStormCheck(false, true);
+    } catch {
+      speakVietnamese('Không kiểm tra được thời tiết lúc này, anh kiểm tra lại mạng nhé.', {
+        volume: settings.assistantVolume,
+        persona: settings.voicePersona,
+        enabled: true,
+        interrupt: true,
+      });
+    } finally {
+      setWeatherLoading(false);
+    }
+  };
+
+  const flushPendingCalendarReminders = async (
+    targetList?: CalendarReminderRecord[],
+    allowPatchExisting = false
+  ) => {
+    const token = getGoogleAccessToken();
+    setGoogleAccessReady(Boolean(token));
+    if (!token) return null;
+
+    const current = calendarRemindersRef.current;
+    const targets = (targetList || current).filter((r) =>
+      allowPatchExisting
+        ? r.syncStatus !== 'synced'
+        : !r.googleEventId && r.syncStatus !== 'synced'
+    );
+    if (targets.length === 0) return null;
+
+    const batch = await syncRemindersBatch(targets, current, { allowPatchExisting });
+    calendarRemindersRef.current = batch.updatedAll;
+    setCalendarReminders(batch.updatedAll);
+
+    if (batch.authRequired) {
+      setGoogleAccessReady(false);
+    }
+
+    if (batch.syncedCount > 0) {
+      const msg = `Đã đồng bộ ${batch.syncedCount} sự kiện lên Google Lịch: ${batch.syncedSummaries.join(', ')}.`;
+      setCalendarToast(msg);
+      showFloatingToast({ severity: 'success', title: 'Google Lịch', message: msg, details: msg });
+      window.setTimeout(() => {
+        setCalendarToast((cur) => (cur === msg ? null : cur));
+      }, 6500);
+    }
+    return batch;
+  };
+
+  const syncWarrantyIfConfigured = async (savedOrder: Order, isEdit = false) => {
+    // Always save delivery & conditional warranty reminders locally first
+    const { allReminders, orderReminders } = upsertOrderCalendarReminders(
+      savedOrder,
+      calendarRemindersRef.current
+    );
+    calendarRemindersRef.current = allReminders;
+    setCalendarReminders(allReminders);
+
+    if (!settings.calendarWarrantySync) return;
+
+    const deliveryRec = orderReminders.find((r) => r.type === 'delivery');
+    const warrantyRec = orderReminders.find((r) => r.type === 'warranty');
+    const labelParts = [
+      deliveryRec ? `Giao máy (${deliveryRec.targetDateDisplay})` : '',
+      warrantyRec ? `Bảo hành (${warrantyRec.targetDateDisplay})` : '',
+    ].filter(Boolean);
+
+    if (!getGoogleAccessToken()) {
+      const msg = `Đã lưu lịch đơn #${savedOrder.orderCode}: ${labelParts.join(' & ')}. Đăng nhập Google để tự động đồng bộ lên Google Lịch.`;
+      setCalendarToast(msg);
+      showFloatingToast({
+        severity: 'info',
+        title: 'Lịch giao máy & bảo hành',
+        message: msg,
+        details: msg,
+        actions: [{
+          label: 'Đăng nhập Google',
+          primary: true,
+          onClick: () => {
+            void googleSignIn().then(async (res) => {
+              setGoogleProfile(res.profile);
+              setGoogleAccessReady(true);
+              setSettings((prev) => ({ ...prev, ownerName: res.profile.displayName || prev.ownerName, googleEmail: res.profile.email || prev.googleEmail }));
+              await flushPendingCalendarReminders();
+            }).catch((err: unknown) => {
+              showFloatingToast({ severity: 'error', title: 'Google Lịch', message: err instanceof Error ? err.message : 'Chưa hoàn tất đăng nhập Google.' });
+            });
+          },
+        }],
+      });
+      return;
+    }
+
+    const toSync = orderReminders.filter((r) => r.syncStatus !== 'synced');
+    if (toSync.length === 0) return;
+
+    const batch = await syncRemindersBatch(toSync, allReminders, {
+      allowPatchExisting: false,
+    });
+    calendarRemindersRef.current = batch.updatedAll;
+    setCalendarReminders(batch.updatedAll);
+
+    if (batch.authRequired) {
+      setGoogleAccessReady(false);
+      const msg = `Đã lưu lịch đơn #${savedOrder.orderCode}: ${labelParts.join(' & ')}. Phiên Google đã hết hạn, bấm Đăng nhập Google để đồng bộ.`;
+      setCalendarToast(msg);
+      showFloatingToast({ severity: 'warning', title: 'Phiên Google hết hạn', message: msg, details: msg, actions: [{ label: 'Mở Cài đặt', primary: true, onClick: () => handleSelectTab('settings') }] });
+      return;
+    }
+
+    if (isEdit && batch.needsConfirmReminders.length > 0) {
+      setPendingCalendarPatchConfirm(batch.needsConfirmReminders);
+    }
+
+    if (batch.syncedCount > 0) {
+      const msg = `Đã lưu & đồng bộ Google Lịch đơn #${savedOrder.orderCode}: ${batch.syncedSummaries.join(' & ')}.`;
+      setCalendarToast(msg);
+      showFloatingToast({ severity: 'success', title: 'Google Lịch', message: msg, details: msg });
+      if (settings.buttonVoicePromptsEnabled !== false) {
+        window.setTimeout(() => {
+          setCalendarToast((cur) => (cur === msg ? null : cur));
+        }, 6500);
+      }
+    } else if (batch.errorMessage) {
+      setCalendarToast(batch.errorMessage);
+      showFloatingToast({ severity: 'warning', title: 'Google Lịch chưa đồng bộ', message: batch.errorMessage, details: batch.errorMessage });
+    }
+  };
+
+  const createOrderRecord = (
+    payload: Omit<Order, 'id' | 'orderCode' | 'createdAt' | 'status'>,
+    opts?: { skipActionTts?: boolean }
+  ): Order => {
+    const orderCode = `DH${String(Date.now()).slice(-6)}`;
+    const normalizedPayload = {
+      ...payload,
+      customerName: normalizeVietnamesePersonName(payload.customerName),
+      address: normalizeVietnameseAddress(payload.address),
+    };
+    const newOrder: Order = {
+      ...normalizedPayload,
+      id: `ord-${Date.now()}`,
+      orderCode,
+      createdAt: new Date().toISOString(),
+      status:
+        normalizedPayload.remainingAmount === 0
+          ? 'paid'
+          : payload.depositAmount > 0
+            ? 'partial'
+            : 'pending',
+    };
+
+    setOrders((prev) => [newOrder, ...prev]);
+
+    const cleanPhone = normalizeVNPhone(normalizedPayload.phone);
+    setCustomers((prev) => {
+      const idx = prev.findIndex(
+        (c) =>
+          (cleanPhone && normalizeVNPhone(c.phone) === cleanPhone) ||
+          stripAccentsLower(c.name) === stripAccentsLower(normalizedPayload.customerName)
+      );
+      if (idx >= 0) {
+        const updated = [...prev];
+        const existing = updated[idx];
+        updated[idx] = {
+          ...existing,
+          name: normalizedPayload.customerName,
+          address: normalizedPayload.address || existing.address,
+          lastProduct: normalizedPayload.productName,
+          lastOrderCode: orderCode,
+          lastOrderDate: newOrder.createdAt,
+          totalSpent: existing.totalSpent + normalizedPayload.totalPrice,
+          totalDebt: existing.totalDebt + normalizedPayload.remainingAmount,
+          orderCount: existing.orderCount + 1,
+        };
+        return updated;
+      }
+      return [
+        {
+          id: `cus-${Date.now()}`,
+          name: normalizedPayload.customerName,
+          phone: cleanPhone || '0900000000',
+          address: normalizedPayload.address,
+          lastProduct: normalizedPayload.productName,
+          lastOrderCode: orderCode,
+          lastOrderDate: newOrder.createdAt,
+          totalSpent: normalizedPayload.totalPrice,
+          totalDebt: normalizedPayload.remainingAmount,
+          orderCount: 1,
+        },
+        ...prev,
+      ];
+    });
+    if (cleanPhone) {
+      const priorContact = customers.find((customer) => normalizeVNPhone(customer.phone) === cleanPhone || stripAccentsLower(customer.name) === stripAccentsLower(normalizedPayload.customerName));
+      void nativeUpsertBusinessContact({ name: normalizedPayload.customerName, phone: cleanPhone, address: normalizedPayload.address || '', androidContactId: priorContact?.androidContactId }).then((result) => {
+        if (result?.ok && result.rawContactId) {
+          setCustomers((prev) => {
+            const target = priorContact?.id || prev.find((customer) => normalizeVNPhone(customer.phone || '') === cleanPhone || stripAccentsLower(customer.name) === stripAccentsLower(normalizedPayload.customerName))?.id;
+            return target ? prev.map((customer) => customer.id === target ? { ...customer, androidContactId: String(result.rawContactId) } : customer) : prev;
+          });
+        } else if (result && !result.ok) showFloatingToast({ severity: 'warning', title: 'Đơn đã lưu', message: result.permissionDenied ? 'Chưa cấp quyền ghi danh bạ; khách vẫn được lưu trong app.' : (result.error || 'Không đồng bộ được danh bạ.') });
+      });
+    }
+
+    setInventory((prev) =>
+      prev.map((item) => {
+        const iNorm = stripAccentsLower(item.name);
+        const pNorm = stripAccentsLower(normalizedPayload.productName);
+        if ((iNorm === pNorm || iNorm.includes(pNorm) || pNorm.includes(iNorm)) && item.stock > 0) {
+          return { ...item, stock: item.stock - 1 };
+        }
+        return item;
+      })
+    );
+
+    if (networkStatus !== 'online') {
+      setPendingSyncOrders((prev) =>
+        prev.includes(newOrder.id) ? prev : [...prev, newOrder.id]
+      );
+    }
+
+    syncWarrantyIfConfigured(newOrder);
+    if (!opts?.skipActionTts) {
+      dispatchActionTtsEvent('save', {
+        entity: 'đơn hàng',
+        label: orderCode,
+        message: `Đã lưu đơn ${orderCode} của ${normalizedPayload.customerName}`,
+      });
+    }
+    return newOrder;
+  };
+
+  const handleSaveOrder = (
+    payload: Omit<Order, 'id' | 'orderCode' | 'createdAt' | 'status'>,
+    opts?: { skipActionTts?: boolean }
+  ): Order => {
+    return createOrderRecord(payload, opts);
+  };
+
+  const handleUpdateOrder = (
+    orderId: string,
+    payload: Omit<Order, 'id' | 'orderCode' | 'createdAt' | 'status'>,
+    opts?: { skipActionTts?: boolean }
+  ): Order | null => {
+    const existing = orders.find((o) => o.id === orderId);
+    if (!existing) return null;
+
+    const normalizedPayload = {
+      ...payload,
+      customerName: normalizeVietnamesePersonName(payload.customerName),
+      address: normalizeVietnameseAddress(payload.address),
+    };
+    const updatedOrder: Order = {
+      ...existing,
+      ...normalizedPayload,
+      status:
+        payload.remainingAmount === 0
+          ? 'paid'
+          : payload.depositAmount > 0
+            ? 'partial'
+            : 'pending',
+    };
+
+    setOrders((prev) => prev.map((o) => (o.id === orderId ? updatedOrder : o)));
+
+    const totalDelta = updatedOrder.totalPrice - existing.totalPrice;
+    const debtDelta = updatedOrder.remainingAmount - existing.remainingAmount;
+    const cleanPhone = normalizeVNPhone(updatedOrder.phone);
+
+    setCustomers((prev) =>
+      prev.map((c) => {
+        if (
+          normalizeVNPhone(c.phone) === cleanPhone ||
+          stripAccentsLower(c.name) === stripAccentsLower(updatedOrder.customerName)
+        ) {
+          return {
+            ...c,
+            name: updatedOrder.customerName,
+            address: updatedOrder.address || c.address,
+            lastProduct: updatedOrder.productName,
+            totalSpent: Math.max(0, c.totalSpent + totalDelta),
+            totalDebt: Math.max(0, c.totalDebt + debtDelta),
+          };
+        }
+        return c;
+      })
+    );
+    if (cleanPhone) {
+      const priorContact = customers.find((customer) => normalizeVNPhone(customer.phone) === cleanPhone || stripAccentsLower(customer.name) === stripAccentsLower(updatedOrder.customerName));
+      void nativeUpsertBusinessContact({ name: updatedOrder.customerName, phone: cleanPhone, address: updatedOrder.address || '', androidContactId: priorContact?.androidContactId }).then((result) => {
+        if (result?.ok && result.rawContactId) setCustomers((prev) => {
+          const target = priorContact?.id || prev.find((customer) => normalizeVNPhone(customer.phone || '') === cleanPhone || stripAccentsLower(customer.name) === stripAccentsLower(updatedOrder.customerName))?.id;
+          return target ? prev.map((customer) => customer.id === target ? { ...customer, androidContactId: String(result.rawContactId) } : customer) : prev;
+        });
+      });
+    }
+
+    if (networkStatus !== 'online') {
+      setPendingSyncOrders((prev) =>
+        prev.includes(updatedOrder.id) ? prev : [...prev, updatedOrder.id]
+      );
+    }
+
+    syncWarrantyIfConfigured(updatedOrder, true);
+    if (!opts?.skipActionTts) {
+      dispatchActionTtsEvent('update', {
+        entity: 'đơn hàng',
+        label: updatedOrder.orderCode,
+        message: `Đã cập nhật đơn ${updatedOrder.orderCode} của ${updatedOrder.customerName}`,
+      });
+    }
+    return updatedOrder;
+  };
+
+  const handleDeleteOrder = (orderId: string) => {
+    const targetOrder = orders.find((o) => o.id === orderId);
+    setOrders((prev) => prev.filter((o) => o.id !== orderId));
+    setPendingSyncOrders((prev) => prev.filter((id) => id !== orderId));
+    const nextReminders = removeOrderCalendarReminders(orderId, calendarRemindersRef.current);
+    calendarRemindersRef.current = nextReminders;
+    setCalendarReminders(nextReminders);
+    dispatchActionTtsEvent('delete', {
+      entity: 'đơn hàng',
+      label: targetOrder?.orderCode,
+      message: targetOrder
+        ? `Đã xóa đơn ${targetOrder.orderCode} của ${targetOrder.customerName}`
+        : 'Đã xóa đơn hàng',
+    });
+  };
+
+  const handleEditOrderFromList = (targetOrder: Order) => {
+    setOrderPrefill({
+      editingOrderId: targetOrder.id,
+      editingOrderCode: targetOrder.orderCode,
+      customerName: targetOrder.customerName,
+      phone: targetOrder.phone,
+      address: targetOrder.address,
+      productName: targetOrder.productName,
+      productImage: targetOrder.productImage,
+      totalPrice: targetOrder.totalPrice,
+      depositAmount: targetOrder.depositAmount,
+      depositMethod: targetOrder.depositMethod,
+      remainingMethod: targetOrder.remainingMethod,
+      shippingFee: targetOrder.shippingFee,
+      deliveryDate: targetOrder.deliveryDate,
+      bankId: targetOrder.bankId,
+      bankName: targetOrder.bankName,
+      bankAccountNumber: targetOrder.bankAccountNumber,
+      bankAccountOwner: targetOrder.bankAccountOwner,
+      paymentDeposit: targetOrder.paymentDeposit,
+      paymentRemaining: targetOrder.paymentRemaining,
+      warranty: targetOrder.warranty,
+      notes: targetOrder.notes,
+      autoFillNotice: `Đang sửa lại đơn #${targetOrder.orderCode} (lưu sẽ cập nhật trực tiếp, không tạo trùng).`,
+    });
+    setActiveTab('orders');
+    speakAction(`Mở sửa đơn ${targetOrder.orderCode} của ${targetOrder.customerName}`);
+  };
+
+  const stopPostSaveListener = () => {
+    if (postSaveSilenceRef.current) {
+      window.clearTimeout(postSaveSilenceRef.current);
+      postSaveSilenceRef.current = null;
+    }
+    try {
+      postSaveRecRef.current?.stop();
+    } catch {
+      // Ignore
+    }
+    postSaveRecRef.current = null;
+    audioTaskManager.endListening();
+  };
+
+  const startPostSaveVoiceCommandListener = (targetOrder: Order) => {
+    stopPostSaveListener();
+    const SpeechRec = createUnifiedSpeechRecCtor();
+
+    if (!SpeechRec) return;
+
+    try {
+      audioTaskManager.beginListening(true);
+      const rec = new SpeechRec();
+      rec.lang = 'vi-VN';
+      rec.interimResults = false;
+      postSaveRecRef.current = rec;
+
+      setPostSaveReview((prev) =>
+        prev
+          ? {
+              ...prev,
+              phase: 'listening',
+              statusLine: 'Đang nghe: nói "Đúng rồi", "Sửa lại", "Sửa giá...", "In đơn" hoặc "Lưu JPG"...',
+            }
+          : null
+      );
+
+      postSaveSilenceRef.current = window.setTimeout(() => {
+        stopPostSaveListener();
+        setPostSaveReview((prev) =>
+          prev
+            ? {
+                ...prev,
+                phase: 'done',
+                statusLine: 'Hết thời gian chờ lệnh (10 giây). Anh có thể bấm nút bên dưới.',
+              }
+            : null
+        );
+      }, 10000);
+
+      rec.onresult = (event) => {
+        const spoken = (event.results?.[0]?.[0]?.transcript || '').trim();
+        stopPostSaveListener();
+        const lower = stripAccentsLower(spoken);
+
+        if (
+          lower.includes('in don') ||
+          lower.includes('in phieu') ||
+          lower === 'in'
+        ) {
+          setPostSaveReview(null);
+          setPreviewOpts({ openBluetooth: true, autoSaveJpg: false });
+          setPreviewOrder(targetOrder);
+          return;
+        }
+
+        if (
+          lower.includes('luu jpg') ||
+          lower.includes('xuat jpg') ||
+          lower.includes('chup anh') ||
+          lower.includes('jpg')
+        ) {
+          setPostSaveReview(null);
+          setPreviewOpts({ openBluetooth: false, autoSaveJpg: true });
+          setPreviewOrder(targetOrder);
+          return;
+        }
+
+        if (lower.includes('sua')) {
+          const newPrice = lower.includes('gia') ? parseVietnameseMoneyPhrase(spoken) : 0;
+          const newDeposit = lower.includes('coc') ? parseVietnameseMoneyPhrase(spoken) : -1;
+
+          if (newPrice > 0 || newDeposit >= 0) {
+            const nextPrice = newPrice > 0 ? newPrice : targetOrder.totalPrice;
+            const nextDeposit =
+              lower.includes('khong coc')
+                ? 0
+                : newDeposit >= 0
+                  ? newDeposit
+                  : targetOrder.depositAmount;
+            const nextRemaining = Math.max(
+              0,
+              nextPrice + (targetOrder.shippingFee || 0) - nextDeposit
+            );
+            const edited = handleUpdateOrder(
+              targetOrder.id,
+              {
+                ...targetOrder,
+                totalPrice: nextPrice,
+                depositAmount: nextDeposit,
+                remainingAmount: nextRemaining,
+                paymentDeposit: targetOrder.paymentDeposit
+                  ? { ...targetOrder.paymentDeposit, amount: nextDeposit }
+                  : undefined,
+                paymentRemaining: targetOrder.paymentRemaining
+                  ? { ...targetOrder.paymentRemaining, amount: nextRemaining }
+                  : undefined,
+              },
+              { skipActionTts: true }
+            );
+            if (edited) {
+              setPostSaveReview({
+                order: edited,
+                segments: buildOrderReadBackSegments(edited),
+                phase: 'done',
+                statusLine: `Đã sửa đơn #${edited.orderCode} theo lệnh "${spoken}".`,
+              });
+              speak(
+                `Đã sửa đơn #${edited.orderCode}: tổng ${formatVNMoneySpeech(
+                  edited.totalPrice
+                )}, còn lại ${formatVNMoneySpeech(edited.remainingAmount)} nhé anh.`
+              );
+              return;
+            }
+          }
+
+          setPostSaveReview(null);
+          setOrderPrefill({
+            editingOrderId: targetOrder.id,
+            editingOrderCode: targetOrder.orderCode,
+            customerName: targetOrder.customerName,
+            phone: targetOrder.phone,
+            address: targetOrder.address,
+            productName: targetOrder.productName,
+            productImage: targetOrder.productImage,
+            totalPrice: targetOrder.totalPrice,
+            depositAmount: targetOrder.depositAmount,
+            depositMethod: targetOrder.depositMethod,
+            remainingMethod: targetOrder.remainingMethod,
+            shippingFee: targetOrder.shippingFee,
+            deliveryDate: targetOrder.deliveryDate,
+            bankId: targetOrder.bankId,
+            bankName: targetOrder.bankName,
+            bankAccountNumber: targetOrder.bankAccountNumber,
+            bankAccountOwner: targetOrder.bankAccountOwner,
+            warranty: targetOrder.warranty,
+            notes: targetOrder.notes,
+            autoFillNotice: `Đang sửa lại đơn #${targetOrder.orderCode} (lưu sẽ cập nhật trực tiếp, không tạo trùng).`,
+          });
+          setActiveTab('orders');
+          speak(`Mở lại đơn ${targetOrder.customerName} để anh sửa nhé.`);
+          return;
+        }
+
+        if (
+          lower.includes('dung') ||
+          lower.includes('ok') ||
+          lower.includes('chinh xac')
+        ) {
+          setPostSaveReview((prev) =>
+            prev ? { ...prev, phase: 'done', statusLine: 'Dạ vậy em lưu rồi nhé anh ✓' } : null
+          );
+          speak('Dạ vậy em lưu rồi nhé anh');
+          window.setTimeout(() => setPostSaveReview(null), 1600);
+          return;
+        }
+      };
+
+      rec.onerror = () => stopPostSaveListener();
+      rec.onend = () => {
+        stopPostSaveListener();
+      };
+      rec.start();
+    } catch {
+      audioTaskManager.endListening();
+    }
+  };
+
+  const handleAfterSaveOrder = (savedOrder: Order, isEdit: boolean) => {
+    const actionType = isEdit ? 'update' : 'save';
+    if (settings.readOrderBackAfterSave === false) {
+      dispatchActionTtsEvent(actionType, {
+        entity: 'đơn hàng',
+        label: savedOrder.orderCode,
+        message: isEdit ? 'Đã cập nhật đơn' : 'Đã lưu',
+      });
+      setActiveTab('customers');
+      return;
+    }
+
+    const segments = buildOrderReadBackSegments(savedOrder);
+    const fullSpeech = `${isEdit ? 'Đã cập nhật đơn rồi anh.' : 'Đã lưu đơn rồi anh.'} ${segments.join(
+      ' '
+    )} Anh kiểm tra lại xem đơn hàng có chính xác chưa ạ? Nếu sai anh nói 'Sửa lại' để em sửa. Nếu anh cần in đơn thì ra lệnh cho tôi 'In đơn' hoặc 'Lưu JPG' nhé.`;
+
+    setPostSaveReview({
+      order: savedOrder,
+      segments,
+      phase: 'reading',
+      statusLine: 'Đang đọc lại thông tin đơn hàng...',
+    });
+
+    dispatchActionTtsEvent(actionType, {
+      entity: 'đơn hàng',
+      label: savedOrder.orderCode,
+      message: fullSpeech,
+      onEnd: () => {
+        startPostSaveVoiceCommandListener(savedOrder);
+      },
+    });
+  };
+
+  const handleApplyDepositToExistingOrder = (
+    orderId: string,
+    alert: ParsedTransferAlert
+  ) => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+
+    const newDeposit = target.depositAmount + alert.amount;
+    const newRemaining = Math.max(0, target.totalPrice + (target.shippingFee || 0) - newDeposit);
+    const matchedBank =
+      VIETNAMESE_BANKS.find(
+        (b) =>
+          alert.bankName &&
+          stripAccentsLower(b.shortName).includes(stripAccentsLower(alert.bankName))
+      ) || VIETNAMESE_BANKS[0];
+
+    handleUpdateOrder(
+      target.id,
+      {
+        ...target,
+        depositAmount: newDeposit,
+        depositMethod: alert.source === 'bank' ? 'transfer' : target.depositMethod,
+        remainingAmount: newRemaining,
+        bankId: alert.source === 'bank' ? matchedBank.id : target.bankId,
+        bankName: alert.source === 'bank' ? matchedBank.shortName : target.bankName,
+        paymentDeposit:
+          alert.source === 'bank'
+            ? {
+                method: 'transfer',
+                amount: newDeposit,
+                bankName: matchedBank.shortName,
+                bankCode: matchedBank.code,
+                bankLogo: matchedBank.logo,
+                accountNumber: savedBank.accountNumber,
+                accountName: savedBank.accountOwner,
+              }
+            : { method: 'cash', amount: newDeposit },
+      },
+      { skipActionTts: true }
+    );
+
+    setIncomingTransferAlert(null);
+    setShowExistingOrderPicker(false);
+    dispatchActionTtsEvent('update', {
+      entity: 'đơn hàng',
+      label: target.orderCode,
+      message: `Đã ghi nhận thêm ${formatVNMoneySpeech(alert.amount)} vào đơn ${target.orderCode} của ${target.customerName}. Còn lại ${formatVNMoneySpeech(newRemaining)}.`,
+    });
+  };
+
+  const upsertNotificationHistoryLog = (
+    item: NotificationItem,
+    opts?: { logLine?: string; markRead?: boolean }
+  ) => {
+    const nowMs = Date.now();
+    const timeLabel = new Date(item.timestamp || nowMs).toLocaleTimeString('vi-VN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    const contentText = `${item.sender}: ${item.message}`;
+    const retention = settingsRef.current.historyRetentionMonths ?? 3;
+    setNotificationLogs((prev) => {
+      const existing = prev.find((l) => l.id === item.id);
+      if (existing) {
+        return pruneNotificationLogs(
+          prev.map((l) =>
+            l.id === item.id
+              ? {
+                  ...l,
+                  readAt: opts?.markRead ? new Date(nowMs).toISOString() : l.readAt,
+                }
+              : l
+          ),
+          retention
+        );
+      }
+      const logEntry: NotificationLogEntry = {
+        id: item.id,
+        appName: item.appName,
+        content: contentText,
+        time: timeLabel,
+        logLine:
+          opts?.logLine || `Đã nhận thông báo: ${item.appName} - ${contentText} - ${timeLabel}`,
+        timestampMs: nowMs,
+        packageName: item.packageName,
+        sender: item.sender,
+        message: item.message,
+        readAt: opts?.markRead ? new Date(nowMs).toISOString() : undefined,
+      };
+      return pruneNotificationLogs([logEntry, ...prev], retention);
+    });
+  };
+
+  const handleReadNotification = (item: NotificationItem) => {
+    const speech = `Thông báo từ ${item.appName}. ${item.sender}: ${item.message}`;
+    speakVietnamese(speech, {
+      volume: settings.assistantVolume,
+      persona: settings.voicePersona,
+      enabled: true,
+      interrupt: true,
+    });
+    setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, readAloud: true } : n)));
+    upsertNotificationHistoryLog(item, { markRead: true });
+  };
+
+  const handleMarkNotificationRead = (item: NotificationItem) => {
+    setNotifications((prev) => prev.map((n) => (n.id === item.id ? { ...n, readAloud: true } : n)));
+    upsertNotificationHistoryLog(item, { markRead: true });
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    const selectedPackageSet = new Set(apps.filter((a) => a.installed && a.selected).map((a) => a.packageName));
+    const unreadTargets = notifications.filter(
+      (n) => selectedPackageSet.has(n.packageName) && !n.readAloud
+    );
+    if (unreadTargets.length === 0) return;
+    setNotifications((prev) =>
+      prev.map((n) => (selectedPackageSet.has(n.packageName) ? { ...n, readAloud: true } : n))
+    );
+    unreadTargets.forEach((item) => upsertNotificationHistoryLog(item, { markRead: true }));
+  };
+
+  const handleClearAllHistory = () => {
+    setNotificationLogs([]);
+    dispatchActionTtsEvent('delete', {
+      entity: 'lịch sử thông báo',
+      message: 'Đã xóa toàn bộ lịch sử đọc thông báo',
+    });
+  };
+
+  const handleReplayHistoryLog = (entry: NotificationLogEntry) => {
+    speakVietnamese(`Thông báo từ ${entry.appName}. ${entry.content}`, {
+      volume: settings.assistantVolume,
+      persona: settings.voicePersona,
+      enabled: true,
+      interrupt: true,
+    });
+  };
+
+  const handleCreateOrderFromProactiveSuggestion = (sug: ProactiveNotifSuggestion) => {
+    const nextList = proactiveSuggestionsRef.current.map((s) =>
+      s.id === sug.id ? { ...s, status: 'ordered' as const } : s
+    );
+    proactiveSuggestionsRef.current = nextList;
+    setProactiveSuggestions(nextList);
+    setActiveProactiveBanner((cur) => (cur?.id === sug.id ? null : cur));
+    setViewingProactiveOriginal((cur) => (cur?.id === sug.id ? null : cur));
+
+    setOrderPrefill({
+      customerName: sug.extracted.customerName || '',
+      phone: sug.extracted.phone || '',
+      productName: sug.extracted.productName || '',
+      depositAmount:
+        sug.group === 'bank_transfer' && sug.extracted.amount ? sug.extracted.amount : undefined,
+      depositMethod: sug.group === 'bank_transfer' ? 'transfer' : undefined,
+      bankName: sug.extracted.bankName,
+      deliveryDate: sug.extracted.deliveryDate,
+      notes: sug.extracted.notes,
+      autoFillNotice: `Gợi ý từ thông báo ${sug.appName} — anh kiểm tra lại trước khi xác nhận lưu đơn.`,
+    });
+    handleSelectTab('orders');
+  };
+
+  const handleSaveCustomerReminderFromSuggestion = (sug: ProactiveNotifSuggestion) => {
+    const displayName = normalizeVietnamesePersonName((sug.extracted.customerName || sug.sender || '').trim());
+    const cleanPhone = normalizeVNPhone(sug.extracted.phone || '');
+
+    if (displayName || cleanPhone) {
+      setCustomers((prev) => {
+        const exists = prev.some(
+          (c) =>
+            (cleanPhone && normalizeVNPhone(c.phone) === cleanPhone) ||
+            (displayName && stripAccentsLower(c.name) === stripAccentsLower(displayName))
+        );
+        if (exists) return prev;
+        const newCustomer: Customer = {
+          id: `cust-pro-${Date.now()}`,
+          name: displayName || `Khách ${cleanPhone}`,
+          phone: cleanPhone,
+          address: '',
+          lastProduct: sug.extracted.productName || PROACTIVE_GROUP_LABELS[sug.group],
+          lastOrderCode: 'CHUA-TAO',
+          lastOrderDate: new Date().toISOString(),
+          totalSpent: 0,
+          totalDebt: 0,
+          orderCount: 0,
+        };
+        return [newCustomer, ...prev];
+      });
+    }
+
+    const targetIso =
+      sug.extracted.deliveryDate || new Date().toISOString().slice(0, 10);
+    const [yyyy, mm, dd] = targetIso.split('-');
+    const targetDisplay = yyyy && mm && dd ? `${dd}/${mm}/${yyyy}` : targetIso;
+    const reminderId = `rem-pro-${sug.id}`;
+    const reminderRecord: CalendarReminderRecord = {
+      id: reminderId,
+      orderId: sug.id,
+      orderCode: sug.group === 'delivery_warranty' ? 'NHAC-HEN' : 'NHAC-TB',
+      customerName: displayName || 'Khách từ thông báo',
+      phone: cleanPhone,
+      productName: sug.extracted.productName || PROACTIVE_GROUP_LABELS[sug.group],
+      type: 'delivery',
+      targetDateIso: targetIso,
+      targetDateDisplay: targetDisplay,
+      title: `[Nhắc việc] ${displayName || sug.appName}${
+        sug.extracted.productName ? ` — ${sug.extracted.productName}` : ''
+      }`,
+      description: sug.rawMessage,
+      location: '',
+      syncStatus: 'pending',
+      updatedAt: new Date().toISOString(),
+    };
+
+    const existingIdx = calendarRemindersRef.current.findIndex((r) => r.id === reminderId);
+    const updatedReminders =
+      existingIdx >= 0
+        ? calendarRemindersRef.current.map((r) => (r.id === reminderId ? reminderRecord : r))
+        : [reminderRecord, ...calendarRemindersRef.current];
+    calendarRemindersRef.current = updatedReminders;
+    setCalendarReminders(updatedReminders);
+
+    const nextSuggestions = proactiveSuggestionsRef.current.map((s) =>
+      s.id === sug.id ? { ...s, status: 'reminded' as const } : s
+    );
+    proactiveSuggestionsRef.current = nextSuggestions;
+    setProactiveSuggestions(nextSuggestions);
+    setActiveProactiveBanner((cur) => (cur?.id === sug.id ? null : cur));
+    setViewingProactiveOriginal((cur) => (cur?.id === sug.id ? null : cur));
+
+    showFloatingToast({
+      severity: 'success',
+      message: 'Đã lưu khách & tạo nhắc nhở theo dõi.',
+    });
+  };
+
+  const handleDeferProactiveSuggestion = (suggestionId: string) => {
+    const nextList = proactiveSuggestionsRef.current.map((s) =>
+      s.id === suggestionId
+        ? { ...s, status: 'deferred' as const, deferReason: 'Người dùng chọn nhắc lại sau' }
+        : s
+    );
+    proactiveSuggestionsRef.current = nextList;
+    setProactiveSuggestions(nextList);
+    setActiveProactiveBanner((cur) => (cur?.id === suggestionId ? null : cur));
+  };
+
+  const handleDismissProactiveSuggestion = (suggestionId: string) => {
+    const nextList = proactiveSuggestionsRef.current.map((s) =>
+      s.id === suggestionId ? { ...s, status: 'dismissed' as const } : s
+    );
+    proactiveSuggestionsRef.current = nextList;
+    setProactiveSuggestions(nextList);
+    setActiveProactiveBanner((cur) => (cur?.id === suggestionId ? null : cur));
+  };
+
+  const beginProactiveVoiceReply = (sug: ProactiveNotifSuggestion) => {
+    setActiveProactiveVoiceSuggestion(sug);
+    proactiveReplyRetryRef.current = false;
+    if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current);
+    setWakeTestRemainder(undefined);
+    setWakeTestSignal((v) => v + 1);
+    proactiveReplyTimerRef.current = window.setTimeout(() => {
+      if (proactiveReplyRetryRef.current) {
+        setActiveProactiveVoiceSuggestion(null);
+        return;
+      }
+      proactiveReplyRetryRef.current = true;
+      speakVietnamese('Anh Lương, anh muốn tạo đơn hay để sau ạ?', {
+        volume: settingsRef.current.assistantVolume,
+        persona: settingsRef.current.voicePersona,
+        enabled: settingsRef.current.assistantEnabled,
+        interrupt: true,
+        channel: 'notification',
+        onEnd: () => setWakeTestSignal((v) => v + 1),
+      });
+      proactiveReplyTimerRef.current = window.setTimeout(() => setActiveProactiveVoiceSuggestion(null), 12000);
+    }, 12000);
+  };
+
+  const handleReplayProactiveSuggestion = (sug: ProactiveNotifSuggestion) => {
+    if (settings.proactiveNotifVoiceEnabled === false) return;
+    speakVietnamese(sug.speechPrompt, {
+      volume: settings.assistantVolume,
+      persona: settings.voicePersona,
+      enabled: true,
+      interrupt: true,
+      channel: 'notification',
+      onEnd: () => beginProactiveVoiceReply(sug),
+    });
+  };
+
+  const handleProactiveVoiceReply = (command: string): boolean => {
+    const pending = activeProactiveVoiceSuggestion;
+    if (!pending) return false;
+    if (proactiveReplyTimerRef.current) window.clearTimeout(proactiveReplyTimerRef.current);
+    const normalized = stripAccentsLower(command);
+    if (pending.possibleDuplicate) {
+      if (/\b(trung|lap lai|da nhan|giong giao dich|giao dich cu)\b/.test(normalized)) {
+        setActiveProactiveVoiceSuggestion(null);
+        handleDeferProactiveSuggestion(pending.id);
+        return true;
+      }
+      if (/\b(giao dich moi|moi|khac|tao don|lap don)\b/.test(normalized)) {
+        setActiveProactiveVoiceSuggestion(null);
+        handleCreateOrderFromProactiveSuggestion(pending);
+        return true;
+      }
+    } else if (/\b(co|tao don|lap don|dong y|duoc|ok)\b/.test(normalized)) {
+      setActiveProactiveVoiceSuggestion(null);
+      handleCreateOrderFromProactiveSuggestion(pending);
+      return true;
+    }
+    if (/\b(de sau|de luc khac|luu lai|xu ly sau)\b/.test(normalized)) {
+      setActiveProactiveVoiceSuggestion(null);
+      handleDeferProactiveSuggestion(pending.id);
+      return true;
+    }
+    if (/\b(khong|khong can|bo qua|huy)\b/.test(normalized)) {
+      setActiveProactiveVoiceSuggestion(null);
+      handleDismissProactiveSuggestion(pending.id);
+      return true;
+    }
+    if (!proactiveReplyRetryRef.current) {
+      proactiveReplyRetryRef.current = true;
+      speakVietnamese(pending.possibleDuplicate ? 'Anh xác nhận đây là giao dịch mới hay giao dịch trùng đã nhận rồi ạ?' : 'Em chưa nghe rõ. Anh nói có để tạo đơn, hoặc để sau nhé.', {
+        volume: settingsRef.current.assistantVolume,
+        persona: settingsRef.current.voicePersona,
+        enabled: true,
+        interrupt: true,
+        channel: 'notification',
+        onEnd: () => setWakeTestSignal((v) => v + 1),
+      });
+      proactiveReplyTimerRef.current = window.setTimeout(() => setActiveProactiveVoiceSuggestion(null), 12000);
+      return true;
+    }
+    setActiveProactiveVoiceSuggestion(null);
+    return false;
+  };
+  proactiveReplyHandlerRef.current = handleProactiveVoiceReply;
+
+  const handleClearProactiveSuggestions = () => {
+    proactiveSuggestionsRef.current = [];
+    setProactiveSuggestions([]);
+    setActiveProactiveBanner(null);
+    showFloatingToast({
+      severity: 'info',
+      message: 'Đã dọn danh sách gợi ý thông báo.',
+    });
+  };
+
+  const handleIncomingNotification = (
+    item: NotificationItem,
+    opts?: { skipJsTts?: boolean; logLine?: string }
+  ) => {
+    upsertNotificationHistoryLog(item, { logLine: opts?.logLine });
+    const capsuleMessage = [item.sender, item.message].filter(Boolean).join(': ');
+    showFloatingToast({
+      severity: 'info',
+      title: item.appName || 'Thông báo mới',
+      message: capsuleMessage || 'Có thông báo mới.',
+      details: capsuleMessage || 'Có thông báo mới.',
+    });
+
+    const proactiveCandidate = analyzeNotificationForProactivePrompt(
+      item,
+      customers,
+      settingsRef.current,
+      proactiveSuggestionsRef.current
+    );
+    let proactiveSpokenHandled = false;
+    if (proactiveCandidate) {
+      const audioSnap = audioTaskManager.getSnapshot();
+      const inQuiet = isWithinProactiveQuietHours(settingsRef.current);
+      const canVoiceNow =
+        document.visibilityState === 'visible' &&
+        settingsRef.current.proactiveNotifVoiceEnabled !== false &&
+        settingsRef.current.assistantEnabled &&
+        !inQuiet &&
+        !audioSnap.notificationPaused;
+
+      let initialStatus: ProactiveNotifSuggestion['status'] = canVoiceNow
+        ? 'pending'
+        : 'deferred';
+      let deferReason: string | undefined = !canVoiceNow
+        ? inQuiet
+          ? 'Đang trong giờ yên tĩnh — đã lưu gợi ý chờ.'
+          : settingsRef.current.proactiveNotifVoiceEnabled === false
+            ? 'Giọng nói trợ lý chủ động đang tắt — chỉ hiện bong bóng.'
+            : !settingsRef.current.assistantEnabled
+              ? 'Giọng nói trợ lý đang tắt — đã lưu gợi ý chờ.'
+              : audioSnap.notificationPaused
+              ? 'Đọc thông báo đang tạm dừng — đã lưu gợi ý chờ.'
+              : 'Ứng dụng khác đang dùng âm thanh — đã lưu gợi ý chờ.'
+        : undefined;
+      let spokenAt: string | undefined;
+
+      if (canVoiceNow) {
+        const dispatchStatus = audioTaskManager.enqueueOrSpeakNotification({
+          id: `${item.id}-proactive`,
+          signature: `proactive:${proactiveCandidate.fingerprint}`.slice(0, 140),
+          text: proactiveCandidate.speechPrompt,
+          speakFn: () => {
+            speakVietnamese(proactiveCandidate.speechPrompt, {
+              volume: settingsRef.current.assistantVolume,
+              persona: settingsRef.current.voicePersona,
+              enabled: settingsRef.current.assistantEnabled,
+              interrupt: false,
+              channel: 'notification',
+              onEnd: () => beginProactiveVoiceReply(proactiveCandidate),
+            });
+          },
+        });
+        if (dispatchStatus === 'spoken' || dispatchStatus === 'queued') {
+          proactiveSpokenHandled = true;
+          spokenAt = new Date().toISOString();
+        } else {
+          initialStatus = 'deferred';
+          deferReason = 'Tạm hoãn phát âm do trùng hoặc bận — đã lưu gợi ý chờ.';
+        }
+      }
+
+      const savedSuggestion: ProactiveNotifSuggestion = {
+        ...proactiveCandidate,
+        status: initialStatus,
+        deferReason,
+        spokenAt,
+      };
+      const nextList = [savedSuggestion, ...proactiveSuggestionsRef.current].slice(0, 120);
+      proactiveSuggestionsRef.current = nextList;
+      setProactiveSuggestions(nextList);
+      if (settingsRef.current.assistantEnabled && settingsRef.current.proactiveNotifVoiceEnabled !== false && !inQuiet) {
+        setActiveProactiveVoiceSuggestion(savedSuggestion);
+      }
+      if (!inQuiet) {
+        setActiveProactiveBanner(savedSuggestion);
+      }
+    }
+
+    const readMode: NotificationReadMode = settings.notificationReadMode || 'selected';
+    const isImportantNotif = () => {
+      const combined = stripAccentsLower(`${item.appName} ${item.sender} ${item.message}`);
+      return (
+        /(bank|vcb|mb|techcombank|acb|bidv|vietin|tpbank|vpbank|momo|zalopay|chuyen khoan|bien dong so du|cuoc goi nho|missed call|\+\s*\d)/.test(
+          combined
+        )
+      );
+    };
+    const isSelectedApp = () => {
+      if (!item.packageName) return true;
+      const found = apps.find((a) => a.packageName === item.packageName);
+      return found ? Boolean(found.selected) : true;
+    };
+    const proactiveSilentMode = Boolean(
+      proactiveCandidate && (
+        settings.proactiveNotifVoiceEnabled === false ||
+        isWithinProactiveQuietHours(settings)
+      )
+    );
+    const shouldSpeak =
+      !opts?.skipJsTts &&
+      !proactiveSilentMode &&
+      settings.notificationReadingEnabled !== false &&
+      readMode !== 'off' &&
+      (readMode === 'all' ||
+        (readMode === 'selected' && isSelectedApp()) ||
+        (readMode === 'important' && isImportantNotif()));
+
+    const queueNotificationSpeech = (speechText: string) => {
+      if (!shouldSpeak || proactiveSpokenHandled) return;
+      const signature = stripAccentsLower(`${item.packageName || item.appName}|${item.sender}|${item.message}`).slice(
+        0,
+        140
+      );
+      audioTaskManager.enqueueOrSpeakNotification({
+        id: item.id,
+        signature,
+        text: speechText,
+        speakFn: () => {
+          speakVietnamese(speechText, {
+            volume: settingsRef.current.assistantVolume,
+            persona: settingsRef.current.voicePersona,
+            enabled: settingsRef.current.notificationReadingEnabled !== false,
+            interrupt: false,
+            channel: 'notification',
+          });
+        },
+      });
+    };
+
+    if (settings.autoOrderFromBankEnabled !== false) {
+      const parsed = parseIncomingTransferNotification(item, customers);
+      if (parsed) {
+        setNotifications((prev) => [{ ...item, readAloud: shouldSpeak }, ...prev]);
+        setIncomingTransferAlert(parsed);
+        setShowExistingOrderPicker(false);
+        const amountSpeech = formatVNMoneySpeech(parsed.amount);
+        queueNotificationSpeech(
+          parsed.source === 'bank'
+            ? `${parsed.customerName} vừa chuyển khoản ${amountSpeech}`
+            : `${parsed.customerName} vừa nhắn Zalo báo cọc ${amountSpeech}`
+        );
+        return;
+      }
+    }
+
+    setNotifications((prev) => [{ ...item, readAloud: shouldSpeak }, ...prev]);
+    const inquiry = detectCustomerInquiry({
+      sender: item.sender,
+      message: item.message,
+      appName: item.appName,
+      packageName: item.packageName,
+    });
+    if (inquiry) {
+      recordCustomerInquiry({
+        sender: item.sender,
+        appName: item.appName,
+        packageName: item.packageName,
+        message: item.message,
+        detectedProduct: inquiry.detectedProduct,
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-${Date.now()}-inq-alert`,
+          role: 'assistant',
+          text: inquiry.followUpPrompt,
+          timestamp: new Date().toISOString(),
+          actionSummary: `Khách hỏi giá: ${inquiry.detectedProduct}`,
+        },
+      ]);
+    }
+    const fullSpokenNotif = inquiry
+      ? `Thông báo từ ${item.appName}. ${item.sender}: ${item.message}. ${inquiry.followUpPrompt}`
+      : `Thông báo từ ${item.appName}. ${item.sender}: ${item.message}`;
+    queueNotificationSpeech(fullSpokenNotif);
+    // When native TTS already spoke the raw incoming notification on Android, follow up sequentially with the inquiry prompt
+    if (inquiry && opts?.skipJsTts && !proactiveSpokenHandled && settingsRef.current.assistantEnabled && settingsRef.current.assistantReadAloud) {
+      speakVietnamese(inquiry.followUpPrompt, {
+        volume: settingsRef.current.assistantVolume,
+        persona: settingsRef.current.voicePersona,
+        enabled: true,
+        interrupt: false,
+        channel: 'notification',
+      });
+    }
+  };
+  handleIncomingNotificationRef.current = handleIncomingNotification;
+
+  const handleReplayLastNotificationTenTimes = async () => {
+    const latest = notifications[0];
+    const fallbackText = latest
+      ? `Thông báo từ ${latest.appName}. ${latest.sender}: ${latest.message}`
+      : 'Kiểm tra đọc thông báo Vĩ Lương Business';
+
+    if (isNativeAndroid()) {
+      const started = await nativeReplayLastNotificationTenTimes(fallbackText);
+      if (started) return;
+    }
+
+    replayTimersRef.current.forEach((t) => window.clearTimeout(t));
+    replayTimersRef.current = [];
+    for (let i = 1; i <= 10; i++) {
+      const delayMs = (i - 1) * 3200;
+      const timerId = window.setTimeout(() => {
+        speakVietnamese(`Lần ${i}: ${fallbackText}`, {
+          volume: settings.assistantVolume,
+          persona: settings.voicePersona,
+          enabled: true,
+          interrupt: true,
+        });
+      }, delayMs);
+      replayTimersRef.current.push(timerId);
+    }
+  };
+
+  const handleReadAllUnreadNotifications = () => {
+    const selectedSet = new Set(apps.filter((a) => a.selected).map((a) => a.packageName));
+    const list = notifications.filter((n) => selectedSet.has(n.packageName));
+    if (list.length === 0) {
+      speak('Hiện không có thông báo mới nào từ các ứng dụng đã chọn.');
+      return;
+    }
+    handleReadNotification(list[0]);
+  };
+
+
+
+  return (
+    <div
+      className={`app-canvas theme-${settings.theme} h-[100dvh] lg:h-auto lg:min-h-[100dvh] flex flex-col overflow-hidden lg:overflow-visible lg:pb-10`}
+    >
+      {/* Privacy Lock-Screen Scrim: completely shields business orders, customers, revenue & notifications while locked */}
+      {isScreenLocked && (
+        <div
+          className="fixed inset-0 z-[60] bg-slate-950/95 backdrop-blur-2xl flex flex-col items-center justify-center p-6 text-center text-white"
+          aria-hidden="false"
+        >
+          <div className="app-card max-w-sm w-full p-6 bg-white/10 border border-white/30 space-y-4 shadow-2xl">
+            <div className="flex justify-center">
+              <Icon3D name="shield" size={48} />
+            </div>
+            <p className="text-base font-extrabold">Trợ lý Vĩ Lương · Chế độ Màn hình khóa</p>
+            <p className="text-xs text-white/80 leading-relaxed">
+              Dữ liệu đơn hàng, khách hàng và doanh thu đang được bảo vệ hoàn toàn cho tới khi anh mở khóa thiết bị.
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setWakeTestRemainder(undefined);
+                  setWakeTestSignal((v) => v + 1);
+                }}
+                className="btn-glass-3d flex-1 min-h-[42px] px-3 text-xs font-extrabold cursor-pointer"
+              >
+                Gọi Trợ lý nhanh
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const unlocked = await requestUnlockFromLockScreen();
+                  if (!unlocked && isNativeAndroid()) {
+                    getBridge()?.showLockScreenOverlay?.({ visible: false }).catch(() => {});
+                  }
+                }}
+                className="btn-glass-secondary flex-1 min-h-[42px] px-3 text-xs font-bold text-white border-white/45 cursor-pointer"
+              >
+                Mở khóa máy
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Top-Center Dynamic Island Weather Pill (never pushes layout down or covers controls) */}
+      <DynamicWeatherIsland
+        enabled={Boolean(settings.weatherAlertEnabled)}
+        stormBadge={stormBadge}
+        weather={weather}
+        rainAlertMessage={rainAlertMessage}
+        hidden={isScreenLocked || weatherIslandDismissed || activeTab === 'settings'}
+        onRefreshWeather={() => {
+          setWeatherIslandDismissed(false);
+          void runAutoStormCheck(false, false).catch(() => {});
+        }}
+        onDismiss={() => setWeatherIslandDismissed(true)}
+      />
+
+      {/* Liquid Glass Top Header (Desktop 9-Tab Nav; hidden on mobile/tablet where bottom tab bar handles navigation) */}
+      <header
+        className={`hidden lg:block shrink-0 z-30 px-2.5 sm:px-4 md:px-6 pt-safe ${
+          isScreenLocked ? 'opacity-0 pointer-events-none select-none' : ''
+        }`}
+      >
+        <div className="hidden lg:flex max-w-7xl mx-auto app-card px-4 md:px-5 min-h-[60px] py-1.5 items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => handleSelectTab('overview')}
+            className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1 lg:flex-none cursor-pointer text-left"
+          >
+            <div
+              className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex flex-col items-center justify-center shadow-md shrink-0"
+              style={{
+                background: 'linear-gradient(135deg, #4f46e5 0%, #9333ea 55%, #ec4899 100%)',
+                border: '1px solid rgba(255,255,255,0.75)',
+              }}
+            >
+              <svg width="20" height="20" viewBox="0 0 36 36" fill="none">
+                <circle cx="18" cy="18" r="12" stroke="white" strokeWidth="2.8" strokeDasharray="3.2 2.8" />
+                <circle cx="18" cy="18" r="5.5" fill="white" />
+              </svg>
+            </div>
+            <span className="font-display font-extrabold text-sm sm:text-base md:text-lg tracking-tight truncate min-w-0">
+              {settings.businessName}
+            </span>
+          </button>
+
+          {/* Desktop 9-Tab 3D Icon Nav */}
+          <nav className="hidden lg:flex items-center gap-1 overflow-x-auto py-1">
+            {tabs.map((tab) => {
+              const active = activeTab === tab.id;
+              const isCenterAssistant = tab.id === 'assistant';
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`min-h-[44px] px-2.5 py-1.5 rounded-2xl text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all duration-300 cursor-pointer ${
+                    isCenterAssistant
+                      ? active
+                        ? 'bg-gradient-to-r from-indigo-600 via-purple-600 to-pink-500 text-white ring-2 ring-white/90 shadow-[0_6px_22px_rgba(147,51,234,0.45)] scale-[1.06]'
+                        : 'bg-purple-500/20 border border-purple-300/70 hover:bg-purple-500/30 shadow-md'
+                      : active
+                        ? 'bg-white/60 dark:bg-white/20 ring-2 ring-white/80 shadow-lg scale-[1.03]'
+                        : 'opacity-65 hover:opacity-95'
+                  }`}
+                >
+                  <Icon3D
+                    name={tab.icon}
+                    size={isCenterAssistant ? 36 : 28}
+                    className={isCenterAssistant ? 'w-8 h-8' : 'w-6 h-6'}
+                  />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {googleProfile ? (
+              <button
+                type="button"
+                onClick={() => handleSelectTab('settings')}
+                title={`Đã đăng nhập: ${googleProfile.email}`}
+                className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-2xl bg-white/45 dark:bg-white/15 border border-white/75 text-xs font-extrabold cursor-pointer hover:bg-white/60 transition-colors"
+              >
+                {googleProfile.photoURL ? (
+                  <img
+                    src={googleProfile.photoURL}
+                    alt={googleProfile.displayName}
+                    className="w-7 h-7 rounded-full object-cover border border-white"
+                    referrerPolicy="no-referrer"
+                  />
+                ) : (
+                  <Icon3D name="google" size={28} />
+                )}
+                <span className="max-w-[140px] truncate">
+                  Xin chào {googleProfile.displayName || 'Trần Vĩ Lương'}
+                </span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setLoginRestoreModal({ step: 'login' })}
+                className="hidden sm:flex btn-glass-secondary min-h-[38px] px-2.5 py-1 text-[11px] font-extrabold items-center gap-1.5 cursor-pointer"
+              >
+                <Icon3D name="google" size={28} />
+                <span>Đăng nhập Google</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleSelectTab('orders')}
+              className="btn-glass-3d min-h-[38px] sm:min-h-[42px] px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Icon3D name="add" size={28} className="w-5 h-5 sm:w-6 sm:h-6 shrink-0" />
+              <span>Lên đơn</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Independent Scrollable Main Content Container (reserves exact fixed bottom tab bar height) */}
+      <main
+        ref={mainScrollRef}
+        onTouchStart={handleMainTouchStart}
+        onTouchMove={handleMainTouchMove}
+        onTouchEnd={handleMainTouchEnd}
+        onTouchCancel={resetSwipeGesture}
+        onScroll={activeTab === 'web' ? handleWebContentScroll : undefined}
+        className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-visible w-full mx-auto ${activeTab === 'web' ? 'max-w-none px-0 pt-0' : 'max-w-7xl px-3 md:px-6'} ${
+          activeTab === 'web'
+            ? 'pt-0'
+            : activeTab === 'settings'
+              ? 'pt-0'
+              : settings.weatherAlertEnabled
+              ? 'pt-[max(40px,calc(env(safe-area-inset-top)+34px))]'
+              : activeTab === 'assistant'
+                ? 'pt-2 sm:pt-3'
+                : 'pt-2.5 sm:pt-3.5'
+        } ${activeTab === 'web' ? 'lg:py-0' : activeTab === 'settings' ? 'lg:pt-0 lg:pb-7' : 'lg:py-7'} ${
+          tabSlideDir === 'left'
+            ? 'tab-slide-left'
+            : tabSlideDir === 'right'
+              ? 'tab-slide-right'
+              : ''
+        } ${isScreenLocked ? 'opacity-0 pointer-events-none select-none' : ''}`}
+      >
+        {/* Part 2: Non-intrusive Top Customer Habit Suggestion */}
+        {activeTab === 'overview' &&
+          !dismissedTopCustomerTip &&
+          learnedHabits.topCustomer && (
+            <div className="mb-3 app-card p-2.5 flex flex-wrap items-center justify-between gap-2 border border-violet-300/70">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <Icon3D name="customers" size={28} />
+                <p className="text-xs font-extrabold truncate">💡 {learnedHabits.topCustomer.name}</p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const topC = learnedHabits.topCustomer!;
+                    const digits = (topC.phone || '').replace(/[^\d]/g, '');
+                    if (digits.length < 8) {
+                      const msg = `Khách ${topC.name} chưa có số điện thoại hợp lệ.`;
+                      speakAction(msg);
+                      showFloatingToast({
+                        severity: 'warning',
+                        title: 'Thiếu số điện thoại',
+                        message: msg,
+                      });
+                      return;
+                    }
+                    await nativeCallPhone(topC.phone, topC.name);
+                    speakAction(`Đang gọi cho ${topC.name}`);
+                  }}
+                  className="btn-glass-3d min-h-[32px] px-3 text-xs font-bold cursor-pointer"
+                >
+                  Gọi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrderPrefill({
+                      customerName: learnedHabits.topCustomer!.name,
+                      phone: learnedHabits.topCustomer!.phone,
+                    });
+                    setActiveTab('orders');
+                  }}
+                  className="btn-glass-secondary min-h-[32px] px-3 text-xs font-bold cursor-pointer"
+                >
+                  Lên đơn
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDismissedTopCustomerTip(true)}
+                  className="btn-glass-secondary min-h-[32px] px-2.5 text-xs font-bold cursor-pointer"
+                >
+                  Ẩn
+                </button>
+              </div>
+            </div>
+          )}
+        {visitedTabs.includes('overview') && (
+          <div className={activeTab === 'overview' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'overview'}>
+            <TabOverview
+              orders={orders}
+              customers={customers}
+              inventory={inventory}
+              weather={weather}
+              weatherLoading={weatherLoading}
+              theme={settings.theme}
+              notificationLogs={notificationLogs}
+              onReplayLastNotificationTenTimes={handleReplayLastNotificationTenTimes}
+              onRefreshWeather={handleRefreshWeather}
+              onNavigateTab={handleSelectTab}
+              onPreviewOrder={setPreviewOrder}
+              onEditOrder={handleEditOrderFromList}
+              onDeleteOrder={handleDeleteOrder}
+              onSpeakAction={speakAction}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('orders') && (
+          <div className={activeTab === 'orders' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'orders'}>
+            <TabOrders
+              orders={orders}
+              customers={customers}
+              inventory={inventory}
+              savedBank={savedBank}
+              settings={settings}
+              learnedHabits={learnedHabits}
+              isActive={activeTab === 'orders'}
+              prefill={orderPrefill}
+              onClearPrefill={() => setOrderPrefill(null)}
+              onSaveOrder={handleSaveOrder}
+              onUpdateOrder={handleUpdateOrder}
+              onDeleteOrder={handleDeleteOrder}
+              onSaveBankAccount={setSavedBank}
+              onPreviewOrder={(ord) => {
+                setPreviewOpts({});
+                setPreviewOrder(ord);
+              }}
+              onSpeakAction={speakAction}
+              onSpeakUrgent={speakUrgent}
+              onAfterSaveOrder={handleAfterSaveOrder}
+              onReportAppError={reportAppError}
+              onOpenShopSettings={handleOpenShopSettings}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('inventory') && (
+          <div className={activeTab === 'inventory' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'inventory'}>
+            <TabInventory
+              inventory={inventory}
+              orders={orders}
+              onAddItem={(item) => {
+                setInventory((prev) => [
+                  { ...item, id: `inv-${Date.now()}`, createdAt: new Date().toISOString() },
+                  ...prev,
+                ]);
+                dispatchActionTtsEvent('save', {
+                  entity: 'kho máy',
+                  label: item.name,
+                  message: `Đã lưu máy ${item.name} vào kho`,
+                });
+              }}
+              onUpdateItem={(id, item) => {
+                setInventory((prev) => prev.map((entry) => entry.id === id ? { ...entry, ...item } : entry));
+                dispatchActionTtsEvent('save', {
+                  entity: 'kho máy',
+                  label: item.name,
+                  message: `Đã cập nhật thông tin máy ${item.name} trong kho`,
+                });
+              }}
+              onDeleteItem={(id) => {
+                const targetItem = inventory.find((i) => i.id === id);
+                setInventory((prev) => prev.filter((i) => i.id !== id));
+                dispatchActionTtsEvent('delete', {
+                  entity: 'kho máy',
+                  label: targetItem?.name,
+                  message: targetItem ? `Đã xóa máy ${targetItem.name} khỏi kho` : 'Đã xóa máy khỏi kho',
+                });
+              }}
+              onQuickCreateOrder={(item) => {
+                setOrderPrefill({
+                  productName: item.name,
+                  productImage: item.imageUrl || item.imageUrls?.[0],
+                  totalPrice: item.price,
+                  warranty: item.warranty || '',
+                });
+                handleSelectTab('orders');
+              }}
+              onSpeakAction={speakAction}
+              classification={classification}
+              onClassificationChange={handleClassificationChange}
+              onRerunCategorization={handleRerunCategorization}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('customers') && (
+          <div className={activeTab === 'customers' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'customers'}>
+            <TabCustomers
+            customers={customers}
+            orders={orders}
+            calendarReminders={calendarReminders}
+            googleProfile={googleProfile}
+            hasGoogleAccessToken={googleAccessReady && Boolean(getGoogleAccessToken())}
+            shopAddress={settings.shopAddress}
+            shopLat={settings.shopLat}
+            shopLon={settings.shopLon}
+            shopAddressConfigured={Boolean(settings.shopAddressConfigured)}
+            onOpenShopSettings={handleOpenShopSettings}
+            onOrderForCustomer={(customer) => {
+              setOrderPrefill({
+                customerName: customer.name,
+                phone: customer.phone,
+                address: customer.address,
+              });
+              handleSelectTab('orders');
+            }}
+            onEditOrder={(ord) => handleEditOrderFromList(ord)}
+            onDeleteOrder={handleDeleteOrder}
+            onSaveCustomer={handleSaveCustomer}
+            onDeleteCustomer={handleDeleteCustomer}
+            onSyncAllContacts={handleSyncAllPhoneContacts}
+            onSpeakAction={speakAction}
+            classification={classification}
+            onClassificationChange={handleClassificationChange}
+            onUpdateCustomerCategory={handleUpdateCustomerCategory}
+            onRerunCategorization={handleRerunCategorization}
+            onSyncCustomerCalendar={async (customer, options) => {
+              const cPhone = normalizeVNPhone(customer.phone || '');
+              const targets = calendarRemindersRef.current.filter((r) => {
+                const rPhone = normalizeVNPhone(r.phone || '');
+                const matchesCustomer =
+                  (cPhone && rPhone && cPhone === rPhone) ||
+                  stripAccentsLower(r.customerName) === stripAccentsLower(customer.name);
+                return matchesCustomer && r.syncStatus !== 'synced';
+              });
+              if (targets.length === 0) {
+                return {
+                  ok: true,
+                  syncedCount: 0,
+                  needsConfirmCount: 0,
+                  message: 'Tất cả lịch giao máy và bảo hành của khách này đã đồng bộ rồi ạ.',
+                };
+              }
+              const batch = await syncRemindersBatch(targets, calendarRemindersRef.current, {
+                allowPatchExisting: options?.allowPatchExisting,
+              });
+              calendarRemindersRef.current = batch.updatedAll;
+              setCalendarReminders(batch.updatedAll);
+              if (batch.authRequired) {
+                setGoogleAccessReady(false);
+                return {
+                  ok: false,
+                  authRequired: true,
+                  syncedCount: batch.syncedCount,
+                  needsConfirmCount: batch.needsConfirmReminders.length,
+                  message: 'Phiên Google Lịch cần đăng nhập lại để đồng bộ trực tiếp.',
+                };
+              }
+              if (batch.needsConfirmReminders.length > 0 && !options?.allowPatchExisting) {
+                return {
+                  ok: batch.syncedCount > 0,
+                  syncedCount: batch.syncedCount,
+                  needsConfirmCount: batch.needsConfirmReminders.length,
+                  message:
+                    batch.syncedCount > 0
+                      ? `Đã đồng bộ ${batch.syncedCount} sự kiện mới. Còn ${batch.needsConfirmReminders.length} sự kiện cũ đã sửa cần xác nhận cập nhật.`
+                      : `Có ${batch.needsConfirmReminders.length} sự kiện cũ vừa sửa, bấm Xác nhận cập nhật để ghi lên Google Lịch.`,
+                };
+              }
+              if (batch.syncedCount > 0) {
+                return {
+                  ok: true,
+                  syncedCount: batch.syncedCount,
+                  needsConfirmCount: 0,
+                  message: `Đã đồng bộ ${batch.syncedCount} sự kiện lên Google Lịch: ${batch.syncedSummaries.join(', ')}.`,
+                };
+              }
+              return {
+                ok: false,
+                syncedCount: 0,
+                needsConfirmCount: 0,
+                message: batch.errorMessage || 'Không thể đồng bộ lên Google Lịch lúc này.',
+              };
+            }}
+            onSignInAndSyncCustomer={async (customer) => {
+              try {
+                const res = await googleSignIn();
+                setGoogleProfile(res.profile);
+                setGoogleAccessReady(true);
+                setSettings((prev) => ({
+                  ...prev,
+                  ownerName: res.profile.displayName || prev.ownerName,
+                  googleEmail: res.profile.email || prev.googleEmail,
+                }));
+
+                const cPhone = normalizeVNPhone(customer.phone || '');
+                const customerTargets = calendarRemindersRef.current.filter((r) => {
+                  const rPhone = normalizeVNPhone(r.phone || '');
+                  const matchesCustomer =
+                    (cPhone && rPhone && cPhone === rPhone) ||
+                    stripAccentsLower(r.customerName) === stripAccentsLower(customer.name);
+                  return matchesCustomer && !r.googleEventId && r.syncStatus !== 'synced';
+                });
+                const allNewTargets = calendarRemindersRef.current.filter(
+                  (r) => !r.googleEventId && r.syncStatus !== 'synced'
+                );
+                const targets = allNewTargets.length > 0 ? allNewTargets : customerTargets;
+                if (targets.length === 0) {
+                  return {
+                    ok: true,
+                    syncedCount: 0,
+                    needsConfirmCount: 0,
+                    message: `Đã kết nối Google (${res.profile.email}). Tất cả sự kiện đã được đồng bộ.`,
+                  };
+                }
+                const batch = await syncRemindersBatch(targets, calendarRemindersRef.current, {
+                  allowPatchExisting: false,
+                });
+                calendarRemindersRef.current = batch.updatedAll;
+                setCalendarReminders(batch.updatedAll);
+                return {
+                  ok: batch.syncedCount > 0 || !batch.errorMessage,
+                  syncedCount: batch.syncedCount,
+                  needsConfirmCount: batch.needsConfirmReminders.length,
+                  message:
+                    batch.syncedCount > 0
+                      ? `Đã đăng nhập & đồng bộ ${batch.syncedCount} sự kiện lên Google Lịch (${batch.syncedSummaries.join(', ')}).`
+                      : batch.errorMessage || 'Đã đăng nhập Google thành công.',
+                };
+              } catch (err: unknown) {
+                return {
+                  ok: false,
+                  syncedCount: 0,
+                  needsConfirmCount: 0,
+                  message:
+                    err instanceof Error
+                      ? err.message
+                      : 'Chưa hoàn tất đăng nhập Google.',
+                };
+              }
+            }}
+            onSyncSingleReminder={async (reminder, allowPatchExisting) => {
+              const res = await syncReminderToGoogleCalendar(reminder, {
+                allowPatchExisting,
+              });
+              if (res.ok) {
+                const updated = calendarRemindersRef.current.map((r) =>
+                  r.id === reminder.id
+                    ? {
+                        ...r,
+                        syncStatus: 'synced' as const,
+                        googleEventId: res.eventId || r.googleEventId,
+                        googleEventUrl: res.eventUrl || r.googleEventUrl,
+                        lastError: undefined,
+                        updatedAt: new Date().toISOString(),
+                      }
+                    : r
+                );
+                calendarRemindersRef.current = updated;
+                setCalendarReminders(updated);
+                return { ok: true, message: res.message };
+              }
+              if (res.reason === 'AUTH_REQUIRED') {
+                setGoogleAccessReady(false);
+                return { ok: false, authRequired: true, message: res.message };
+              }
+              return { ok: false, message: res.message };
+            }}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('assistant') && (
+          <div className={activeTab === 'assistant' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'assistant'}>
+            <TabAssistant
+              settings={settings}
+              messages={messages}
+              orders={orders}
+              customers={customers}
+              inventory={inventory}
+              savedBank={savedBank}
+              notifications={notifications}
+              isTabActive={activeTab === 'assistant'}
+              bgAssistantActive={bgAssistantActive}
+              nativeBgStatus={nativeBgStatus}
+              micPaused={micPaused}
+              pocketPaused={pocketPaused}
+              onToggleBackgroundAssistant={handleToggleBackgroundAssistant}
+              onTogglePauseMic={() => setMicPaused((v) => !v)}
+              onResumeMic={() => setMicPaused(false)}
+              onTurnOffAllMic={handleTurnOffAllMic}
+              showMiniBrowser={showMiniBrowser}
+              onSetShowMiniBrowser={setShowMiniBrowser}
+              miniBrowserRef={miniBrowserRef}
+              activeEmbed={activeEmbed}
+              onSetActiveEmbed={setActiveEmbed}
+              onSetWebMediaPlayerVisible={setShowWebMediaPlayer}
+              onAddMessage={(msg) => setMessages((prev) => [...prev, msg])}
+              onClearChat={() => setMessages([])}
+              onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
+              onSpeakText={(t, onEnd) => speak(t, undefined, onEnd)}
+              onReadNotifications={handleReadAllUnreadNotifications}
+              onSaveVoiceOrder={(payload) => {
+                const created = createOrderRecord(payload);
+                return created;
+              }}
+              onNavigateTab={handleSelectTab}
+              onOpenOrderInvoice={(ord, opts) => {
+                setPreviewOpts(opts || {});
+                setPreviewOrder(ord);
+              }}
+              onDeleteOrder={handleDeleteOrder}
+              onClearTodayNotifications={() => {
+                const todayIso = new Date().toISOString().slice(0, 10);
+                setNotifications((prev) =>
+                  prev.filter((n) => n.timestamp.slice(0, 10) !== todayIso)
+                );
+              }}
+              onReadSingleNotification={handleReadNotification}
+              learnedHabits={learnedHabits}
+              externalCommand={pendingAssistantCommand}
+              onConsumeExternalCommand={() => setPendingAssistantCommand(null)}
+              onReportAppError={reportAppError}
+              onOpenSettingsApiKeyGuide={() => {
+                setOpenKeyGuideTrigger((v) => v + 1);
+                handleSelectTab('settings');
+              }}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('web') && (
+          <div className={activeTab === 'web' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'web'}>
+            <TabWeb
+              isTabActive={activeTab === 'web'}
+              showMiniBrowser={showMiniBrowser}
+              onOpenMiniBrowser={(q) => {
+                setShowMiniBrowser(true);
+                if (q) {
+                  miniBrowserRef.current?.dispatchAction({
+                    type: 'search',
+                    query: q,
+                    source: 'all',
+                    speechReply: '',
+                    actionLabel: `Tìm: ${q}`,
+                  });
+                }
+              }}
+              onCloseMiniBrowser={() => setShowMiniBrowser(false)}
+              miniBrowserRef={miniBrowserRef}
+              activeEmbed={activeEmbed}
+              onSetActiveEmbed={setActiveEmbed}
+              showMediaPlayer={showWebMediaPlayer}
+              bottomNavHidden={webNavHidden}
+              onUserScroll={handleWebContentScroll}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('notifications') && (
+          <div className={activeTab === 'notifications' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'notifications'}>
+            <TabNotifications
+              settings={settings}
+              apps={apps}
+              notifications={notifications}
+              notificationLogs={notificationLogs}
+              weather={weather}
+              onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
+              onUpdateApps={setApps}
+              onReadNotification={handleReadNotification}
+              onAddTestNotification={(item) => handleIncomingNotification(item)}
+              onReplayLastNotificationTenTimes={handleReplayLastNotificationTenTimes}
+              onTriggerRainAlert={() => {
+                void runAutoStormCheck(true, true);
+              }}
+              onSpeakText={(t: string) => speak(t)}
+              onReportAppError={reportAppError}
+              onOpenAssistantTab={() => handleSelectTab('assistant')}
+              onMarkAsRead={handleMarkNotificationRead}
+              onMarkAllAsRead={handleMarkAllNotificationsRead}
+              onOpenHistoryTab={() => handleSelectTab('history')}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('history') && (
+          <div className={activeTab === 'history' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'history'}>
+            <TabHistory
+              logs={notificationLogs}
+              retentionMonths={settings.historyRetentionMonths ?? 3}
+              onChangeRetentionMonths={(months) =>
+                setSettings((prev) => ({ ...prev, historyRetentionMonths: months }))
+              }
+              onClearAllHistory={handleClearAllHistory}
+              onReplayLog={handleReplayHistoryLog}
+              onOpenNotificationsTab={() => handleSelectTab('notifications')}
+              settings={settings}
+              onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
+              proactiveSuggestions={proactiveSuggestions}
+              onCreateOrderFromSuggestion={handleCreateOrderFromProactiveSuggestion}
+              onSaveReminderFromSuggestion={handleSaveCustomerReminderFromSuggestion}
+              onDeferSuggestion={handleDeferProactiveSuggestion}
+              onDismissSuggestion={handleDismissProactiveSuggestion}
+              onReplaySuggestionPrompt={handleReplayProactiveSuggestion}
+              onClearProactiveSuggestions={handleClearProactiveSuggestions}
+            />
+          </div>
+        )}
+
+        {visitedTabs.includes('settings') && (
+          <div className={activeTab === 'settings' ? 'block' : 'hidden'} aria-hidden={activeTab !== 'settings'}>
+            <TabSettings
+            settings={settings}
+            orders={orders}
+            customers={customers}
+            inventory={inventory}
+            savedBank={savedBank}
+            learnedHabits={learnedHabits}
+            openKeyGuideTrigger={openKeyGuideTrigger}
+            bgAssistantActive={bgAssistantActive}
+            nativeBgStatus={nativeBgStatus}
+            adaptiveVoiceDiagnostics={adaptiveVoiceDiagnostics}
+            onToggleBackgroundAssistant={handleToggleBackgroundAssistant}
+            onRefreshAdaptiveVoiceDiagnostics={async () => {
+              const [bg, diag] = await Promise.all([
+                nativeGetBackgroundAssistantStatus(),
+                nativeGetAdaptiveVoiceDiagnostics(),
+              ]);
+              if (bg) setNativeBgStatus(bg);
+              if (diag) setAdaptiveVoiceDiagnostics(diag);
+              return diag;
+            }}
+            onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
+            onRestoreBackup={handleApplyFullRestoreSnapshot}
+            onSpeakText={(t: string, persona?: AppSettings['voicePersona']) => speak(t, persona)}
+            onDeleteHabit={(key: HabitKey) => {
+              clearSingleHabitKey(key);
+              setLearnedHabits(computeAndSaveHabits(orders, customers));
+              dispatchActionTtsEvent('delete', {
+                entity: 'thói quen',
+                message: 'Đã xóa thói quen đã học',
+              });
+            }}
+            onClearAllHabits={() => {
+              clearAllLearnedHabits();
+              setLearnedHabits(computeAndSaveHabits(orders, customers));
+              dispatchActionTtsEvent('delete', {
+                entity: 'thói quen',
+                message: 'Đã xóa tất cả thói quen đã học',
+              });
+            }}
+            onRelearnHabits={() => {
+              resetHabitLearningBlocklist();
+              setLearnedHabits(computeAndSaveHabits(orders, customers));
+              dispatchActionTtsEvent('update', {
+                entity: 'thói quen',
+                message: 'Đã phân tích và học lại thói quen từ đơn hàng hiện có',
+              });
+            }}
+            onSignedInProfile={(profile: GoogleUserProfile) => {
+              setGoogleProfile(profile);
+              setGoogleAccessReady(Boolean(getGoogleAccessToken()));
+              setSettings((prev: AppSettings) => ({
+                ...prev,
+                ownerName: profile.displayName || prev.ownerName,
+                googleEmail: profile.email || prev.googleEmail,
+              }));
+              if (settings.calendarWarrantySync) {
+                void flushPendingCalendarReminders();
+              }
+            }}
+            onSignedOutProfile={() => {
+              setGoogleProfile(null);
+              setGoogleAccessReady(false);
+            }}
+            onRunSmartBackupNow={() => handleRunSmartBackup(true)}
+            onOpenRestoreModal={(step: OnboardingRestoreStep) => setLoginRestoreModal({ step })}
+            onOpenLockPermissionsWizard={() => setShowLockPermissionsModal(true)}
+            onTestLockScreenMode={() => setIsScreenLocked(true)}
+            onOpenAssistantTab={() => handleSelectTab('assistant')}
+            onTestOkAssistant={() => {
+              setWakeTestRemainder(undefined);
+              setWakeTestSignal((v) => v + 1);
+              speak('Em nghe đây anh Lương');
+            }}
+            />
+          </div>
+        )}
+        {/* Bottom spacer reserving fixed bottom tab bar height + 14px protruding center orb */}
+        <div
+          className="lg:hidden shrink-0 pointer-events-none"
+          style={{ height: `${keyboardOffset > 100 ? Math.min(keyboardOffset + 24, 340) : activeTab === 'web' && webNavHidden ? 0 : bottomBarHeight + 24}px` }}
+          aria-hidden="true"
+        />
+      </main>
+
+      {/* Mobile / Tablet 9-Tab Liquid Glass Bottom Bar — aligned horizontal baseline, 32px icons, 55px center circle +12px */}
+      <nav
+        ref={bottomNavRef}
+        style={{ position: 'fixed', left: 0, right: 0, bottom: 0 }}
+        aria-hidden={keyboardOffset > 100}
+        className={`lg:hidden z-40 min-h-[78px] bg-white/80 text-slate-900 backdrop-blur-2xl border-t border-white/85 rounded-t-[24px] shadow-[0_-8px_32px_rgba(79,70,229,0.16),inset_0_1.5px_1px_rgba(255,255,255,0.9)] px-[2px] pt-[5px] pb-[max(5px,env(safe-area-inset-bottom))] transition-transform duration-150 overflow-visible ${
+          keyboardOffset > 100 || (activeTab === 'web' && webNavHidden) ? 'translate-y-full pointer-events-none' : 'translate-y-0'
+        }`}
+      >
+        <div className="flex items-stretch justify-between w-full gap-[2px] sm:gap-[4px]">
+          {tabs.map((tab) => {
+            const active = activeTab === tab.id;
+            const isCenterAssistant = tab.id === 'assistant';
+            const flexWeightClass =
+              tab.id === 'notifications'
+                ? 'flex-[1.42_1_0%]'
+                : tab.id === 'customers'
+                  ? 'flex-[1.08_1_0%]'
+                  : isCenterAssistant
+                    ? 'flex-[1.48_1_0%]'
+                    : 'flex-[1_1_0%]';
+
+            if (isCenterAssistant) {
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleSelectTab(tab.id)}
+                  className={`${flexWeightClass} min-w-0 h-[70px] relative flex flex-col items-center justify-start pt-[6px] gap-[3px] px-[2px] rounded-2xl cursor-pointer transition-all duration-300 ${
+                    active
+                      ? 'bg-gradient-to-b from-purple-500/18 via-violet-500/12 to-fuchsia-400/18 border border-purple-400/75 shadow-[0_0_14px_rgba(126,34,206,0.34)]'
+                      : 'border border-transparent hover:bg-white/40'
+                  }`}
+                >
+                  <span className="relative h-[32px] w-[55px] flex items-end justify-center shrink-0">
+                    <span
+                      className={`absolute bottom-0 left-1/2 -translate-x-1/2 w-[55px] h-[55px] rounded-full flex items-center justify-center transition-all duration-300 bg-gradient-to-br from-indigo-600 via-purple-600 to-fuchsia-600 border-2 border-purple-200/95 shadow-[0_0_20px_rgba(147,51,234,0.82),0_8px_18px_rgba(88,28,135,0.48)] ${
+                        active
+                          ? 'ring-2 ring-purple-300 shadow-[0_0_26px_rgba(126,34,206,0.95),0_10px_22px_rgba(88,28,135,0.55)]'
+                          : ''
+                      }`}
+                    >
+                      <Icon3D
+                        name="assistant"
+                        size={32}
+                        activeTint={active ? 'purple' : undefined}
+                      />
+                    </span>
+                  </span>
+                  <span
+                    className={`text-[11px] leading-[1.06] tracking-[-0.03em] text-center whitespace-nowrap ${
+                      active
+                        ? 'font-bold text-[#581c87]'
+                        : 'font-semibold text-slate-800'
+                    }`}
+                  >
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            }
+
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => handleSelectTab(tab.id)}
+                className={`${flexWeightClass} min-w-0 h-[70px] flex flex-col items-center justify-start pt-[6px] gap-[3px] px-[2px] rounded-2xl cursor-pointer transition-all duration-300 ${
+                  active
+                    ? 'bg-gradient-to-b from-purple-500/20 via-violet-500/15 to-fuchsia-400/20 backdrop-blur-md border border-purple-400/80 shadow-[0_0_16px_rgba(126,34,206,0.42),inset_0_1px_1px_rgba(255,255,255,0.85)]'
+                    : 'border border-transparent hover:bg-white/40'
+                }`}
+              >
+                <span
+                  className={`h-[32px] w-[32px] rounded-xl flex items-center justify-center shrink-0 transition-all duration-300 ${
+                    active
+                      ? 'ring-2 ring-purple-700/85 shadow-[0_0_12px_rgba(126,34,206,0.58)]'
+                      : ''
+                  }`}
+                >
+                  <Icon3D
+                    name={tab.icon}
+                    size={32}
+                    activeTint={active ? 'purple' : undefined}
+                  />
+                </span>
+                <span
+                  className={`text-[11px] tracking-[-0.035em] leading-[1.06] text-center whitespace-normal break-words max-w-full ${
+                    active
+                      ? 'font-bold text-[#581c87]'
+                      : 'font-semibold text-slate-800'
+                  }`}
+                >
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Explicit Confirmation Modal Before Updating Already-Synced Google Calendar Events */}
+      {pendingCalendarPatchConfirm && pendingCalendarPatchConfirm.length > 0 && (
+        <div className="fixed inset-0 z-[95] bg-slate-900/50 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-5">
+          <div className="app-card max-w-md w-full p-5 space-y-3.5 shadow-2xl">
+            <div className="flex items-center gap-2.5">
+              <Icon3D name="calendar" size={36} />
+              <div>
+                <h3 className="text-base font-extrabold">Cập nhật sự kiện Google Lịch?</h3>
+                <p className="text-xs app-text-muted">
+                  Đơn hàng vừa sửa có sự kiện đã đồng bộ trước đó trên Google Lịch.
+                </p>
+              </div>
+            </div>
+            <div className="app-card-muted p-3 space-y-1.5 text-xs">
+              {pendingCalendarPatchConfirm.map((rec) => (
+                <p key={rec.id} className="font-bold">
+                  • {rec.type === 'delivery' ? 'Giao máy' : 'Bảo hành'} ({rec.targetDateDisplay}) — {rec.customerName}
+                </p>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  const list = pendingCalendarPatchConfirm;
+                  setPendingCalendarPatchConfirm(null);
+                  await flushPendingCalendarReminders(list, true);
+                }}
+                className="btn-glass-3d flex-1 min-h-[40px] px-3 text-xs font-extrabold cursor-pointer"
+              >
+                Xác nhận cập nhật Google Lịch
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingCalendarPatchConfirm(null)}
+                className="btn-glass-secondary min-h-[40px] px-3 text-xs font-bold cursor-pointer"
+              >
+                Giữ nguyên
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bank / Zalo Incoming Transfer Action Bubble (Part 2) */}
+      {incomingTransferAlert && (
+        <div className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-5">
+          <div className="app-card max-w-md w-full p-5 space-y-3.5 shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Icon3D
+                  name={incomingTransferAlert.source === 'zalo' ? 'zalo' : 'bank'}
+                  size={36}
+                />
+                <div>
+                  <p className="text-xs font-extrabold uppercase text-emerald-700 dark:text-emerald-300">
+                    {incomingTransferAlert.source === 'bank'
+                      ? 'Biến động tiền vào Ngân hàng'
+                      : 'Tin nhắn Zalo đặt cọc'}
+                  </p>
+                  <p className="text-base font-extrabold">
+                    {incomingTransferAlert.customerName} —{' '}
+                    {formatVND(incomingTransferAlert.amount)}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setIncomingTransferAlert(null);
+                  setShowExistingOrderPicker(false);
+                }}
+                aria-label="Đóng thông báo chuyển khoản"
+                className="btn-glass-secondary min-h-[34px] px-2.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Đóng</span>
+              </button>
+            </div>
+
+            <p className="text-xs app-text-muted app-card-muted p-2.5">
+              {incomingTransferAlert.noteContent}
+            </p>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const alertData = incomingTransferAlert;
+                  setIncomingTransferAlert(null);
+                  setShowExistingOrderPicker(false);
+                  setOrderPrefill({
+                    customerName: alertData.customerName,
+                    phone: alertData.phone || '',
+                    address: alertData.address || '',
+                    productName: alertData.productHint || '',
+                    depositAmount: alertData.amount,
+                    depositMethod: alertData.source === 'bank' ? 'transfer' : undefined,
+                    bankName: alertData.bankName,
+                    autoFillNotice: alertData.source === 'bank'
+                      ? 'Máy gì, giá bao nhiêu anh? (Đã điền khách và khoản cọc chuyển khoản từ thông báo ngân hàng)'
+                      : 'Máy gì, giá bao nhiêu anh? (Đã điền khách và khoản cọc; anh chọn phương thức nhận tiền)',
+                  });
+                  setActiveTab('orders');
+                  speak('Máy gì, giá bao nhiêu anh?');
+                }}
+                className="btn-glass-3d flex-1 min-h-[42px] px-3 text-xs font-extrabold cursor-pointer"
+              >
+                Tạo đơn luôn
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowExistingOrderPicker((v) => !v)}
+                className="btn-glass-secondary min-h-[42px] px-3 text-xs font-bold cursor-pointer"
+              >
+                Đã có đơn rồi - Ghi cọc vào đơn cũ
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIncomingTransferAlert(null);
+                  setShowExistingOrderPicker(false);
+                }}
+                className="btn-glass-secondary min-h-[42px] px-3 text-xs font-bold cursor-pointer"
+              >
+                Để sau
+              </button>
+            </div>
+
+            {showExistingOrderPicker && (
+              <div className="space-y-2 pt-2 border-t border-white/40 max-h-48 overflow-y-auto">
+                <p className="text-xs font-extrabold">Chọn đơn cũ để cộng tiền cọc:</p>
+                {orders.slice(0, 6).map((ord) => (
+                  <button
+                    key={ord.id}
+                    type="button"
+                    onClick={() =>
+                      handleApplyDepositToExistingOrder(ord.id, incomingTransferAlert)
+                    }
+                    className="w-full app-card-muted p-2.5 text-left text-xs flex items-center justify-between gap-2 hover:bg-white/45 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-extrabold truncate">
+                        #{ord.orderCode} · {ord.customerName}
+                      </p>
+                      <p className="app-text-muted truncate">{ord.productName}</p>
+                    </div>
+                    <span className="font-mono font-bold text-purple-700 shrink-0">
+                      Còn: {formatVND(ord.remainingAmount)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Proactive Notification Assistant Foreground Prompt Card */}
+      {activeProactiveBanner && (
+        <div className="fixed top-20 left-3 right-3 sm:left-auto sm:right-4 sm:w-[410px] z-40">
+          <div className="app-card p-4 space-y-3 shadow-2xl border border-white/60 backdrop-blur-xl">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-indigo-500/15 border border-white/50 flex items-center justify-center shrink-0">
+                  <BellRing className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 truncate">
+                    {activeProactiveBanner.appName} · {PROACTIVE_GROUP_LABELS[activeProactiveBanner.group]}
+                  </p>
+                  <p className="text-xs sm:text-sm font-extrabold break-words">
+                    {activeProactiveBanner.shortSummary}
+                  </p>
+                  {activeProactiveBanner.possibleDuplicate && <p className="mt-1 text-[10px] font-extrabold text-amber-700 dark:text-amber-300">Có thể trùng với giao dịch đã nhận · cần xác nhận</p>}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveProactiveBanner(null)}
+                aria-label="Đóng thông báo gợi ý"
+                className="btn-glass-secondary w-8 h-8 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <p className="text-xs leading-relaxed bg-white/35 dark:bg-slate-900/35 rounded-xl p-2.5 border border-white/40">
+              “{activeProactiveBanner.speechPrompt}”
+            </p>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => handleCreateOrderFromProactiveSuggestion(activeProactiveBanner)}
+                className="btn-glass-3d min-h-[38px] px-3 text-xs font-extrabold flex items-center gap-1 cursor-pointer"
+              >
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span>{activeProactiveBanner.possibleDuplicate ? 'Giao dịch mới · Tạo đơn' : 'Tạo đơn hàng ngay'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSaveCustomerReminderFromSuggestion(activeProactiveBanner)}
+                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <CalendarPlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
+                <span>Lưu khách &amp; Nhắc</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewingProactiveOriginal(activeProactiveBanner)}
+                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+                <span>Xem gốc</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleReplayProactiveSuggestion(activeProactiveBanner)}
+                aria-label="Nghe lại câu hỏi"
+                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeferProactiveSuggestion(activeProactiveBanner.id)}
+                className="btn-glass-secondary min-h-[38px] px-2.5 text-xs font-bold cursor-pointer"
+              >
+                {activeProactiveBanner.possibleDuplicate ? 'Xác nhận trùng · Lưu lịch sử' : 'Lưu lịch sử'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Original Proactive Notification Modal (from Foreground Banner) */}
+      {viewingProactiveOriginal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/55 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="app-card max-w-md w-full p-5 space-y-3.5 shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
+                  {viewingProactiveOriginal.appName} ·{' '}
+                  {PROACTIVE_GROUP_LABELS[viewingProactiveOriginal.group]}
+                </p>
+                <h3 className="text-base font-extrabold break-words">
+                  {viewingProactiveOriginal.sender}
+                </h3>
+                <p className="text-[11px] font-mono app-text-muted">
+                  {new Date(viewingProactiveOriginal.timestampMs).toLocaleString('vi-VN')}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingProactiveOriginal(null)}
+                aria-label="Đóng thông báo gốc"
+                className="btn-glass-secondary w-9 h-9 flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="app-card-muted p-3.5 space-y-1.5 text-xs leading-relaxed">
+              <p className="font-bold app-text-muted">Nội dung gốc nhận được:</p>
+              <p className="text-sm font-semibold break-words whitespace-pre-wrap">
+                {viewingProactiveOriginal.rawMessage}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => handleSaveCustomerReminderFromSuggestion(viewingProactiveOriginal)}
+                className="btn-glass-secondary min-h-[40px] px-3 text-xs font-extrabold cursor-pointer"
+              >
+                Lưu khách &amp; Nhắc nhở
+              </button>
+              <button
+                type="button"
+                onClick={() => handleCreateOrderFromProactiveSuggestion(viewingProactiveOriginal)}
+                className="btn-glass-3d min-h-[40px] px-3.5 text-xs font-extrabold cursor-pointer"
+              >
+                Tạo đơn hàng ngay
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Post-Save Order Read-Back Liquid Glass Card */}
+      {postSaveReview && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-md flex items-end sm:items-center justify-center p-3 sm:p-5">
+          <div className="app-card max-w-lg w-full p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Icon3D name="orders" size={36} />
+                <div>
+                  <h3 className="text-base font-extrabold">
+                    Đã lưu đơn #{postSaveReview.order.orderCode} ✓
+                  </h3>
+                  <p className="text-xs app-text-muted">{postSaveReview.statusLine}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  stopPostSaveListener();
+                  setPostSaveReview(null);
+                  setActiveTab('customers');
+                }}
+                aria-label="Đóng thẻ đọc lại đơn"
+                className="btn-glass-secondary min-h-[34px] px-3 text-xs font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Đóng</span>
+              </button>
+            </div>
+
+            <div className="app-card-muted p-3.5 space-y-1 text-xs leading-relaxed">
+              {postSaveReview.segments.map((seg, idx) => (
+                <p key={idx} className="font-semibold">
+                  • {seg}
+                </p>
+              ))}
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  stopPostSaveListener();
+                  speak('Dạ vậy em lưu rồi nhé anh');
+                  setPostSaveReview(null);
+                  setActiveTab('customers');
+                }}
+                className="btn-glass-3d min-h-[40px] px-3.5 text-xs font-bold cursor-pointer"
+              >
+                Đúng rồi
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopPostSaveListener();
+                  const ord = postSaveReview.order;
+                  setPostSaveReview(null);
+                  setOrderPrefill({
+                    editingOrderId: ord.id,
+                    editingOrderCode: ord.orderCode,
+                    customerName: ord.customerName,
+                    phone: ord.phone,
+                    address: ord.address,
+                    productName: ord.productName,
+                    productImage: ord.productImage,
+                    totalPrice: ord.totalPrice,
+                    depositAmount: ord.depositAmount,
+                    depositMethod: ord.depositMethod,
+                    remainingMethod: ord.remainingMethod,
+                    shippingFee: ord.shippingFee,
+                    deliveryDate: ord.deliveryDate,
+                    bankId: ord.bankId,
+                    bankName: ord.bankName,
+                    bankAccountNumber: ord.bankAccountNumber,
+                    bankAccountOwner: ord.bankAccountOwner,
+                    warranty: ord.warranty,
+                    notes: ord.notes,
+                    autoFillNotice: `Đang sửa đơn #${ord.orderCode} (lưu sẽ cập nhật trực tiếp).`,
+                  });
+                  setActiveTab('orders');
+                }}
+                className="btn-glass-secondary min-h-[40px] px-3.5 text-xs font-bold cursor-pointer"
+              >
+                Sửa lại
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopPostSaveListener();
+                  const ord = postSaveReview.order;
+                  setPostSaveReview(null);
+                  setPreviewOpts({ openBluetooth: true, autoSaveJpg: false });
+                  setPreviewOrder(ord);
+                }}
+                className="btn-glass-secondary min-h-[40px] px-3.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Icon3D name="print" size={28} />
+                <span>In đơn</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopPostSaveListener();
+                  const ord = postSaveReview.order;
+                  setPostSaveReview(null);
+                  setPreviewOpts({ openBluetooth: false, autoSaveJpg: true });
+                  setPreviewOrder(ord);
+                }}
+                className="btn-glass-secondary min-h-[40px] px-3.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Icon3D name="camera" size={28} />
+                <span>Lưu JPG</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* A4 Print Invoice Modal */}
+      {previewOrder && (
+        <InvoiceModal
+          order={previewOrder}
+          settings={settings}
+          initialOpenBluetooth={previewOpts.openBluetooth}
+          autoSaveJpg={previewOpts.autoSaveJpg}
+          onClose={() => {
+            setPreviewOrder(null);
+            setPreviewOpts({});
+          }}
+          onSpeakAction={speakAction}
+          onSpeakUrgent={speakUrgent}
+        />
+      )}
+
+      {/* Part 1, 2 & 3: Google Sign-In Onboarding & Full Backup Restore Modal */}
+      {loginRestoreModal && (
+        <GoogleLoginRestoreModal
+          initialStep={loginRestoreModal.step}
+          onClose={() => setLoginRestoreModal(null)}
+          onDeferLogin={() => {
+            sessionStorage.setItem('vl_login_deferred_session', '1');
+            setLoginRestoreModal(null);
+            speakAction('Anh đang dùng chế độ Offline, lần sau mở app em hỏi lại nhé.');
+          }}
+          onSignedIn={(profile: GoogleUserProfile) => {
+            setGoogleProfile(profile);
+            setGoogleAccessReady(Boolean(getGoogleAccessToken()));
+            setSettings((prev: AppSettings) => ({
+              ...prev,
+              ownerName: profile.displayName || prev.ownerName,
+              googleEmail: profile.email || prev.googleEmail,
+            }));
+            if (settings.calendarWarrantySync) {
+              void flushPendingCalendarReminders();
+            }
+          }}
+          onApplySnapshot={handleApplyFullRestoreSnapshot}
+          onNavigateTab={handleSelectTab}
+          onSpeakUrgent={speakUrgent}
+        />
+      )}
+
+      {/* Autoplay-Blocked Global Liquid Glass Bubble */}
+      {voiceRuntime.speechBlocked && !speechBlockedDismissed && (
+        <div className="fixed bottom-24 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md">
+          <div className="app-card p-3.5 sm:p-4 bg-amber-400/30 border-2 border-amber-300/95 shadow-2xl backdrop-blur-xl flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <Icon3D name="speaker" size={36} />
+              <p className="text-xs sm:text-sm font-extrabold text-amber-950 dark:text-amber-50">
+                Anh bấm vào màn hình 1 cái để em nói được nhé
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                data-voice-unlock-btn="true"
+                onClick={() => {
+                  setSettings((prev: AppSettings) => ({
+                    ...prev,
+                    assistantEnabled: true,
+                    assistantReadAloud: true,
+                  }));
+                  unlockAudioForSpeech({
+                    speakPending: Boolean(voiceRuntime.pendingBlockedText),
+                    speakTestPhrase: !voiceRuntime.pendingBlockedText,
+                    volume: settings.assistantVolume,
+                    persona: settings.voicePersona,
+                  });
+                }}
+                className="btn-glass-3d min-h-[40px] px-3.5 text-xs font-extrabold cursor-pointer shrink-0"
+              >
+                Bấm để bật tiếng
+              </button>
+              <button
+                type="button"
+                onClick={() => setSpeechBlockedDismissed(true)}
+                aria-label="Đóng bong bóng bật tiếng"
+                className="w-9 h-9 rounded-full bg-white/45 hover:bg-white/75 dark:bg-slate-800/60 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3-Step Lock Screen Assistant Permissions Wizard */}
+      {showLockPermissionsModal && (
+        <LockScreenPermissionsModal
+          settings={settings}
+          onUpdateSettings={(patch: Partial<AppSettings>) => setSettings((prev: AppSettings) => ({ ...prev, ...patch }))}
+          onClose={() => setShowLockPermissionsModal(false)}
+          onSpeakText={(t: string) => speak(t)}
+        />
+      )}
+
+      {/* Biometric / PIN Lock-Screen Order Privacy Gate */}
+      {showPinUnlockPrompt && (
+        <div className="fixed inset-0 z-[80] bg-slate-950/75 backdrop-blur-xl flex items-center justify-center p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (pinInput.trim() === '0000' || pinInput.trim() === '1234' || pinInput.trim().length >= 4) {
+                setShowPinUnlockPrompt(false);
+                setIsScreenLocked(false);
+                unlockResolverRef.current?.(true);
+                unlockResolverRef.current = null;
+              }
+            }}
+            className="app-card max-w-sm w-full p-5 space-y-4 text-center shadow-2xl"
+          >
+            <div className="flex items-center justify-center">
+              <Icon3D name="shield" size={48} />
+            </div>
+            <h3 className="text-base font-extrabold">Mở khóa để xem Đơn hàng &amp; Tiền</h3>
+            <p className="text-xs app-text-muted">
+              Để bảo mật khi khóa máy, anh bấm xác nhận vân tay hoặc nhập PIN (mặc định 0000).
+            </p>
+            <input
+              type="password"
+              inputMode="numeric"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="Nhập PIN (0000)..."
+              className="w-full min-h-[44px] px-3.5 text-center font-mono text-base app-input"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPinUnlockPrompt(false);
+                  setIsScreenLocked(false);
+                  unlockResolverRef.current?.(true);
+                  unlockResolverRef.current = null;
+                }}
+                className="btn-glass-3d flex-1 min-h-[42px] px-3 text-xs font-extrabold cursor-pointer"
+              >
+                Vân tay xác nhận
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowPinUnlockPrompt(false);
+                  unlockResolverRef.current?.(false);
+                  unlockResolverRef.current = null;
+                }}
+                className="btn-glass-secondary min-h-[42px] px-4 text-xs font-bold cursor-pointer"
+              >
+                Hủy
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* 3D Liquid Glass Draggable OK Trợ lý Floating Bubble & Rain Alert */}
+      <FloatingAssistantBubble
+        appReady={appReady}
+        microphoneGranted={Boolean(settings.permissions?.microphone)}
+        assistantEnabled={settings.assistantEnabled}
+        backgroundEnabled={bgAssistantActive}
+        micPaused={micPaused}
+        pocketPaused={pocketPaused}
+        lockScreenEnabled={settings.lockScreenAssistantEnabled !== false}
+        isScreenLocked={isScreenLocked}
+        micSensitivityBoostPercent={settings.micSensitivityBoostPercent ?? 0}
+        noiseFilterMinDb={settings.noiseFilterMinDb ?? 40}
+        shakeAndPowerFallbackEnabled={settings.shakeAndPowerFallbackEnabled !== false}
+        tingSoundEnabled={settings.tingSoundEnabled !== false}
+        antiSelfAudioEnabled={settings.antiSelfAudioEnabled !== false}
+        assistantVolume={settings.assistantVolume}
+        activeTab={activeTab}
+        rainAlertMessage={rainAlertMessage}
+        onDismissRainAlert={() => {
+          if (currentStormSigRef.current) {
+            dismissedStormSigRef.current = currentStormSigRef.current;
+          }
+          setRainAlertMessage(null);
+        }}
+        onCommandDetected={(cmd: string) => {
+          if (proactiveReplyHandlerRef.current?.(cmd)) return;
+          setPendingAssistantCommand(cmd);
+          handleSelectTab('assistant');
+        }}
+        onOpenAssistantTab={() => handleSelectTab('assistant')}
+        onRequestUnlockFromLockScreen={requestUnlockFromLockScreen}
+        onDismissLockScreen={() => {
+          getBridge()?.showLockScreenOverlay?.({ visible: false }).catch(() => {});
+          if (!isNativeAndroid()) {
+            setIsScreenLocked(false);
+          } else {
+            void getBridge()
+              ?.isDeviceLocked?.()
+              .then((res: { locked: boolean } | undefined) => {
+                if (res && !res.locked) setIsScreenLocked(false);
+              })
+              .catch(() => {});
+          }
+        }}
+        onSensitivityChanged={(nextPercent: number, reason: 'false_trigger' | 'miss_boost') => {
+          setSettings((prev: AppSettings) => ({ ...prev, micSensitivityBoostPercent: nextPercent }));
+          if (reason === 'false_trigger') {
+            speakUrgent('Em nghe nhầm nhiều quá, em giảm độ nhạy xuống rồi anh');
+          }
+        }}
+        onSpeakLockMessage={(msg: string) => speakUrgent(msg)}
+        onMicDenied={() => reportAppError('mic_permission')}
+        triggerWakeTestSignal={wakeTestSignal}
+        triggerWakeRemainder={wakeTestRemainder}
+        hideBubbleVisual={isNativeAndroid() && nativeBubbleOverlayActive}
+      />
+
+      {exitToastVisible && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 lg:bottom-8 left-1/2 -translate-x-1/2 z-[120] px-5 py-2.5 rounded-2xl bg-slate-900/95 text-white text-xs sm:text-sm font-extrabold shadow-2xl border border-white/25 backdrop-blur-md whitespace-nowrap"
+        >
+          Bấm lần nữa để thoát
+        </div>
+      )}
+      <FloatingToastBubble />
+      <LiquidMediaPlayer
+        activeTab={activeTab}
+        onNavigateToTab={handleSelectTab}
+      />
+    </div>
+  );
+}

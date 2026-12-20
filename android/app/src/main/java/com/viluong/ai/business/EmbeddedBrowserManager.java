@@ -2,22 +2,17 @@ package com.viluong.ai.business;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlertDialog;
-import android.app.DownloadManager;
 import android.content.Intent;
-import android.content.Context;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
-import android.view.ContextMenu;
 import android.view.ViewGroup;
 import android.view.MotionEvent;
 import android.webkit.CookieManager;
@@ -31,10 +26,6 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
-import android.view.Window;
-import androidx.core.view.WindowCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.JSObject;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
@@ -375,8 +366,6 @@ public final class EmbeddedBrowserManager {
                 }
                 customView = view;
                 customViewCallback = callback;
-                FloatingBubbleService.setHiddenForMediaFullscreen(true);
-                setImmersiveVideoUi(act, true);
                 FrameLayout container = new FrameLayout(act);
                 container.setBackgroundColor(Color.BLACK);
                 container.setClickable(true);
@@ -597,69 +586,8 @@ public final class EmbeddedBrowserManager {
             contentRoot.addView(wv);
         }
 
-        wv.setOnCreateContextMenuListener(this::onCreateContextMenu);
         this.webView = wv;
         return wv;
-    }
-
-    private void onCreateContextMenu(ContextMenu menu, View view, ContextMenu.ContextMenuInfo menuInfo) {
-        if (!(view instanceof WebView)) return;
-        WebView target = (WebView) view;
-        WebView.HitTestResult hit = target.getHitTestResult();
-        if (hit == null) return;
-        String mediaUrl = hit.getExtra();
-        if (mediaUrl == null || !isDirectDownloadableMedia(mediaUrl)) return;
-        menu.setHeaderTitle("Tệp media");
-        menu.add("Tải về thiết bị").setOnMenuItemClickListener(item -> {
-            enqueueDirectMediaDownload(target, mediaUrl);
-            return true;
-        });
-    }
-
-    private boolean isDirectDownloadableMedia(String rawUrl) {
-        try {
-            Uri uri = Uri.parse(rawUrl);
-            String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
-            String host = uri.getHost() == null ? "" : uri.getHost().toLowerCase(Locale.ROOT);
-            String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
-            String full = rawUrl.toLowerCase(Locale.ROOT);
-            if (!("https".equals(scheme) || "http".equals(scheme))) return false;
-            if (host.contains("youtube.com") || host.contains("youtu.be") || host.contains("googlevideo.com")) return false;
-            if (full.contains("widevine") || full.contains("playready") || full.contains("fairplay") || full.contains("drm") || full.contains("/license")) return false;
-            return path.matches(".*\\.(mp4|webm|mov|mp3|m4a|aac|wav|ogg|jpg|jpeg|png|webp|gif|avif)$");
-        } catch (Throwable ignored) { return false; }
-    }
-
-    private void enqueueDirectMediaDownload(WebView source, String rawUrl) {
-        Activity activity = activityRef.get();
-        if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
-        try {
-            DownloadManager manager = (DownloadManager) activity.getSystemService(Context.DOWNLOAD_SERVICE);
-            if (manager == null) throw new IllegalStateException("Android DownloadManager không khả dụng.");
-            Uri uri = Uri.parse(rawUrl);
-            String path = uri.getPath() == null ? "media" : uri.getPath();
-            String name = path.substring(path.lastIndexOf('/') + 1);
-            if (name.isEmpty()) name = "media-download";
-            name = name.replaceAll("[^A-Za-z0-9._-]", "_");
-            DownloadManager.Request request = new DownloadManager.Request(uri);
-            request.setTitle(name);
-            request.setDescription("Đang tải media về Download/ViLuongAI");
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            request.setAllowedOverMetered(true);
-            request.setAllowedOverRoaming(false);
-            String cookie = CookieManager.getInstance().getCookie(rawUrl);
-            if (cookie != null && !cookie.isEmpty()) request.addRequestHeader("Cookie", cookie);
-            String ua = source.getSettings().getUserAgentString();
-            if (ua != null && !ua.isEmpty()) request.addRequestHeader("User-Agent", ua);
-            if (source.getUrl() != null) request.addRequestHeader("Referer", source.getUrl());
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "ViLuongAI/" + name);
-            manager.enqueue(request);
-            android.widget.Toast.makeText(activity, "Đã bắt đầu tải: " + name, android.widget.Toast.LENGTH_SHORT).show();
-        } catch (Throwable error) {
-            new AlertDialog.Builder(activity)
-                .setMessage("Không thể tải tệp trực tiếp: " + (error.getMessage() == null ? "Lỗi không xác định" : error.getMessage()))
-                .setPositiveButton("Đóng", null).show();
-        }
     }
 
     private void applyBoundsInternal(int x, int y, int width, int height) {
@@ -684,23 +612,6 @@ public final class EmbeddedBrowserManager {
         }
     }
 
-    private void setImmersiveVideoUi(Activity activity, boolean immersive) {
-        try {
-            Window window = activity.getWindow();
-            if (window == null) return;
-            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
-            if (controller == null) return;
-            if (immersive) {
-                controller.hide(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
-                controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            } else {
-                controller.show(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
-            }
-        } catch (Throwable error) {
-            android.util.Log.w("ViLuongWebView", "Could not update immersive video system UI", error);
-        }
-    }
-
     private void exitCustomViewInternal() {
         try {
             if (fullscreenContainer != null) {
@@ -722,11 +633,6 @@ public final class EmbeddedBrowserManager {
         }
         customViewCallback = null;
         customView = null;
-        Activity activity = activityRef.get();
-        FloatingBubbleService.setHiddenForMediaFullscreen(false);
-        if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
-            setImmersiveVideoUi(activity, false);
-        }
         if (webView != null) {
             if (isVisible && boundWidth >= 40 && boundHeight >= 40) {
                 webView.setVisibility(View.VISIBLE);

@@ -1,6 +1,5 @@
 import { Loader2, Search, Settings } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   AppSettings,
   MonitoredApp,
@@ -1060,21 +1059,15 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
       </div>
 
       {/* App Scanner Modal with 3D Glass Checkboxes */}
-      {pickerOpen && typeof document !== 'undefined' && createPortal((
+      {pickerOpen && (
         <div
-          data-no-tab-swipe="true"
-          className="fixed inset-0 z-[2147483000] bg-slate-900/50 backdrop-blur-md flex items-center justify-center overflow-y-auto overscroll-contain p-4 pointer-events-auto"
-          style={{ touchAction: 'pan-y' }}
-          onTouchStartCapture={(event) => event.stopPropagation()}
-          onTouchMoveCapture={(event) => event.stopPropagation()}
-          onTouchEndCapture={(event) => event.stopPropagation()}
+          className="fixed inset-0 z-[10000] bg-slate-900/50 backdrop-blur-md flex items-center justify-center p-4 pointer-events-auto"
           onClick={closeAppPicker}
           role="presentation"
         >
           <div
             className="app-card max-w-lg w-full p-5 space-y-4 shadow-2xl relative isolate max-h-[88dvh] overflow-hidden flex flex-col"
             role="dialog"
-            data-no-tab-swipe="true"
             aria-modal="true"
             aria-label="Quét app thật trên máy và app hệ thống"
             onClick={(event) => event.stopPropagation()}
@@ -1118,11 +1111,7 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
                 <span>Đang quét PackageManager trên thiết bị...</span>
               </div>
             ) : (
-              <div
-                data-no-tab-swipe="true"
-                className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain space-y-2.5 pr-1"
-                style={{ touchAction: 'pan-y', WebkitOverflowScrolling: 'touch' }}
-              >
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-2.5 pr-1">
                 {visibleDraftApps.map((app) => (
                   <InstalledAppPickerRow
                     key={`${app.profileId || 'current'}:${app.packageName}`}
@@ -1161,7 +1150,7 @@ export const TabNotifications: React.FC<TabNotificationsProps> = ({
             </div>
           </div>
         </div>
-      ), document.body)}
+      )}
     </div>
   );
 };

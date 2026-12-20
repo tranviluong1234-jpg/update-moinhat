@@ -1,0 +1,126 @@
+
+apply plugin: 'com.android.application'
+
+android {
+    namespace "com.viluong.ai.business"
+    compileSdk rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        applicationId "com.viluong.ai.business"
+        minSdkVersion rootProject.ext.minSdkVersion
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // Keep application identity and version baseline unchanged.
+        versionCode 2
+        versionName "1.0.0"
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders = [MAPS_API_KEY: System.getenv("MAPS_API_KEY") ?: ""]
+
+        aaptOptions {
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+
+    signingConfigs {
+        release {
+            def keyPath = System.getenv('ANDROID_KEYSTORE_PATH')
+            if (keyPath) {
+                storeFile file(keyPath)
+                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (System.getenv('ANDROID_KEYSTORE_PATH')) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "androidx.core:core:$androidxCoreVersion"
+    implementation 'androidx.media:media:1.7.0' // MediaSessionCompat for the independent native music service
+    implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
+    implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
+    implementation project(':capacitor-android')
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+    implementation 'com.alphacephei:vosk-android:0.3.70@aar'
+    testImplementation "junit:junit:$junitVersion"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}
+
+apply from: 'capacitor.build.gradle'
+
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.exists() && servicesJSON.text?.trim()) {
+        if (servicesJSON.text.contains('"com.viluong.ai.business"')) {
+            apply plugin: 'com.google.gms.google-services'
+        } else {
+            logger.warn("[Google Services] android/app/google-services.json does not contain package com.viluong.ai.business. Native Google Sign-In validation will stop the Android build; replace it with the real Firebase config for this package.")
+        }
+    } else {
+        logger.warn("[Google Services] android/app/google-services.json is missing or empty. Native Google Sign-In validation will stop the Android build; provide the real config for com.viluong.ai.business (e.g. via secret GOOGLE_SERVICES_JSON_BASE64).")
+    }
+} catch(Exception e) {
+    logger.warn("[Google Services] Could not apply com.google.gms.google-services: ${e.message}")
+}
+
+// Fail early instead of producing an APK whose Google login appears installed but cannot
+// authenticate natively. The six VITE_FIREBASE_* web values do not generate Android OAuth
+// resources such as default_web_client_id; the real Firebase Android config is required.
+tasks.matching { it.name == 'preBuild' }.configureEach {
+    doFirst {
+        def servicesJSON = file('google-services.json')
+        if (!servicesJSON.exists() || !servicesJSON.text?.trim()) {
+            throw new GradleException(
+                "Google Sign-In is not configured: add the real Firebase file at " +
+                "android/app/google-services.json for applicationId com.viluong.ai.business. " +
+                "The six VITE_FIREBASE_* values are web config only. See FIREBASE_ANDROID_SETUP.md."
+            )
+        }
+
+        def config
+        try {
+            config = new groovy.json.JsonSlurper().parse(servicesJSON)
+        } catch (Exception e) {
+            throw new GradleException("android/app/google-services.json is invalid JSON: ${e.message}")
+        }
+
+        def matchingClient = (config.client ?: []).find { client ->
+            client?.client_info?.android_client_info?.package_name == 'com.viluong.ai.business'
+        }
+
+        if (matchingClient == null) {
+            throw new GradleException(
+                'google-services.json does not contain Android package com.viluong.ai.business. ' +
+                'Download the file for the correct Android app from Firebase Console.'
+            )
+        }
+
+        def hasWebClient = (matchingClient.oauth_client ?: []).any { oauth ->
+            oauth?.client_type?.toString() == '3'
+        }
+
+        if (!hasWebClient) {
+            throw new GradleException(
+                'google-services.json is missing OAuth client_type=3 (Web client / default_web_client_id). ' +
+                'Enable Google Sign-In, add SHA-1/SHA-256 in Firebase Console, then download the file again.'
+            )
+        }
+    }
+}

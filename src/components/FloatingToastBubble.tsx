@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Activity,
   AlertCircle,
@@ -19,7 +18,6 @@ import {
 import {
   AppErrorHistoryEntry,
   clearErrorHistory,
-  closeActiveFullscreenPlayer,
   dismissFloatingToast,
   FloatingToastPayload,
   formatErrorHistoryForCopy,
@@ -115,19 +113,6 @@ export const FloatingToastBubble: React.FC = () => {
   useEffect(() => {
     return subscribeErrorHistory(setErrorHistory);
   }, []);
-
-  useEffect(() => {
-    if (!diagOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        setDiagOpen(false);
-        setDetailText(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [diagOpen]);
 
   useEffect(() => {
     if (!diagOpen) return;
@@ -276,18 +261,10 @@ export const FloatingToastBubble: React.FC = () => {
             transform: `translate(calc(-50% + ${swipeOffset.x}px), ${swipeOffset.y}px)`,
           }}
           onClick={() => {
-            if (toast.showDiagnosticsButton || toast.details) {
-              const playerWasClosed = closeActiveFullscreenPlayer();
-              const openDetails = () => {
-                setDetailText(toast.details || toast.message);
-                setDiagOpen(true);
-                dismissFloatingToast(toast.id);
-              };
-              if (playerWasClosed) window.requestAnimationFrame(openDetails);
-              else openDetails();
-            } else {
-              // Generic player/download feedback is not a request to open diagnostics.
-              handleCloseToast();
+            if (!diagOpen) {
+              setDetailText(toast.details || toast.message);
+              setDiagOpen(true);
+              dismissFloatingToast(toast.id);
             }
           }}
           className={`fixed top-[max(4px,env(safe-area-inset-top))] left-1/2 z-[75] max-w-[92vw] overflow-hidden rounded-full border backdrop-blur-xl shadow-2xl transition-all duration-200 touch-pan-y cursor-pointer ${
@@ -332,14 +309,9 @@ export const FloatingToastBubble: React.FC = () => {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        const playerWasClosed = closeActiveFullscreenPlayer();
-                        const openDetails = () => {
-                          setDetailText(toast.details || toast.message);
-                          setDiagOpen(true);
-                          dismissFloatingToast(toast.id);
-                        };
-                        if (playerWasClosed) window.requestAnimationFrame(openDetails);
-                        else openDetails();
+                        setDetailText(toast.details || toast.message);
+                        setDiagOpen(true);
+                        dismissFloatingToast(toast.id);
                       }}
                       className="rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-white/25 cursor-pointer"
                     >
@@ -364,22 +336,18 @@ export const FloatingToastBubble: React.FC = () => {
         </div>
       )}
 
-      {diagOpen && createPortal((
+      {diagOpen && (
         <div
           data-no-tab-swipe="true"
-          role="presentation"
-          className="fixed inset-0 z-[2147483001] flex items-end justify-center bg-slate-950/75 p-3 pt-[max(12px,env(safe-area-inset-top))] pb-[max(12px,env(safe-area-inset-bottom))] backdrop-blur-md sm:items-center"
+          className="fixed inset-0 z-[90] flex items-end justify-center bg-slate-950/60 p-3 backdrop-blur-md sm:items-center"
           onClick={() => {
             setDiagOpen(false);
             setDetailText(null);
           }}
         >
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Lịch sử lỗi và Chẩn đoán hệ thống"
             onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[82dvh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/25 bg-slate-900/95 text-white shadow-2xl"
+            className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-white/25 bg-slate-900/95 text-white shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
               <div className="flex items-center gap-2">
@@ -536,7 +504,7 @@ export const FloatingToastBubble: React.FC = () => {
             </div>
           </div>
         </div>
-      ), document.body)}
+      )}
     </>
   );
 };

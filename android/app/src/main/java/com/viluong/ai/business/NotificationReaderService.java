@@ -45,7 +45,6 @@ public class NotificationReaderService extends NotificationListenerService {
     public static final String KEY_LAST_NOTIFICATION_SPOKEN = "last_notification_spoken";
     public static final String KEY_RECENT_NOTIF_JSON = "recent_notifications_json";
     public static final String KEY_TTS_ENABLED = "notif_tts_enabled";
-    public static final String KEY_QS_NOTIFICATION_READER_ENABLED = "pref_notification_reader_enabled";
     public static final String KEY_TTS_VOLUME = "notif_tts_volume";
     public static final String KEY_TTS_PERSONA = "notif_tts_persona";
     public static final String KEY_TTS_SPEECH_RATE = "tts_speech_rate";
@@ -118,39 +117,6 @@ public class NotificationReaderService extends NotificationListenerService {
         return listenerConnected && activeInstance != null;
     }
 
-    public static boolean isReaderEnabled(Context context) {
-        if (context == null) return false;
-        try {
-            SharedPreferences prefs = context.getApplicationContext()
-                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            boolean legacyEnabled = prefs.getBoolean(KEY_TTS_ENABLED, true);
-            return prefs.getBoolean(KEY_QS_NOTIFICATION_READER_ENABLED, legacyEnabled);
-        } catch (Exception ignored) {
-            return false;
-        }
-    }
-
-    /** One authoritative notification-reader switch shared by app settings and Quick Settings. */
-    public static void setReaderEnabled(Context context, boolean enabled, String reason) {
-        if (context == null) return;
-        Context app = context.getApplicationContext();
-        app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_QS_NOTIFICATION_READER_ENABLED, enabled)
-            .putBoolean(KEY_TTS_ENABLED, enabled)
-            .commit();
-
-        AudioCoordinator coordinator = AudioCoordinator.getInstance(app);
-        coordinator.refreshTtsConfigFromPrefs();
-        if (enabled) {
-            ensureRebindIfPermitted(app);
-        } else {
-            coordinator.stopNotificationTtsOnly();
-        }
-        QuickAssistantTileService.requestTileSync(app);
-        NotificationReaderTileService.requestTileSync(app);
-        AiForegroundService.reconcileBackgroundService(app, reason != null ? reason : "notification_reader_toggle");
-    }
-
     public static boolean isNotificationAccessGranted(Context context) {
         if (context == null) return false;
         try {
@@ -166,7 +132,7 @@ public class NotificationReaderService extends NotificationListenerService {
     }
 
     public static void ensureRebindIfPermitted(Context context) {
-        if (context == null || !isReaderEnabled(context)) return;
+        if (context == null) return;
         try {
             String flat = android.provider.Settings.Secure.getString(
                 context.getContentResolver(),
@@ -183,7 +149,7 @@ public class NotificationReaderService extends NotificationListenerService {
     }
 
     private static void ensureForegroundServiceAlive(Context context) {
-        if (context == null || !isReaderEnabled(context)) return;
+        if (context == null) return;
         if (AiForegroundService.isServiceRunning()) {
             return;
         }
@@ -230,8 +196,6 @@ public class NotificationReaderService extends NotificationListenerService {
         activeInstance = this;
         listenerConnected = true;
         Log.i(TAG, "NotificationListenerService connected");
-        NotificationReaderTileService.requestTileSync(this);
-        ViLuongBridgePlugin.emitQuickSettingsFeatureStateChanged(this, "notification_listener_connected");
         ensureForegroundServiceAlive(this);
         AudioCoordinator coordinator = AudioCoordinator.getInstance(this);
         coordinator.refreshTtsConfigFromPrefs();
@@ -241,28 +205,26 @@ public class NotificationReaderService extends NotificationListenerService {
     @Override
     public void onListenerDisconnected() {
         listenerConnected = false;
-        NotificationReaderTileService.requestTileSync(this);
-        boolean readerEnabled = isReaderEnabled(this);
-        Log.w(TAG, "NotificationListenerService disconnected - readerEnabled=" + readerEnabled);
-        if (readerEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        Log.w(TAG, "NotificationListenerService disconnected - requesting rebind");
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
                 requestRebind(new ComponentName(this, NotificationReaderService.class));
             } catch (Exception ignored) {
             }
         }
-        if (readerEnabled && mainHandler != null) {
+        if (mainHandler != null) {
             mainHandler.postDelayed(() -> ensureRebindIfPermitted(getApplicationContext()), 2000L);
         }
         super.onListenerDisconnected();
     }
 
     public static void enqueueNotificationSpeech(Context context, String text, boolean interruptReplayBatch) {
-        if (context == null || !isReaderEnabled(context) || text == null || text.trim().isEmpty()) return;
+        if (context == null || text == null || text.trim().isEmpty()) return;
         AudioCoordinator.getInstance(context).enqueueNotificationSpeech(text.trim(), interruptReplayBatch);
     }
 
     public static void replayLastNotificationTenTimes(Context context, String fallbackText) {
-        if (context == null || !isReaderEnabled(context)) return;
+        if (context == null) return;
         Context appCtx = context.getApplicationContext();
         SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String target = prefs.getString(KEY_LAST_NOTIFICATION_SPOKEN, "");
@@ -354,7 +316,6 @@ public class NotificationReaderService extends NotificationListenerService {
         SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit()
             .putBoolean(KEY_TTS_ENABLED, enabled)
-            .putBoolean(KEY_QS_NOTIFICATION_READER_ENABLED, enabled)
             .putInt(KEY_TTS_VOLUME, clampedVol)
             .putString(KEY_TTS_PERSONA, safePersona)
             .putFloat(KEY_TTS_SPEECH_RATE, clampedRate)
@@ -366,12 +327,7 @@ public class NotificationReaderService extends NotificationListenerService {
             .putString(KEY_TTS_ENGINE, safeEngine)
             .commit();
 
-        QuickAssistantTileService.requestTileSync(appCtx);
-        NotificationReaderTileService.requestTileSync(appCtx);
-        ViLuongBridgePlugin.emitQuickSettingsFeatureStateChanged(appCtx, "notification_reader_config_synced");
-
-        AudioCoordinator coordinator = AudioCoordinator.getInstance(appCtx);
-        coordinator.updateLiveTtsConfig(
+        AudioCoordinator.getInstance(appCtx).updateLiveTtsConfig(
             enabled,
             clampedVol,
             safePersona,
@@ -381,8 +337,6 @@ public class NotificationReaderService extends NotificationListenerService {
             safeVoice,
             safeEngine
         );
-        if (!enabled) coordinator.stopNotificationTtsOnly();
-        AiForegroundService.reconcileBackgroundService(appCtx, "notification_reader_config_synced");
     }
 
     public static boolean isDeviceInDoNotDisturb(Context context) {
@@ -792,7 +746,6 @@ public class NotificationReaderService extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
-        if (!isReaderEnabled(this)) return;
         if (sbn == null || sbn.getNotification() == null) return;
         String pkg = sbn.getPackageName();
         if (pkg == null || pkg.equals(getPackageName())) return;

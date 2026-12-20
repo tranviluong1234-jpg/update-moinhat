@@ -1,47 +1,26 @@
-
 apply plugin: 'com.android.application'
 
 android {
     namespace "com.viluong.ai.business"
     compileSdk rootProject.ext.compileSdkVersion
-
     defaultConfig {
         applicationId "com.viluong.ai.business"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // Keep application identity and version baseline unchanged.
-        versionCode 2
+        versionCode 1
         versionName "1.0.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders = [MAPS_API_KEY: System.getenv("MAPS_API_KEY") ?: ""]
-
         aaptOptions {
-            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
-
-    signingConfigs {
-        release {
-            def keyPath = System.getenv('ANDROID_KEYSTORE_PATH')
-            if (keyPath) {
-                storeFile file(keyPath)
-                storePassword System.getenv('ANDROID_KEYSTORE_PASSWORD')
-                keyAlias System.getenv('ANDROID_KEY_ALIAS')
-                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
-            }
-        }
-    }
-
     buildTypes {
         release {
-            if (System.getenv('ANDROID_KEYSTORE_PATH')) {
-                signingConfig signingConfigs.release
-            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
@@ -52,7 +31,6 @@ dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.core:core:$androidxCoreVersion"
-    implementation 'androidx.media:media:1.7.0' // MediaSessionCompat for the independent native music service
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     implementation project(':capacitor-android')
@@ -80,6 +58,7 @@ try {
     logger.warn("[Google Services] Could not apply com.google.gms.google-services: ${e.message}")
 }
 
+
 // Fail early instead of producing an APK whose Google login appears installed but cannot
 // authenticate natively. The six VITE_FIREBASE_* web values do not generate Android OAuth
 // resources such as default_web_client_id; the real Firebase Android config is required.
@@ -93,29 +72,24 @@ tasks.matching { it.name == 'preBuild' }.configureEach {
                 "The six VITE_FIREBASE_* values are web config only. See FIREBASE_ANDROID_SETUP.md."
             )
         }
-
         def config
         try {
             config = new groovy.json.JsonSlurper().parse(servicesJSON)
         } catch (Exception e) {
             throw new GradleException("android/app/google-services.json is invalid JSON: ${e.message}")
         }
-
         def matchingClient = (config.client ?: []).find { client ->
             client?.client_info?.android_client_info?.package_name == 'com.viluong.ai.business'
         }
-
         if (matchingClient == null) {
             throw new GradleException(
                 'google-services.json does not contain Android package com.viluong.ai.business. ' +
                 'Download the file for the correct Android app from Firebase Console.'
             )
         }
-
         def hasWebClient = (matchingClient.oauth_client ?: []).any { oauth ->
             oauth?.client_type?.toString() == '3'
         }
-
         if (!hasWebClient) {
             throw new GradleException(
                 'google-services.json is missing OAuth client_type=3 (Web client / default_web_client_id). ' +

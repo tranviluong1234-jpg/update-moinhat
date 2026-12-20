@@ -1,10 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import React, { useEffect, useMemo, useState } from 'react';
 import { fetchVietnameseBanks, VIETNAMESE_BANKS, VietnameseBank } from '../data/banks';
 import { BankAccountSaved, PaymentDetail, PaymentMethod } from '../types/app';
 import { formatMoneyInput, formatVND, parseMoneyInput } from '../utils/format';
 import { Icon3D } from './Icon3D';
-import { registerBackModalHandler } from '../utils/backNavigation';
 
 interface PaymentMethodBottomSheetProps {
   isOpen: boolean;
@@ -92,30 +90,6 @@ export const PaymentMethodBottomSheet: React.FC<PaymentMethodBottomSheetProps> =
   const [accountNumberStr, setAccountNumberStr] = useState('');
   const [accountName, setAccountName] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
-  const touchStartY = useRef<number | null>(null);
-
-  // Register as the top-most modal so Android Back closes this selector first.
-  useEffect(() => {
-    if (!isOpen) return;
-    return registerBackModalHandler('payment-method-sheet', () => {
-      onClose();
-      return true;
-    });
-  }, [isOpen, onClose]);
-
-  // Escape closes the selector without leaking the key event to the form.
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown, true);
-    return () => document.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -248,30 +222,18 @@ export const PaymentMethodBottomSheet: React.FC<PaymentMethodBottomSheetProps> =
     onClose();
   };
 
-  return createPortal(
+  return (
     <div
-      className="fixed inset-0 z-[2147483002] bg-slate-900/45 backdrop-blur-md flex items-center justify-center p-3 sm:p-4"
-      role="presentation"
+      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-md flex items-end sm:items-center justify-center p-0 sm:p-4"
       onClick={onClose}
     >
       <div
-        className="app-card w-full max-w-lg rounded-[28px] p-4 sm:p-6 space-y-4 max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
+        className="app-card w-full sm:max-w-lg rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 space-y-4 max-h-[88vh] flex flex-col shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Compact Liquid Glass dialog header */}
+        {/* Bottom Sheet Drag Pill & Header */}
         <div className="space-y-2 shrink-0">
-          <div
-            className="w-12 h-1.5 rounded-full bg-white/70 mx-auto sm:hidden cursor-grab"
-            onTouchStart={(event) => { touchStartY.current = event.touches[0]?.clientY ?? null; }}
-            onTouchEnd={(event) => {
-              const endY = event.changedTouches[0]?.clientY ?? null;
-              if (touchStartY.current !== null && endY !== null && endY - touchStartY.current > 55) onClose();
-              touchStartY.current = null;
-            }}
-          />
+          <div className="w-12 h-1.5 rounded-full bg-white/70 mx-auto sm:hidden" />
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-3">
               <Icon3D
@@ -606,7 +568,6 @@ export const PaymentMethodBottomSheet: React.FC<PaymentMethodBottomSheetProps> =
           </div>
         )}
       </div>
-    </div>,
-    document.body
+    </div>
   );
 };

@@ -38,25 +38,6 @@ let activeToast: FloatingToastPayload | null = null;
 const listeners = new Set<ToastListener>();
 const errorHistoryListeners = new Set<ErrorHistoryListener>();
 let openDiagnosticsCallback: (() => void) | null = null;
-let closeFullscreenPlayerCallback: (() => void) | null = null;
-
-/** Register the active fullscreen player so blocking system dialogs can close it first. */
-export function registerFullscreenPlayerCloser(fn: () => void): () => void {
-  closeFullscreenPlayerCallback = fn;
-  return () => {
-    if (closeFullscreenPlayerCallback === fn) closeFullscreenPlayerCallback = null;
-  };
-}
-
-export function closeActiveFullscreenPlayer(): boolean {
-  if (!closeFullscreenPlayerCallback) return false;
-  try {
-    closeFullscreenPlayerCallback();
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function loadStoredErrorHistory(): AppErrorHistoryEntry[] {
   try {
@@ -156,12 +137,6 @@ export function registerDiagnosticsDrawerOpener(fn: () => void): () => void {
 }
 
 export function triggerOpenDiagnosticsDrawer(): void {
-  const playerWasClosed = closeActiveFullscreenPlayer();
-  if (playerWasClosed && typeof window !== 'undefined') {
-    // Let React commit the fullscreen exit before mounting the diagnostics layer.
-    window.requestAnimationFrame(() => openDiagnosticsCallback?.());
-    return;
-  }
   openDiagnosticsCallback?.();
 }
 

@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import './FloatingAssistantBubble.css';
 import { App as CapacitorApp } from '@capacitor/app';
 import { ChevronDown, ChevronUp, Trash2, X } from 'lucide-react';
 import { TabId } from '../types/app';
@@ -24,6 +23,7 @@ import {
   nativeStopAssistantSpeechOnly,
 } from '../utils/capacitorBridge';
 import { audioTaskManager } from '../services/audioTaskManager';
+import { Icon3D } from './Icon3D';
 
 const BUBBLE_POS_STORAGE_KEY = 'vl_assistant_bubble_pos_v1';
 
@@ -131,48 +131,6 @@ export function getSafeLockScreenAnswer(text: string): string | null {
   return null;
 }
 
-type CrystalAssistantOrbProps = {
-  size?: 'compact' | 'large';
-  listening?: boolean;
-  paused?: boolean;
-  flashing?: boolean;
-  showLabel?: boolean;
-};
-
-const CrystalAssistantOrb: React.FC<CrystalAssistantOrbProps> = ({
-  size = 'compact', listening = false, paused = false, flashing = false, showLabel = false,
-}) => (
-  <span
-    className={`vl-crystal-orb ${size === 'large' ? 'is-large' : ''} ${listening ? 'is-listening' : 'is-idle'} ${paused ? 'is-paused' : ''} ${flashing ? 'is-flashing' : ''}`}
-    aria-hidden="true"
-  >
-    <span className="vl-crystal-orb__base" />
-    <span className="vl-crystal-orb__sphere">
-      <img className="vl-crystal-orb__logo" src="/viluong_assistant_mark.png" alt="" draggable={false} />
-    </span>
-    <span className="vl-crystal-orb__orbit" />
-    <span className="vl-crystal-orb__bars">
-      {Array.from({ length: 24 }, (_, i) => (
-        <i
-          key={i}
-          className="vl-crystal-orb__bar"
-          style={{ '--i': i, '--angle': `${i * 15}deg`, '--hue': `${(i * 360) / 24}` } as React.CSSProperties & { '--i': number; '--angle': string; '--hue': string }}
-        />
-      ))}
-    </span>
-    <span className="vl-crystal-orb__note n1">♪</span>
-    <span className="vl-crystal-orb__note n2">♫</span>
-    <span className="vl-crystal-orb__note n3">♬</span>
-    <span className="vl-crystal-orb__note n4">♪</span>
-    <span className="vl-crystal-orb__note n5">♫</span>
-    <svg className="vl-crystal-orb__lightning" viewBox="0 0 120 110" focusable="false">
-      <path d="M17 26 L27 18 L23 32 L35 25 L29 43 L39 39 M100 20 L91 29 L98 33 L84 48 L91 51 L79 64" />
-      <path d="M6 62 L18 55 L14 70 L25 65 M110 57 L99 65 L105 72 L93 83" />
-    </svg>
-    {showLabel && <span className="vl-crystal-orb__mic-label">{listening ? 'ĐANG NGHE' : 'CHỜ LỆNH'}</span>}
-  </span>
-);
-
 const clampBubblePos = (x: number, y: number) => {
   if (typeof window === 'undefined') return { x, y };
   const maxX = Math.max(12, window.innerWidth - 78);
@@ -246,8 +204,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   const [lockPrivacyNote, setLockPrivacyNote] = useState<string | null>(null);
   const [backupHint, setBackupHint] = useState<string | null>(null);
   const [holdProgress, setHoldProgress] = useState(false);
-  const hideBubbleVisualRef = useRef(hideBubbleVisual);
-  hideBubbleVisualRef.current = hideBubbleVisual;
 
   const dragRef = useRef<{
     active: boolean;
@@ -339,11 +295,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
       // Ignore
     }
     cmdRecRef.current = null;
-    // The native overlay owns AudioCoordinator while it is visible. A WebView
-    // page-hide cleanup must not stop the native command recognizer underneath it.
-    if (!isNativeAndroid() || !hideBubbleVisualRef.current) {
-      getBridge()?.stopNativeSpeechRecognition?.().catch(() => {});
-    }
+    getBridge()?.stopNativeSpeechRecognition?.().catch(() => {});
   };
 
   useEffect(() => {
@@ -392,22 +344,6 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
       setBubbleHiddenByUser(false);
     }
   }, [assistantEnabled]);
-
-  // Native TYPE_APPLICATION_OVERLAY owns the single assistant bubble while it is active.
-  // Hide and clear the WebView panel so it cannot stack on top of the native orb.
-  useEffect(() => {
-    if (!hideBubbleVisual) return;
-    setQuickOpen(false);
-    setQuickPanelCollapsed(false);
-    setSessionActive(false);
-    sessionActiveRef.current = false;
-    isActivelyListeningRef.current = false;
-    setListening(false);
-    if (wakeRestartTimerRef.current) {
-      window.clearTimeout(wakeRestartTimerRef.current);
-      wakeRestartTimerRef.current = null;
-    }
-  }, [hideBubbleVisual]);
 
   // Double-shake hardware backup wake
   useEffect(() => {
@@ -566,7 +502,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   };
 
   const startQuickListen = async (opts?: { prefilled?: string; wakeWordDetected?: boolean }) => {
-    if (!assistantEnabled || micPaused || pocketPaused || hideBubbleVisual) return;
+    if (!assistantEnabled || micPaused || pocketPaused) return;
     if (!isForegroundRef.current || document.hidden) return;
     if (isActivelyListeningRef.current) return;
 
@@ -1045,7 +981,7 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
   };
 
   // Bong bóng 3D nổi kéo thả được + nút X ẩn gọn; không mở màn hình khóa nội bộ đè giao diện
-  const showBubble = assistantEnabled && !bubbleHiddenByUser && !isScreenLocked && !hideBubbleVisual && !quickOpen;
+  const showBubble = assistantEnabled && !bubbleHiddenByUser && !isScreenLocked && !hideBubbleVisual;
 
   return (
     <>
@@ -1071,19 +1007,28 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
             }}
             style={{ touchAction: 'none' }}
             title='Kéo thả tự do • Chạm, giữ 2s, lắc 2 cái hoặc nói "OK Trợ lý"'
-            className={`relative w-[82px] h-[82px] rounded-full bg-transparent text-white flex flex-col items-center justify-center select-none ${
+            className={`relative w-16 h-16 rounded-full bubble-3d-purple text-white flex flex-col items-center justify-center select-none ${
               dragging ? 'scale-110 cursor-grabbing shadow-2xl' : 'hover:scale-105 cursor-grab'
             } ${backgroundEnabled ? 'ring-2 ring-cyan-200/90' : ''} ${
               holdProgress ? 'ring-4 ring-amber-300 scale-110' : ''
             }`}
           >
-            <CrystalAssistantOrb
-              size="compact"
-              listening={listening}
-              paused={!appIsForeground}
-              flashing
-              showLabel={false}
+            {backgroundEnabled && (
+              <span className="absolute -inset-1.5 rounded-full border-2 border-cyan-300/70 animate-ping pointer-events-none" />
+            )}
+            <img
+              src="/viluong_business_icon.png"
+              alt="Vĩ Lương Business AI"
+              draggable={false}
+              className={`absolute inset-0 w-full h-full rounded-full object-contain drop-shadow-[0_0_12px_rgba(139,92,246,0.8)] ${listening ? 'scale-105' : 'animate-[pulse_3s_ease-in-out_infinite]'}`}
             />
+            {(backgroundEnabled || listening) && (
+              <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 flex items-end gap-[2px] h-3 pointer-events-none">
+                {[5, 9, 6, 11, 5].map((height, index) => (
+                  <span key={index} className="w-[2px] rounded-full bg-white shadow-[0_0_5px_rgba(34,211,238,0.9)] animate-pulse" style={{ height: `${height}px`, animationDelay: `${index * 90}ms` }} />
+                ))}
+              </span>
+            )}
           </button>
 
           <button
@@ -1111,11 +1056,11 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
       )}
 
       {/* Compact, non-modal quick assistant panel. The rest of the app remains touchable. */}
-      {quickOpen && sessionActive && !isScreenLocked && !hideBubbleVisual && (
+      {quickOpen && sessionActive && !isScreenLocked && (
         <div className="fixed inset-x-3 bottom-[max(18px,env(safe-area-inset-bottom))] z-[90] flex justify-end items-end pointer-events-none">
           {quickPanelCollapsed ? (
             <div className="pointer-events-auto app-card rounded-full px-3 py-2 flex items-center gap-2 shadow-2xl max-w-[min(92vw,360px)]">
-              <CrystalAssistantOrb size="compact" listening={listening} paused={!appIsForeground || quickPanelCollapsed} showLabel={false} />
+              <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${listening ? 'bg-emerald-500 animate-pulse' : 'bg-violet-500'}`} />
               <span className="text-[11px] font-extrabold truncate">
                 {listening ? 'Trợ lý đang nghe' : backgroundEnabled ? 'Đang chờ OK Trợ lý' : 'Trợ lý sẵn sàng'}
               </span>
@@ -1171,6 +1116,9 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
                   <span className="absolute w-28 h-28 rounded-full border-2 border-purple-400/55 animate-pulse pointer-events-none" />
                 </>
               )}
+              <span className="absolute -top-0.5 left-1/4 text-base animate-bounce pointer-events-none">🎵</span>
+              <span className="absolute bottom-1 right-1/4 text-sm animate-pulse pointer-events-none">✨</span>
+
               <button
                 type="button"
                 aria-label={listening ? 'Dừng nghe' : 'Bắt đầu nghe'}
@@ -1182,11 +1130,20 @@ export const FloatingAssistantBubble: React.FC<FloatingAssistantBubbleProps> = (
                     startQuickListen({ wakeWordDetected: true });
                   }
                 }}
-                className={`group relative z-10 w-32 h-32 rounded-full text-white flex items-center justify-center cursor-pointer transition-transform duration-300 ${
-                  listening ? 'scale-105' : 'hover:scale-[1.03]'
+                className={`group relative z-10 w-28 h-28 rounded-full border border-white/80 text-white flex flex-col items-center justify-center cursor-pointer transition-transform duration-300 shadow-[0_14px_40px_rgba(31,41,55,0.3)] bg-[radial-gradient(circle_at_34%_26%,rgba(186,230,253,0.98),rgba(99,102,241,0.96)_38%,rgba(49,46,129,0.99)_78%)] ${
+                  listening ? 'scale-105 ring-4 ring-cyan-200/80' : 'hover:scale-[1.03]'
                 }`}
               >
-                <CrystalAssistantOrb size="large" listening={listening} paused={!appIsForeground} flashing showLabel />
+                <span className="absolute -inset-2 rounded-full border border-cyan-200/50 animate-pulse pointer-events-none" />
+                <span className="absolute -top-2 left-3 text-lg text-cyan-100 animate-bounce pointer-events-none">♪</span>
+                <span className="absolute -right-2 bottom-3 text-base text-indigo-100 animate-pulse pointer-events-none">♫</span>
+                <span className="absolute inset-2 rounded-full border border-white/25 pointer-events-none" />
+                <span className="relative z-10 drop-shadow-[0_2px_5px_rgba(15,23,42,0.65)]">
+                  <Icon3D name="mic" size={34} />
+                </span>
+                <span className="relative z-10 text-[9px] font-black tracking-[0.12em] mt-1 drop-shadow-[0_1px_4px_rgba(15,23,42,0.8)]">
+                  {listening ? 'DỪNG NGHE' : 'CHẠM NÓI'}
+                </span>
               </button>
             </div>
 

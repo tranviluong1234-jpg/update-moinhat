@@ -9,7 +9,7 @@ export type TabId =
   | 'history'
   | 'settings';
 
-export type ThemeId = 'white' | 'cobalt' | 'sky' | 'liquid' | 'frosted' | 'metallic-cobalt' | 'slate-glass';
+export type ThemeId = 'white' | 'cobalt' | 'sky' | 'liquid' | 'frosted';
 
 export type PaymentMethod = 'cash' | 'transfer';
 export type RemainingMethod = 'cash' | 'transfer' | 'cod';
@@ -42,9 +42,6 @@ export interface InventoryItem {
   productionYear?: string;
   warranty?: string;
   condition?: string;
-  category?: string;
-  /** True when the user explicitly selected/overrode the inferred category. */
-  categoryManual?: boolean;
   createdAt: string;
 }
 
@@ -88,11 +85,6 @@ export interface Customer {
   totalSpent: number;
   totalDebt: number;
   orderCount: number;
-  category?: string;
-  /** True when the user explicitly selected a customer group. */
-  categoryManual?: boolean;
-  company?: string;
-  notes?: string;
 }
 
 export interface CalendarReminderRecord {

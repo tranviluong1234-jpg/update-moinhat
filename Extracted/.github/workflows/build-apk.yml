@@ -1,0 +1,362 @@
+
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Set up Bun (use committed bun.lock)
+        uses: oven-sh/setup-bun@v2
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Android SDK Platform 37 (stable package id)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager 2>/dev/null | sort -V | tail -n 1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+            echo "::error::Cannot find Android sdkmanager under $SDK_ROOT"
+            exit 1
+          fi
+
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$SDK_ROOT/licenses"
+
+          # Accept SDK licenses. Disable pipefail only for yes(1), which normally
+          # exits with SIGPIPE after sdkmanager has consumed all answers.
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+          set -o pipefail
+
+          # IMPORTANT: Do not call `sdkmanager --list` in command substitution here.
+          # On current hosted runners the package list may be printed successfully
+          # while sdkmanager exits non-zero (repository metadata/network warning).
+          # With `set -e`, that made the entire step exit before installation.
+          # API 37.0 is the stable package ID; Gradle compileSdk=37 still resolves
+          # the legacy platform directory name android-37, so we create an alias below.
+          PLATFORM_PACKAGE='platforms;android-37.0'
+          PLATFORM_SOURCE="$SDK_ROOT/platforms/android-37.0"
+          PACKAGES=(
+            "$PLATFORM_PACKAGE"
+            'platform-tools'
+            'build-tools;36.0.0'
+          )
+
+          INSTALL_OK=false
+          for attempt in 1 2 3; do
+            echo "Installing Android SDK packages (attempt $attempt/3): ${PACKAGES[*]}"
+            if "$SDKMANAGER" --sdk_root="$SDK_ROOT" --channel=0 "${PACKAGES[@]}"; then
+              INSTALL_OK=true
+              break
+            fi
+            echo "::warning::sdkmanager install attempt $attempt failed; retrying after a short delay."
+            sleep $((attempt * 5))
+          done
+
+          if [ "$INSTALL_OK" != "true" ]; then
+            echo "::error::Unable to install Android SDK Platform 37.0 and required tools. Diagnostic package listing follows (listing failure is non-fatal)."
+            set +e
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>&1 | tail -n 100
+            LIST_STATUS=${PIPESTATUS[0]}
+            set -e
+            echo "sdkmanager --list exit code: $LIST_STATUS"
+            exit 1
+          fi
+
+          if [ ! -f "$PLATFORM_SOURCE/android.jar" ]; then
+            echo "::error::SDK package reported success but $PLATFORM_SOURCE/android.jar is missing."
+            find "$SDK_ROOT/platforms" -maxdepth 3 -name android.jar -print || true
+            exit 1
+          fi
+
+          # AGP compileSdk=37 looks for platforms/android-37, while the SDK
+          # repository installs package platforms;android-37.0 in android-37.0.
+          # Create only this local compatibility symlink; do not rename the SDK package.
+          PLATFORM_DIR="$SDK_ROOT/platforms/android-37"
+          if [ ! -f "$PLATFORM_DIR/android.jar" ]; then
+            if [ -e "$PLATFORM_DIR" ] && [ ! -L "$PLATFORM_DIR" ]; then
+              rm -rf "$PLATFORM_DIR"
+            fi
+            ln -sfn "$PLATFORM_SOURCE" "$PLATFORM_DIR"
+          fi
+
+          test -d "$SDK_ROOT/platform-tools"
+          test -f "$SDK_ROOT/build-tools/36.0.0/aapt2" || test -f "$SDK_ROOT/build-tools/36.0.0/aapt2.exe"
+          test -f "$PLATFORM_DIR/android.jar"
+          echo "$SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "Android API 37 verified: $PLATFORM_DIR/android.jar -> $PLATFORM_SOURCE/android.jar"
+
+      - name: Prepare Firebase Android config
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+
+          if [ -f android/app/google-services.json ]; then
+            echo "Using the committed Firebase Android config."
+          elif [ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > android/app/google-services.json
+            echo "Decoded Firebase config."
+          elif [ -n "${GOOGLE_SERVICES_JSON:-}" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
+            echo "Wrote Firebase config."
+          else
+            echo "::error::Missing real android/app/google-services.json."
+            exit 1
+          fi
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/wrapper/gradle-wrapper.jar', 'package.json', 'bun.lock') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+
+      - name: Install dependencies using committed Bun lockfile
+        run: |
+          set -euo pipefail
+          test -s bun.lock
+          bun install --frozen-lockfile
+          test -d node_modules
+          echo "Dependencies installed from committed bun.lock."
+
+      - name: Type-check & build web bundle
+        env:
+          VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY || vars.VITE_FIREBASE_API_KEY || 'AIzaSyAM7B07_Rvbl6Zu-r7P99T5um7_eM9JaRI' }}
+          VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN || vars.VITE_FIREBASE_AUTH_DOMAIN || 'viluongbusiness-40c7f.firebaseapp.com' }}
+          VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID || vars.VITE_FIREBASE_PROJECT_ID || 'viluongbusiness-40c7f' }}
+          VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET || vars.VITE_FIREBASE_STORAGE_BUCKET || 'viluongbusiness-40c7f.firebasestorage.app' }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID || vars.VITE_FIREBASE_MESSAGING_SENDER_ID || '540206566071' }}
+          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID || vars.VITE_FIREBASE_APP_ID || '1:540206566071:web:b9b261373f8b358f0bdb32' }}
+        run: |
+          set -euo pipefail
+
+          for v in VITE_FIREBASE_API_KEY VITE_FIREBASE_AUTH_DOMAIN VITE_FIREBASE_PROJECT_ID VITE_FIREBASE_STORAGE_BUCKET VITE_FIREBASE_MESSAGING_SENDER_ID VITE_FIREBASE_APP_ID; do
+            if [ -z "${!v:-}" ]; then
+              echo "::error::Missing build env variable $v"
+              exit 1
+            fi
+          done
+
+          echo "Firebase Web project_id: $VITE_FIREBASE_PROJECT_ID"
+
+          if [ -f android/app/google-services.json ]; then
+            node -e '
+              const fs = require("fs");
+              const d = JSON.parse(fs.readFileSync("android/app/google-services.json", "utf8"));
+              const pid = d?.project_info?.project_id || "";
+              const clients = Array.isArray(d?.client) ? d.client : [];
+              const matchingClient = clients.find((c) => c?.client_info?.android_client_info?.package_name === "com.viluong.ai.business");
+
+              if (pid && process.env.VITE_FIREBASE_PROJECT_ID && pid !== process.env.VITE_FIREBASE_PROJECT_ID) {
+                console.error("Firebase project_id mismatch.");
+                process.exit(1);
+              }
+
+              if (!matchingClient) {
+                console.error("Missing package_name com.viluong.ai.business.");
+                process.exit(1);
+              }
+
+              const oauthClients = Array.isArray(matchingClient.oauth_client) ? matchingClient.oauth_client : [];
+              const hasWebClient = oauthClients.some((o) => o && o.client_type === 3);
+
+              if (!hasWebClient) {
+                console.error("Missing Web OAuth Client (client_type=3).");
+                process.exit(1);
+              }
+            '
+          fi
+
+          bun run lint
+          bun run build
+
+          grep -q "$VITE_FIREBASE_PROJECT_ID" dist/assets/*.js
+          rm -f dist/*.zip
+
+      - name: Sync Capacitor Android project & verify latest assets
+        run: |
+          set -euo pipefail
+          npx --no-install cap sync android
+          rm -rf android/app/src/main/assets/public/assets/aistudio
+          test -f android/app/src/main/assets/public/index.html
+          cmp -s dist/index.html android/app/src/main/assets/public/index.html
+          ls -lh android/app/src/main/assets/public/
+
+      - name: Verify Gradle wrapper & make executable
+        run: |
+          set -euo pipefail
+          test -f android/gradlew
+          test -f android/gradle/wrapper/gradle-wrapper.jar
+          chmod +x android/gradlew
+
+      - name: Prepare release signing key (optional; required for install-over release)
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          EXPECTED_SIGNING_CERT_SHA256: ${{ secrets.EXPECTED_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] \
+             && [ -n "${ANDROID_KEY_ALIAS:-}" ] && [ -n "${ANDROID_KEY_PASSWORD:-}" ] \
+             && [ -n "${EXPECTED_SIGNING_CERT_SHA256:-}" ]; then
+            mkdir -p "$RUNNER_TEMP/vl-signing"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/vl-signing/release.jks"
+            test -s "$RUNNER_TEMP/vl-signing/release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/vl-signing/release.jks" >> "$GITHUB_ENV"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "EXPECTED_SIGNING_CERT_SHA256=$EXPECTED_SIGNING_CERT_SHA256" >> "$GITHUB_ENV"
+            echo "release_ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release_ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Release signing secrets or expected certificate fingerprint are missing. Debug APK will be built, but it is NOT guaranteed to install over the existing app."
+          fi
+
+      - name: Clean & Build Debug APK
+        working-directory: android
+        run: ./gradlew clean assembleDebug --no-daemon --stacktrace
+
+      - name: Build signed Release APK when compatible signing key is supplied
+        if: steps.signing.outputs.release_ready == 'true'
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK, create checksum and package ZIP
+        env:
+          RELEASE_READY: ${{ steps.signing.outputs.release_ready }}
+          EXPECTED_SIGNING_CERT_SHA256: ${{ secrets.EXPECTED_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts/package
+          DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$DEBUG_APK"
+          if [ "$RELEASE_READY" = "true" ]; then
+            APK="android/app/build/outputs/apk/release/app-release.apk"
+            test -s "$APK"
+            APKSIGNER="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+            CERT_LINE="$("$APKSIGNER" verify --print-certs "$APK" | grep 'Signer #1 certificate SHA-256 digest:' | head -n 1)"
+            ACTUAL_CERT="$(printf '%s' "$CERT_LINE" | awk '{print tolower($NF)}' | tr -d ':')"
+            EXPECTED_CERT="$(printf '%s' "$EXPECTED_SIGNING_CERT_SHA256" | tr '[:upper:]' '[:lower:]' | tr -d ':')"
+            if [ "$ACTUAL_CERT" != "$EXPECTED_CERT" ]; then
+              echo "::error::Signing certificate mismatch. Refusing to package an install-over APK."
+              exit 1
+            fi
+            cp "$APK" artifacts/package/app-release.apk
+            PACKAGE_KIND="release-signed-certificate-matched"
+            PACKAGE_APK="artifacts/package/app-release.apk"
+          else
+            cp "$DEBUG_APK" artifacts/package/app-debug.apk
+            PACKAGE_KIND="debug-not-guaranteed-install-over"
+            PACKAGE_APK="artifacts/package/app-debug.apk"
+          fi
+          sha256sum "$PACKAGE_APK" > artifacts/package/checksum.txt
+          cat > artifacts/package/release-notes.md <<EOF
+          # VĨ LƯƠNG BUSINESS – Android build
+          - Package: com.viluong.ai.business
+          - versionName: 1.0.0
+          - versionCode: 2
+          - Artifact: $PACKAGE_KIND
+          - Install-over: $([ "$PACKAGE_KIND" = "release-signed-certificate-matched" ] && echo "certificate fingerprint matched configured existing certificate" || echo "NOT GUARANTEED; debug key is runner-generated")
+          - No applicationId/package change.
+
+          ## Source changes in this pre-build pass
+          - android/app/build.gradle: versionCode 2; optional existing-key release signing.
+          - .github/workflows/build-apk.yml: Android SDK 37 package correction; signing-certificate gate; APK ZIP/checksum/artifact upload.
+          - Full feature matrix and known limitations: prebuild-audit.md.
+          EOF
+          cp PREBUILD_AUDIT_2026-12-20.md artifacts/package/prebuild-audit.md
+          cp FIX_REPORT_AUDIT_2026-12-20.md artifacts/package/ui-media-build-audit.md
+          cp FIX_REPORT_GITHUB_TYPESCRIPT_2026-12-20.md artifacts/package/github-typescript-fix-report.md
+          (cd artifacts/package && zip -9 ../viluong-business-apk-package.zip app-*.apk checksum.txt release-notes.md prebuild-audit.md ui-media-build-audit.md github-typescript-fix-report.md)
+          unzip -t artifacts/viluong-business-apk-package.zip
+          test -s artifacts/viluong-business-apk-package.zip
+
+      - name: Upload APK package ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: viluong-business-apk-package
+          path: artifacts/viluong-business-apk-package.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vi-luong-ai-business-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload signed Release APK artifact
+        if: steps.signing.outputs.release_ready == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vi-luong-ai-business-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Package source ZIP
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          ZIP_PATH="artifacts/vi-luong-business-source.zip"
+          rm -f "$ZIP_PATH"
+          zip -r "$ZIP_PATH" . \
+            -x ".git/*" \
+               "node_modules/*" \
+               "android/.gradle/*" \
+               "android/app/build/*" \
+               "dist/*" \
+               "artifacts/*" \
+               "**/.DS_Store"
+          unzip -t "$ZIP_PATH"
+          test -s "$ZIP_PATH"
+          ls -lh "$ZIP_PATH"
+
+      - name: Upload source ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vi-luong-business-source
+          path: artifacts/vi-luong-business-source.zip
+          if-no-files-found: error
+          retention-days: 30
+          
