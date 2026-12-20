@@ -160,6 +160,7 @@ import org.json.JSONObject;
     }
 )
 public class ViLuongBridgePlugin extends Plugin {
+    private static final String TAG = "ViLuongBridgePlugin";
     private static final UUID SPP_UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final String PENDING_MEDIA_PREFS = "vl_pending_media_unlock";
     private static final String PENDING_MEDIA_QUERY = "query";
