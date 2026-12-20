@@ -63,3 +63,8 @@ Expected native service markers include `onCreate`, `onStartCommand`, `PLAYING`,
 - `src/components/LiquidMediaPlayer.tsx`
 
 No ZIP/APK has been exported from this repair because the user's required real-device tests A/B/C and Android build/logcat test D have not been completed.
+
+
+## Re-audit correction – 2026-12-20
+
+The earlier syntax-only verification statement did not catch a standalone `n` token at line 257 of `NativeMusicPlaybackService.java`. That token caused the GitHub Actions compiler error `<identifier> expected`. It has now been removed. The re-audit found no remaining Java parser syntax diagnostics in that file, but a full Android Java compile is still required because this workspace has no Android SDK or resolved AndroidX dependencies.

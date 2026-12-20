@@ -15,18 +15,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js 24
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
 
       - name: Set up Bun (use committed bun.lock)
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@v2.2.0
 
       - name: Set up Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -156,7 +156,7 @@ jobs:
           fi
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -254,7 +254,7 @@ jobs:
           ls -lh android/app/build/outputs/apk/debug/app-debug.apk
 
       - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vi-luong-ai-business-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
@@ -280,7 +280,7 @@ jobs:
           ls -lh "$ZIP_PATH"
 
       - name: Upload source ZIP artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: vi-luong-business-source
           path: artifacts/vi-luong-business-source.zip

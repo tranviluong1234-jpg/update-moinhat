@@ -8,8 +8,8 @@ Reviewed the current source tree, Android manifest/resources, Gradle configurati
 
 1. No release keystore (`.jks`/`.keystore`) is present in the source tree or working directory. The certificate used by the currently installed APK is unknown. A new release APK cannot be promised to install over the installed app without that same signing identity.
 2. The source baseline used `versionCode 1`. It is now set to 2 while keeping `applicationId` and `versionName` unchanged. Confirm the installed APK's actual versionCode is below 2 before updating.
-3. The original Actions workflow attempted to install `platforms;android-37.0`; SDK package ID is `platforms;android-37`. This was corrected.
-4. The original workflow built only a debug APK. It did not produce a signed release APK or a ZIP containing APK + SHA-256 + release notes. The workflow now builds debug, and builds/packages release only when a keystore and expected certificate SHA-256 are provided as GitHub secrets.
+3. Android SDK Platform API 37 is installed with SDK Manager package ID `platforms;android-37.0`; the workflow exposes it at `platforms/android-37` for Gradle `compileSdkVersion = 37`. The earlier note that `platforms;android-37` was the package ID was incorrect.
+4. The active root workflow builds and uploads a Debug APK, then packages and uploads a source ZIP. It does not currently build a signed Release APK or a combined APK + SHA-256 + release-notes bundle.
 5. Local build could not run: Gradle wrapper download failed with `UnknownHostException: services.gradle.org`; `node_modules` is absent and Bun is unavailable in this environment. No APK was produced here.
 
 ## Identity and build configuration

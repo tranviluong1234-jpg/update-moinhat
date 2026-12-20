@@ -38,7 +38,7 @@ This is a static structural audit. It cannot prove that every action succeeds at
 - `minSdkVersion=26`, `compileSdkVersion=37`, `targetSdkVersion=37` (not downgraded).
 - Java 21; Android Gradle Plugin 9.4.1; Gradle wrapper 9.8.2.
 - Firebase Android JSON exists, contains package `com.viluong.ai.business`, and contains OAuth client type 3.
-- GitHub Actions workflow parses successfully. It installs Android SDK Platform `android-37.0`, Build Tools 36.0.0, runs frozen Bun install, TypeScript check, Vite build, Capacitor sync, Gradle `clean assembleDebug`, and conditionally builds signed Release only when signing secrets and expected certificate SHA-256 are configured. It uploads APK and package artifacts.
+- The active root GitHub Actions workflow installs Android SDK Platform package `platforms;android-37.0` and Build Tools 36.0.0, runs frozen Bun install, TypeScript check, Vite build, Capacitor sync, Gradle `clean assembleDebug`, then uploads the Debug APK and source ZIP. It does not build a signed Release APK.
 - The workflow's SDK 37.0 package name is retained because the supplied SDK package listing / existing fix report identifies `platforms;android-37.0`; it exposes the installed platform at `platforms/android-37` for AGP compileSdk lookup.
 - Debug APK is the fallback if the existing release keystore is not configured. It is not guaranteed to install over a release-signed app. No keystore is included in the source archive.
 

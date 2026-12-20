@@ -3,7 +3,7 @@
 ## Thay đổi thực hiện trong gói này
 1. Câu chào khi nhận wake word được đổi thành: “Trợ lý AI Vĩ Lương Business xin nghe”.
 2. Logo và chữ ký do người dùng cung cấp được đưa vào tài nguyên mặc định của frontend và WebView assets. Cấu hình mặc định dùng chữ ký mới; cấu hình đã lưu của người dùng không bị ghi đè bởi thay đổi này.
-3. GitHub Actions cài Android platform SDK bằng mã `platforms;android-37` (không phải `android-37.0`).
+3. GitHub Actions cài SDK Platform 37.0 bằng package ID `platforms;android-37.0`; thư mục `platforms/android-37` là đường dẫn tương thích cho Gradle.
 4. Workflow cài dependency bằng `npm install --no-package-lock`; không xóa hoặc ghi lại `bun.lock`. Đồng bộ Capacitor dùng CLI đã cài trong `node_modules`.
 
 ## Kiểm tra trong gói

@@ -10,7 +10,7 @@
 - Existing wait-for-AudioRecord-release logic remains in place.
 
 ## GitHub Actions
-- Corrected Android SDK package installation from `platforms;android-37.0` to the canonical `platforms;android-37` package path.
+- Retained the SDK Manager package ID `platforms;android-37.0` and exposed the installed platform through the compatibility path `platforms/android-37` for Gradle `compileSdkVersion = 37`.
 - Added a source ZIP packaging step and artifact upload.
 - The ZIP step validates the archive with `unzip -t` and excludes generated/dependency directories.
 

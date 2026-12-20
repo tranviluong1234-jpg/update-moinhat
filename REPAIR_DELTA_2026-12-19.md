@@ -22,7 +22,7 @@
    - Sửa so khớp wake word tùy chỉnh tiếng Việt: chuẩn hóa dấu của cụm từ người dùng cấu hình trước khi so với transcript đã bỏ dấu. Trước đây cụm tùy chỉnh có dấu có thể không khớp dù Vosk nhận dạng đúng.
 
 5. `.github/workflows/build-apk.yml`
-   - Sửa Android SDK Platform package ID từ `platforms;android-37.0` thành `platforms;android-37`, đồng bộ thư mục kiểm tra `platforms/android-37`.
+   - Giữ package ID của Android SDK Platform 37.0 là `platforms;android-37.0`; tạo đường dẫn tương thích `platforms/android-37` để Gradle dùng `compileSdkVersion = 37`.
 
 ## Kiểm tra đã chạy trong môi trường hiện tại
 
