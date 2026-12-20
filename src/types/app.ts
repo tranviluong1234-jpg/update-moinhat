@@ -42,6 +42,9 @@ export interface InventoryItem {
   productionYear?: string;
   warranty?: string;
   condition?: string;
+  category?: string;
+  /** True when the user explicitly selected/overrode the inferred category. */
+  categoryManual?: boolean;
   createdAt: string;
 }
 

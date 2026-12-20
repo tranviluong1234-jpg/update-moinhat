@@ -69,13 +69,13 @@ jobs:
           INSTALLED=false
 
           for attempt in 1 2 3; do
-            echo "Installing Android SDK Platform 37.0 (attempt $attempt/3)..."
+            echo "Installing Android SDK Platform 37 (attempt $attempt/3)..."
 
             if "$SDKMANAGER" \
               --sdk_root="$SDK_ROOT" \
               --channel=3 \
               "platform-tools" \
-              "platforms;android-37.0" \
+              "platforms;android-37" \
               "build-tools;36.0.0"; then
               INSTALLED=true
               break
@@ -88,7 +88,7 @@ jobs:
           done
 
           if [ "$INSTALLED" != "true" ]; then
-            echo "::error::Could not install platforms;android-37.0."
+            echo "::error::Could not install platforms;android-37."
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list --channel=3 | grep -E 'platforms;android-' || true
             exit 1
           fi
@@ -161,7 +161,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/wrapper/gradle-wrapper.jar', 'package.json', 'bun.lock') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 

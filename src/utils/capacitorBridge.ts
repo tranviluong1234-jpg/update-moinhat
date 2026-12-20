@@ -75,6 +75,8 @@ export interface BackgroundAssistantStatusSnapshot {
   inPocketPaused: boolean;
   micPermissionGranted: boolean;
   serviceRunning: boolean;
+  assistantOverlayVisible?: boolean;
+  assistantBubbleSessionActive?: boolean;
   micFgsActive: boolean;
   audioRecordHealthy: boolean;
   audioRecordError: string;

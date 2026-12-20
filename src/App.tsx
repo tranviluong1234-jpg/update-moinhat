@@ -484,6 +484,8 @@ export default function App() {
   const [wakeTestRemainder, setWakeTestRemainder] = useState<string | undefined>(undefined);
   const [activeProactiveVoiceSuggestion, setActiveProactiveVoiceSuggestion] = useState<ProactiveNotifSuggestion | null>(null);
   const [nativeBubbleOverlayActive, setNativeBubbleOverlayActive] = useState(false);
+  const nativeBubbleOverlayActiveRef = useRef(nativeBubbleOverlayActive);
+  nativeBubbleOverlayActiveRef.current = nativeBubbleOverlayActive;
   const proactiveReplyTimerRef = useRef<number | null>(null);
   const proactiveReplyRetryRef = useRef(false);
   const proactiveReplyHandlerRef = useRef<((command: string) => boolean) | null>(null);
@@ -1501,6 +1503,9 @@ export default function App() {
     ) => {
       if (!st) return;
       setNativeBgStatus(st);
+      if (typeof st.assistantOverlayVisible === 'boolean') {
+        setNativeBubbleOverlayActive(st.assistantOverlayVisible);
+      }
       if (!allowOverwriteUiSettings) return;
       const cur = settingsRef.current;
       const curBg = Boolean(cur.backgroundAssistantEverywhere ?? cur.wakeWordEnabled);
@@ -1628,9 +1633,17 @@ export default function App() {
           (!locked || s.lockScreenAssistantEnabled !== false);
         if (payload?.wakeWordDetected && allowWakeNow) {
           if (!locked) handleSelectTab('assistant');
+
+          // On Android, AiForegroundService/AudioCoordinator already owns the
+          // wake session and FloatingBubbleService owns its single native orb.
+          // Do not forward the same wake event to the WebView recognizer: doing
+          // so starts a second SpeechRecognizer and a second quick-listen panel.
+          if (isNativeAndroid() && (locked || nativeBubbleOverlayActiveRef.current)) {
+            return;
+          }
+
           const rem = typeof payload?.remainder === 'string' ? payload.remainder.trim() : '';
           setWakeTestRemainder(rem || undefined);
-          // Native AudioCoordinator has already spoken “Có tôi đây” and emits this event after TTS ends.
           setWakeTestSignal((v) => v + 1);
         }
       })
@@ -1715,6 +1728,7 @@ export default function App() {
       .addListener('floatingBubbleState', (payload) => {
         const st = String(payload?.state || '').toLowerCase();
         if (st === 'overlay_permission_required') {
+          setNativeBubbleOverlayActive(false);
           showFloatingToast({
             severity: 'warning',
             title: 'Cần quyền bong bóng nổi',

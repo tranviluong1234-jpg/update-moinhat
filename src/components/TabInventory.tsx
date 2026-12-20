@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { InventoryItem, Order } from '../types/app';
@@ -30,6 +30,20 @@ interface LearnedMachineTemplate {
 }
 
 const DEFAULT_MACHINE_CONDITION = 'Máy mới 100%, mô tơ liền trục';
+const BUILT_IN_MACHINE_CATEGORIES = ['Máy chặt', 'Máy may', 'Máy gò mũi', 'Máy in', 'Máy ép đế', 'Khác'];
+const CUSTOM_CATEGORY_VALUE = '__custom_category__';
+
+const inferMachineCategory = (value: string): string => {
+  const clean = stripAccentsLower(String(value || '')).replace(/\s+/g, ' ').trim();
+  const rules: Array<[RegExp, string]> = [
+    [/\bmay\s*chat\b/, 'Máy chặt'],
+    [/\bmay\s*may\b/, 'Máy may'],
+    [/\bmay\s*go\s*m(ui|ui)\b/, 'Máy gò mũi'],
+    [/\bmay\s*in\b/, 'Máy in'],
+    [/\bmay\s*ep\s*de\b/, 'Máy ép đế'],
+  ];
+  return rules.find(([pattern]) => pattern.test(clean))?.[1] || 'Khác';
+};
 
 export const TabInventory: React.FC<TabInventoryProps> = ({
   inventory,
@@ -51,6 +65,22 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   const [mediaError, setMediaError] = useState('');
   const [search, setSearch] = useState('');
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
+  const [category, setCategory] = useState('Khác');
+  const [customCategory, setCustomCategory] = useState('');
+  const [categoryManual, setCategoryManual] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState('Tất cả');
+  const formRef = useRef<HTMLFormElement | null>(null);
+
+  const handleNameChange = (nextName: string) => {
+    setName(nextName);
+    if (!categoryManual) setCategory(inferMachineCategory(nextName));
+  };
+
+  const availableCategories = useMemo(() => {
+    const values = new Set<string>(BUILT_IN_MACHINE_CATEGORIES);
+    inventory.forEach((item) => { if (item.category?.trim()) values.add(item.category.trim()); });
+    return Array.from(values);
+  }, [inventory]);
 
   const learnedTemplates = useMemo<LearnedMachineTemplate[]>(() => {
     const map = new Map<string, LearnedMachineTemplate>();
@@ -109,6 +139,9 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     const found = learnedTemplates.find((m) => m.id === templateId);
     if (!found) return;
     setName(found.name);
+    setCategory(inferMachineCategory(found.name));
+    setCategoryManual(false);
+    setCustomCategory('');
     if (found.price > 0) {
       setPriceDisplay(formatMoneyInput(found.price));
     }
@@ -175,6 +208,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
   };
 
   const handleEditItem = (item: InventoryItem) => {
+    // Fill every editable field from the exact record before moving focus to the form.
     setEditingItemId(item.id);
     setName(item.name || '');
     setPriceDisplay(formatMoneyInput(item.price || 0));
@@ -184,8 +218,16 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     setVideoUrl(item.videoUrl || '');
     setProductionYear(item.productionYear || '');
     setWarranty(item.warranty || '');
+    const inferred = inferMachineCategory(item.name || '');
+    const savedCategory = item.category?.trim() || inferred;
+    setCategory(savedCategory);
+    setCategoryManual(Boolean(item.categoryManual) || (Boolean(item.category) && savedCategory !== inferred));
+    setCustomCategory('');
     setMediaError('');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    requestAnimationFrame(() => {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      formRef.current?.querySelector<HTMLInputElement>('input[name="machine-name"]')?.focus({ preventScroll: true });
+    });
   };
 
   const resetInventoryForm = () => {
@@ -198,6 +240,9 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     setVideoUrl('');
     setProductionYear('');
     setWarranty('');
+    setCategory('Khác');
+    setCustomCategory('');
+    setCategoryManual(false);
     setMediaError('');
   };
 
@@ -215,6 +260,8 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
       productionYear: productionYear.trim() || undefined,
       warranty: warranty.trim() || undefined,
       condition: condition.trim() || undefined,
+      category: (category === CUSTOM_CATEGORY_VALUE ? customCategory.trim() : category.trim()) || 'Khác',
+      categoryManual,
     };
     if (editingItemId) {
       onUpdateItem(editingItemId, payload);
@@ -225,18 +272,18 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
     resetInventoryForm();
   };
 
-  const filtered = inventory.filter(
-    (item) =>
-      item.name.toLowerCase().includes(search.toLowerCase()) ||
-      (item.condition || '').toLowerCase().includes(search.toLowerCase()) ||
-      (item.productionYear || '').includes(search) ||
-      (item.warranty || '').toLowerCase().includes(search.toLowerCase())
-  );
+  const searchClean = stripAccentsLower(search).replace(/\s+/g, ' ').trim();
+  const filtered = inventory.filter((item) => {
+    const matchesSearch = !searchClean || [item.name, item.condition, item.productionYear, item.warranty, item.category]
+      .some((value) => stripAccentsLower(String(value || '')).replace(/\s+/g, ' ').includes(searchClean));
+    const itemCategory = item.category?.trim() || inferMachineCategory(item.name);
+    return matchesSearch && (selectedCategory === 'Tất cả' || itemCategory === selectedCategory);
+  });
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
       {/* Add Machine Liquid Glass Form */}
-      <form onSubmit={handleSubmit} className="app-card p-5 space-y-4">
+      <form ref={formRef} onSubmit={handleSubmit} className="app-card p-5 space-y-4 scroll-mt-4">
         <div className="flex items-center gap-3">
           <Icon3D name="inventory" size={48} />
           <div>
@@ -275,8 +322,9 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
             type="text"
             required
             list="inventory-machine-suggestions"
+            name="machine-name"
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => handleNameChange(e.target.value)}
             placeholder="Nhập tên máy anh bán..."
             className="w-full min-h-[44px] px-3.5 text-sm app-input"
           />
@@ -326,6 +374,33 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
             placeholder="VD: Mới 100%, mô tơ liền trục, bảo hành 12 tháng"
             className="w-full min-h-[44px] px-3.5 text-sm app-input"
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <label className="text-xs font-bold">Phân loại máy</label>
+          <select
+            value={category === CUSTOM_CATEGORY_VALUE || (!availableCategories.includes(category) && category !== 'Khác') ? CUSTOM_CATEGORY_VALUE : category}
+            onChange={(e) => {
+              const next = e.target.value;
+              setCategoryManual(true);
+              setCategory(next);
+              if (next !== CUSTOM_CATEGORY_VALUE) setCustomCategory('');
+            }}
+            className="w-full min-h-[44px] px-3.5 text-sm app-input"
+          >
+            {availableCategories.map((value) => <option key={value} value={value}>{value}</option>)}
+            <option value={CUSTOM_CATEGORY_VALUE}>+ Tự thêm phân loại...</option>
+          </select>
+          {(category === CUSTOM_CATEGORY_VALUE || (!availableCategories.includes(category) && category !== 'Khác')) && (
+            <input
+              type="text"
+              value={customCategory || (category !== CUSTOM_CATEGORY_VALUE ? category : '')}
+              onChange={(e) => { setCustomCategory(e.target.value); setCategory(CUSTOM_CATEGORY_VALUE); setCategoryManual(true); }}
+              placeholder="Nhập tên phân loại riêng"
+              className="w-full min-h-[42px] px-3.5 text-sm app-input"
+            />
+          )}
+          {!categoryManual && <p className="text-[11px] app-text-muted">Tự nhận diện theo tên máy. Anh có thể chọn phân loại khác để ghi đè.</p>}
         </div>
 
         <div className="grid grid-cols-2 gap-3">
@@ -419,6 +494,25 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
           </div>
         </div>
 
+        <div className="flex gap-2 overflow-x-auto pb-1 -mx-1 px-1 touch-pan-x" role="group" aria-label="Lọc phân loại máy">
+          {['Tất cả', ...availableCategories].map((value) => {
+            const count = value === 'Tất cả'
+              ? inventory.length
+              : inventory.filter((item) => (item.category?.trim() || inferMachineCategory(item.name)) === value).length;
+            return (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setSelectedCategory(value)}
+                aria-pressed={selectedCategory === value}
+                className={`shrink-0 min-h-[34px] rounded-full px-3 text-[11px] font-bold border transition-colors cursor-pointer ${selectedCategory === value ? 'bg-violet-600 text-white border-violet-600' : 'btn-glass-secondary'}`}
+              >
+                {value} ({count})
+              </button>
+            );
+          })}
+        </div>
+
         {filtered.length === 0 ? (
           <div className="app-card p-10 text-center space-y-3">
             <Icon3D name="inventory" size={48} />
@@ -456,6 +550,7 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                     <div className="text-xs app-text-muted font-semibold">
                       Còn {item.stock} máy{item.condition ? ` · ${item.condition}` : ''}
                     </div>
+                    <div className="mt-1"><span className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold bg-violet-100/70 text-violet-800">{item.category?.trim() || inferMachineCategory(item.name)}</span></div>
                     <h3 className="font-extrabold text-base mt-1 leading-snug">{item.name}</h3>
                     <p className="text-lg font-extrabold font-mono tabular-nums mt-1.5 text-purple-700 dark:text-purple-300">
                       {formatVND(item.price)}
@@ -482,10 +577,10 @@ export const TabInventory: React.FC<TabInventoryProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleEditItem(item)}
+                      onClick={(event) => { event.preventDefault(); event.stopPropagation(); handleEditItem(item); }}
                       aria-label={`Sửa ${item.name}`}
                       title={`Sửa ${item.name}`}
-                      className="btn-glass-secondary min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer"
+                      className="btn-glass-secondary relative z-20 pointer-events-auto touch-manipulation min-h-[42px] min-w-[42px] flex items-center justify-center cursor-pointer"
                     >
                       <Icon3D name="edit" size={28} />
                     </button>

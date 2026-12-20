@@ -523,6 +523,8 @@ public class AiForegroundService extends Service implements SensorEventListener 
             obj.put("inPocketPaused", inPocketPaused);
             obj.put("micPermissionGranted", micGranted);
             obj.put("serviceRunning", isServiceRunning());
+            obj.put("assistantOverlayVisible", FloatingBubbleService.isOverlayVisible());
+            obj.put("assistantBubbleSessionActive", FloatingBubbleService.isSessionActive());
             obj.put("micFgsActive", isMicForegroundTypeActive());
             obj.put("audioRecordHealthy", audioRecordHealthy);
             obj.put("audioRecordError", getLastAudioRecordError());
