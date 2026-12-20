@@ -503,6 +503,49 @@ public class AiForegroundService extends Service implements SensorEventListener 
         return startedOk;
     }
 
+    public static void reconcileBackgroundService(Context context, String reason) {
+        if (context == null) return;
+        Context app = context.getApplicationContext();
+        loadConfig(app);
+        boolean assistantOn = isBackgroundAssistantToggleActive();
+        boolean readerEnabled = NotificationReaderService.isReaderEnabled(app);
+        boolean readerReady = readerEnabled && (NotificationReaderService.isListenerConnected()
+            || NotificationReaderService.isNotificationAccessGranted(app));
+        boolean keepForMedia = mediaActive;
+        AiForegroundService service = activeService;
+        if (!assistantOn && !readerEnabled && !keepForMedia) {
+            try {
+                app.stopService(new Intent(app, AiForegroundService.class));
+            } catch (Exception ignored) { }
+        } else if (service != null && service.mainHandler != null) {
+            service.mainHandler.post(() -> {
+                if (!assistantOn) service.stopWakeAudioLoopAndReleaseMic();
+                service.ensureForegroundStartedSafely(false, assistantOn ? null : ACTION_KEEP_NOTIF_ALIVE);
+                service.syncProximitySensorRegistrationOnMain();
+                if (assistantOn && isWakeWordListeningActive()
+                    && (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                        || service.micFgsActive || ViLuongBridgePlugin.isAppInForeground())) {
+                    service.startLowPowerNoiseGateLoop();
+                } else {
+                    service.stopWakeAudioLoopAndReleaseMic();
+                }
+                service.refreshPersistentNotificationOnMain();
+            });
+        } else if (assistantOn || readerReady || keepForMedia) {
+            try {
+                Intent serviceIntent = new Intent(app, AiForegroundService.class);
+                serviceIntent.setAction(assistantOn ? null : ACTION_KEEP_NOTIF_ALIVE);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(serviceIntent);
+                else app.startService(serviceIntent);
+            } catch (Exception e) {
+                Log.w(TAG, "reconcileBackgroundService blocked: " + e.getMessage());
+            }
+        }
+        QuickAssistantTileService.requestTileSync(app);
+        NotificationReaderTileService.requestTileSync(app);
+        ViLuongBridgePlugin.emitQuickSettingsFeatureStateChanged(app, reason);
+    }
+
     public static JSONObject getBackgroundAssistantStatusJson(Context context) {
         JSONObject obj = new JSONObject();
         if (context == null) return obj;

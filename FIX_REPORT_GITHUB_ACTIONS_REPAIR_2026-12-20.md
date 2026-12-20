@@ -1,52 +1,78 @@
-# VĨ LƯƠNG BUSINESS – GitHub Actions and Java compile repair
+# VĨ LƯƠNG BUSINESS — GitHub Actions & Android compile repair
 
-Date: 2026-12-20  
-Input source: the newly uploaded `update-moinhat-main.zip`  
-Scope: repair the Java compile error shown in the user's Actions log and make the active Actions workflows compatible with the current GitHub Actions JavaScript runtime. Preserve the existing application/project; no package ID or feature removal.
+Date: 2026-12-20
+
+## Important correction to the prior package
+
+The previously delivered source ZIP still failed `:app:compileDebugJavaWithJavac`. The GitHub Actions log supplied by the user showed unresolved methods in the *active* Android source tree. The earlier static-only checks had not compared the active `android/` source tree with the duplicate `Extracted/android/` tree. This report supersedes the earlier report and records the additional repair.
+
+## Root cause found
+
+The workflow builds from `android/` (`working-directory: android`). Several methods invoked by `android/app/src/main/java/com/viluong/ai/business/ViLuongBridgePlugin.java` existed only in the duplicate `Extracted/android/` copies and were missing from the source tree that Gradle actually compiles.
+
+The missing APIs were:
+
+- `AiForegroundService.reconcileBackgroundService(Context, String)`
+- `FloatingBubbleService.setHiddenForMediaFullscreen(boolean)`
+- `MainActivity.getVideoScreenBrightnessPercent()`
+- `MainActivity.setVideoScreenBrightnessPercent(int)`
+- `MainActivity.restoreVideoScreenBrightness()`
+- `MainActivity.setImmersiveVideoMode(boolean)`
+
+The corresponding native video orientation API was also absent from the active bridge, although it was already declared in the TypeScript Capacitor bridge.
 
 ## Changes made
 
-1. `android/app/src/main/java/com/viluong/ai/business/NativeMusicPlaybackService.java`
-   - Removed the stray standalone `n` at source line 257, immediately before `private void pause(boolean byUser)`.
-   - This was the direct cause of the reported Java compiler error: `<identifier> expected`.
+1. `android/app/src/main/java/com/viluong/ai/business/AiForegroundService.java`
+   - Added the background foreground-service reconciliation method used by the plugin.
+   - Kept the existing active-tree audio and foreground-service implementation; did not replace the file with the duplicate copy.
 
-2. `.github/workflows/build-apk.yml`
-   - Updated JavaScript-based GitHub Actions to current Node 24-compatible major versions:
-     - `actions/checkout`: v4 → v7
-     - `actions/setup-node`: v4 → v7
-     - `actions/setup-java`: v4 → v6
-     - `actions/cache`: v4 → v6
-     - `actions/upload-artifact`: v4 → v7
-     - `oven-sh/setup-bun`: v2 → v2.2.0
-   - Existing Node.js 24 project runtime retained.
-   - Kept the Android SDK Platform package ID `platforms;android-37.0`, plus the compatibility path `platforms/android-37` used by the project with `compileSdkVersion = 37`.
-   - Kept Build Tools 36.0.0, Gradle wrapper 9.8.2, AGP 9.4.1, Java 21, and existing Firebase checks/build steps.
-   - Kept the existing Debug APK artifact and source ZIP packaging/upload steps.
+2. `android/app/src/main/java/com/viluong/ai/business/FloatingBubbleService.java`
+   - Added the fullscreen visibility flag and `setHiddenForMediaFullscreen` API.
+   - Applied the saved visibility state when the bubble overlay is created.
+   - Prevented the drag-to-hide target from appearing while media fullscreen is active.
 
-3. `Extracted/.github/workflows/build-apk.yml`
-   - Updated its Actions references to the same Node 24-compatible versions. This is a nested historical project copy, not the active root workflow, but its workflow no longer contains the older Node 20 action majors.
+3. `android/app/src/main/java/com/viluong/ai/business/MainActivity.java`
+   - Added video fullscreen system-bar control.
+   - Added video orientation control (`landscape` / automatic).
+   - Added temporary window-brightness get/set/restore methods.
 
-4. Corrected root audit/repair notes that incorrectly described `platforms;android-37` as the SDK Manager package ID or claimed that the active root workflow conditionally built a signed Release APK. The active root workflow currently uploads a Debug APK and a source ZIP only.
+4. `android/app/src/main/java/com/viluong/ai/business/ViLuongBridgePlugin.java`
+   - Added the `setVideoOrientation` Capacitor method already described by `src/utils/capacitorBridge.ts`.
+   - Preserved the existing media-fullscreen, brightness, immersive-mode and native music bridge methods.
 
-## Checks completed in this workspace
+5. `.github/workflows/build-apk.yml`
+   - Changed Android SDK Build Tools from `36.0.0` to `37.0.0`, matching the API 37 / Android 17 SDK toolchain.
+   - Preserved installation of `platforms;android-37.0` and the `android-37` directory alias required by the Gradle compile SDK lookup.
+   - Retained current GitHub Action major versions: checkout v7, setup-node v7, setup-java v6, cache v6, upload-artifact v7, and setup-bun v2.2.0.
 
-- Input ZIP integrity: `unzip -t` passed.
-- Java source: standalone bare-`n` scan passed; JDK parser diagnostic scan found no Java syntax errors after the fix. `javac` cannot complete semantic compilation because Android/AndroidX classes are not available locally.
-- Android XML: 34/34 XML files parsed successfully.
-- Manifest: native music service declaration, `exported=false`, `foregroundServiceType="mediaPlayback"`, and required foreground/media/WakeLock permissions verified.
-- TypeScript/TSX syntax transpile: 71/71 files passed using the installed TypeScript compiler API.
-- `package.json` and `bun.lock`: all 40 dependency specifications match.
-- GitHub Actions workflow: YAML parsed; all shell `run:` blocks passed `bash -n`.
-- Android SDK setup step: passed a mock `sdkmanager` test, including creation/verification of the `android-37` compatibility path from the `android-37.0` package.
-- Firebase Android JSON: valid JSON; contains Android package `com.viluong.ai.business` and a Web OAuth client (`client_type=3`).
-- `Icon3D` literal sizes: no values outside the component's declared union were found.
+## Verification performed
 
-## Checks not completed / limitations
+- Java syntax parser (JDK compiler parser): 21 Java source files parsed, 0 parser errors.
+- Cross-class source-reference audit: all references from the active source tree to `AiForegroundService`, `FloatingBubbleService`, and `MainActivity` resolve to method declarations.
+- Android XML parsing: 34 XML files parsed successfully.
+- GitHub workflow YAML parsing: passed.
+- Workflow shell-script validation: all 9 `run:` blocks passed `bash -n`.
+- `package.json` / `bun.lock` dependency declarations: 31 runtime dependencies and 9 development dependencies match exactly; no missing, extra, or version-mismatched declarations.
+- Native music source: accidental standalone `n` token from the earlier compiler error is absent.
+- Source ZIP integrity: verified with `unzip -t` after packaging.
 
-- `tsc --noEmit` could not run to completion because `node_modules` is absent and `vite/client` cannot be resolved.
-- Dependency installation could not run because this environment cannot resolve `registry.npmjs.org` (DNS/network unavailable).
-- No local Android SDK is installed (`ANDROID_HOME` and `ANDROID_SDK_ROOT` are unset); Gradle 9.8.2 is not cached. Therefore `:app:compileDebugJavaWithJavac` / `assembleDebug` could not be run here.
-- The real workflow was not triggered in the user's GitHub repository. A successful remote Actions run is still required to confirm the complete APK build.
-- No device tests were run.
+## What was not verified
 
-This report distinguishes static checks from the full build; it does not claim that an APK has been built successfully.
+A full Android Gradle compile or APK build was **not run successfully in this working environment**. There is no installed Android SDK or cached Gradle 9.8.2 distribution available here, and the environment cannot be relied on to download them. The Java parser checks syntax only; it is not a substitute for Android type resolution or a full Gradle build.
+
+Therefore this repair removes the specific unresolved-method source errors shown in the user's screenshot and fixes the Build Tools/API 37 mismatch in the workflow, but it does not claim that GitHub Actions has already completed successfully or that an APK has been produced. The next definitive build result must come from running the updated workflow on GitHub Actions.
+
+## Preserved project constraints
+
+- Package / application ID remains `com.viluong.ai.business`.
+- No new application was created.
+- TTS, notification-reader voice, assistant independent volume, `AudioCoordinator`, KWS and wake word `ok trợ lý` were not intentionally modified in this repair.
+- Existing native music implementation and previous service/dependency/manifest changes were retained.
+
+## Official compatibility references checked on 2026-12-20
+
+- Android 17 SDK setup recommends `compileSdk = 37` and Build Tools `37.x.x`: https://developer.android.com/about/versions/17/setup-sdk
+- Android Gradle Plugin 9.4 requires Gradle 9.6.0 minimum; this project uses Gradle 9.8.2: https://developer.android.com/build/releases/about-agp
+- GitHub Actions releases checked: https://github.com/actions/checkout/releases/latest ; https://github.com/actions/setup-node/releases/latest ; https://github.com/actions/setup-java/releases/latest ; https://github.com/actions/cache/releases/latest ; https://github.com/actions/upload-artifact/releases/latest
+- Bun setup action release: https://github.com/oven-sh/setup-bun/releases/latest

@@ -128,6 +128,7 @@ public class FloatingBubbleService extends Service {
     private static volatile BubbleState currentState = BubbleState.IDLE;
     private static volatile String currentCaption = "";
     private static volatile boolean overlayAttached = false;
+    private static volatile boolean hiddenForMediaFullscreen = false;
     private static volatile boolean sessionAcknowledgedByJs = false;
     private static volatile boolean nativeOwnedSpeechForSession = false;
 
@@ -168,6 +169,24 @@ public class FloatingBubbleService extends Service {
 
     public static boolean isOverlayVisible() {
         return overlayAttached && activeService != null;
+    }
+
+    /** Hide the assistant bubble while the in-app media player owns fullscreen. */
+    public static void setHiddenForMediaFullscreen(boolean hidden) {
+        hiddenForMediaFullscreen = hidden;
+        FloatingBubbleService service = activeService;
+        if (service == null || service.mainHandler == null) return;
+        service.mainHandler.post(() -> {
+            try {
+                if (service.rootLayout != null) {
+                    service.rootLayout.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+                }
+                if (service.trashDropTarget != null) {
+                    service.trashDropTarget.setVisibility(hidden ? View.INVISIBLE : View.VISIBLE);
+                }
+            } catch (Throwable ignored) {
+            }
+        });
     }
 
     public static long getCurrentSessionId() {
@@ -2085,6 +2104,7 @@ public class FloatingBubbleService extends Service {
         });
 
         try {
+            root.setVisibility(hiddenForMediaFullscreen ? View.INVISIBLE : View.VISIBLE);
             root.setAlpha(0f);
             root.setScaleX(0.35f);
             root.setScaleY(0.35f);
@@ -2128,6 +2148,9 @@ public class FloatingBubbleService extends Service {
 
     private void showTrashDropTargetOnMain(boolean show) {
         if (windowManager == null) {
+            return;
+        }
+        if (hiddenForMediaFullscreen && show) {
             return;
         }
 

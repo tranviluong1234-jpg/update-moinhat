@@ -5026,6 +5026,22 @@ public class ViLuongBridgePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void setVideoOrientation(PluginCall call) {
+        String mode = call.getString("mode", "auto");
+        Activity activity = getActivity();
+        JSObject ret = new JSObject();
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).setVideoOrientationMode(mode);
+            ret.put("ok", true);
+            ret.put("mode", "landscape".equalsIgnoreCase(mode) ? "landscape" : "auto");
+        } else {
+            ret.put("ok", false);
+            ret.put("error", "MainActivity không khả dụng.");
+        }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
     public void setVideoScreenBrightness(PluginCall call) {
         int value = call.getInt("value", -1);
         Activity activity = getActivity();

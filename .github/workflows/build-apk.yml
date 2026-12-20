@@ -76,7 +76,7 @@ jobs:
               --channel=3 \
               "platform-tools" \
               "platforms;android-37.0" \
-              "build-tools;36.0.0"; then
+              "build-tools;37.0.0"; then
               INSTALLED=true
               break
             fi
@@ -98,8 +98,8 @@ jobs:
             exit 1
           fi
 
-          if [ ! -d "$SDK_ROOT/build-tools/36.0.0" ]; then
-            echo "::error::Android Build Tools 36.0.0 are missing."
+          if [ ! -d "$SDK_ROOT/build-tools/37.0.0" ]; then
+            echo "::error::Android Build Tools 37.0.0 are missing."
             find "$SDK_ROOT/build-tools" -maxdepth 1 -mindepth 1 -type d -print 2>/dev/null || true
             exit 1
           fi
