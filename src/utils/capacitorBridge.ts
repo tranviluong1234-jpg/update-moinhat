@@ -257,6 +257,29 @@ export interface ViLuongBridgePlugin {
     enabled: boolean;
     inPocket: boolean;
   }>;
+  startNativeMusicPlayback?: (options: {
+    tracksJson: string;
+    startIndex: number;
+    volume: number;
+  }) => Promise<{ ok: boolean; service?: string; error?: string }>;
+  controlNativeMusicPlayback?: (options: {
+    action: 'play' | 'pause' | 'next' | 'previous' | 'stop' | 'seek' | 'volume';
+    positionMs?: number;
+    volume?: number;
+    byUser?: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  getNativeMusicPlaybackState?: () => Promise<{
+    active?: boolean;
+    trackId?: string;
+    title?: string;
+    artist?: string;
+    audioPreviewUrl?: string;
+    playing?: boolean;
+    positionMs?: number;
+    index?: number;
+    queueJson?: string;
+    error?: string;
+  }>;
   updateMediaSession: (options: {
     title: string;
     artist?: string;
@@ -305,6 +328,7 @@ export interface ViLuongBridgePlugin {
   getSystemVolume: (options: { stream: 'media' | 'ring' | 'notification' | 'alarm' | 'call' }) => Promise<{ ok: boolean; value?: number; index?: number; max?: number; error?: string }>;
   setSystemVolume: (options: { stream: 'media' | 'ring' | 'notification' | 'alarm' | 'call'; value: number }) => Promise<{ ok: boolean; value?: number; index?: number; max?: number; error?: string }>;
   setImmersiveVideoMode: (options: { enabled: boolean }) => Promise<{ ok: boolean; enabled?: boolean; error?: string }>;
+  setVideoOrientation: (options: { mode: 'landscape' | 'auto' }) => Promise<{ ok: boolean; mode?: string; error?: string }> ;
   setMediaFullscreenActive: (options: { active: boolean }) => Promise<{ ok: boolean; active?: boolean }>;
   getVideoScreenBrightness: () => Promise<{ ok: boolean; value?: number }>;
   setVideoScreenBrightness: (options: { value: number }) => Promise<{ ok: boolean; error?: string }>;
@@ -610,6 +634,7 @@ export interface ViLuongBridgePlugin {
       | 'ambientNoiseDb'
       | 'pocketStateChanged'
       | 'mediaSessionAction'
+      | 'nativeMusicState'
       | 'nativeSpeechResult'
       | 'nativeSpeechError'
       | 'nativeSpeechEnd'
@@ -2073,6 +2098,62 @@ export async function nativeSetPocketDetectionConfig(enabled: boolean) {
   }
 }
 
+export interface NativeMusicPlaybackSnapshot {
+  active?: boolean;
+  trackId?: string;
+  title?: string;
+  artist?: string;
+  audioPreviewUrl?: string;
+  playing?: boolean;
+  loading?: boolean;
+  positionMs?: number;
+  durationMs?: number;
+  index?: number;
+  queueJson?: string;
+  byUser?: boolean;
+  error?: string;
+}
+
+export async function nativeStartMusicPlayback(options: {
+  tracks: Array<{ id: string; title: string; artist: string; audioPreviewUrl: string; durationSec?: number }>;
+  startIndex: number;
+  volume: number;
+}): Promise<{ ok: boolean; error?: string }> {
+  if (!isNativeAndroid() || !ViLuongBridge?.startNativeMusicPlayback) return { ok: false, error: 'Native player chỉ có trên Android.' };
+  try {
+    const res = await ViLuongBridge.startNativeMusicPlayback({
+      tracksJson: JSON.stringify(options.tracks),
+      startIndex: options.startIndex,
+      volume: options.volume,
+    });
+    return { ok: Boolean(res?.ok), error: res?.error };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Không khởi chạy được Native Music Player.' };
+  }
+}
+
+export async function nativeControlMusicPlayback(
+  action: 'play' | 'pause' | 'next' | 'previous' | 'stop' | 'seek' | 'volume',
+  options: { positionMs?: number; volume?: number; byUser?: boolean } = {}
+): Promise<boolean> {
+  if (!isNativeAndroid() || !ViLuongBridge?.controlNativeMusicPlayback) return false;
+  try {
+    const result = await ViLuongBridge.controlNativeMusicPlayback({ action, ...options });
+    return Boolean(result?.ok);
+  } catch {
+    return false;
+  }
+}
+
+export async function nativeGetMusicPlaybackState(): Promise<NativeMusicPlaybackSnapshot | null> {
+  if (!isNativeAndroid() || !ViLuongBridge?.getNativeMusicPlaybackState) return null;
+  try {
+    return await ViLuongBridge.getNativeMusicPlaybackState();
+  } catch {
+    return null;
+  }
+}
+
 export function nativeUpdateMediaSession(options: {
   title: string;
   artist?: string;
@@ -2207,6 +2288,11 @@ export async function nativeSetVideoScreenBrightness(value: number): Promise<voi
 export async function nativeSetImmersiveVideoMode(enabled: boolean): Promise<void> {
   if (!isNativeAndroid() || !ViLuongBridge?.setImmersiveVideoMode) return;
   try { await ViLuongBridge.setImmersiveVideoMode({ enabled }); } catch { /* browser fullscreen still works */ }
+}
+
+export async function nativeSetVideoOrientation(mode: 'landscape' | 'auto'): Promise<void> {
+  if (!isNativeAndroid() || !ViLuongBridge?.setVideoOrientation) return;
+  try { await ViLuongBridge.setVideoOrientation({ mode }); } catch { /* screen.orientation remains the web fallback */ }
 }
 
 export async function nativeDownloadDirectMediaUrl(options: { url: string; fileName: string }) {

@@ -220,6 +220,14 @@
             </intent-filter>
         </service>
 
+        <!-- Independent native mediaPlayback service. It owns direct audio streams and survives WebView/UI lifecycle changes. -->
+        <service
+            android:name=".NativeMusicPlaybackService"
+            android:enabled="true"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- 24/7 Foreground Keep-Alive Service for Chinese ROMs & Notification Listener -->
         <service
             android:name=".AiForegroundService"

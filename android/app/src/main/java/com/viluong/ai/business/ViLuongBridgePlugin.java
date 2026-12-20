@@ -458,6 +458,17 @@ public class ViLuongBridgePlugin extends Plugin {
         }
     }
 
+    public static void emitNativeMusicState(JSONObject payload) {
+        if (payload == null) return;
+        ViLuongBridgePlugin inst = getLiveBridgeInstance();
+        if (inst != null) {
+            try {
+                inst.notifyListeners("nativeMusicState", JSObject.fromJSONObject(payload));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     public static void emitMediaSessionAction(String action) {
         emitMediaSessionAction(action, -1L);
     }
@@ -982,6 +993,76 @@ public class ViLuongBridgePlugin extends Plugin {
         ret.put("enabled", AiForegroundService.pocketDetectionEnabled);
         ret.put("inPocket", AiForegroundService.inPocketPaused);
         call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void startNativeMusicPlayback(PluginCall call) {
+        String tracksJson = call.getString("tracksJson", "[]");
+        int startIndex = call.getInt("startIndex", 0);
+        int volume = call.getInt("volume", 100);
+        try {
+            Context app = getContext().getApplicationContext();
+            Intent intent = new Intent(app, NativeMusicPlaybackService.class)
+                .setAction(NativeMusicPlaybackService.ACTION_START_QUEUE)
+                .putExtra(NativeMusicPlaybackService.EXTRA_QUEUE_JSON, tracksJson)
+                .putExtra(NativeMusicPlaybackService.EXTRA_START_INDEX, startIndex)
+                .putExtra(NativeMusicPlaybackService.EXTRA_VOLUME, volume);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent);
+            else app.startService(intent);
+            JSObject result = new JSObject();
+            result.put("ok", true);
+            result.put("service", "NativeMusicPlaybackService");
+            call.resolve(result);
+        } catch (Exception error) {
+            JSObject result = new JSObject();
+            result.put("ok", false);
+            result.put("error", error.getMessage() == null ? "Không khởi chạy được trình phát nhạc nền." : error.getMessage());
+            call.resolve(result);
+        }
+    }
+
+    @PluginMethod
+    public void controlNativeMusicPlayback(PluginCall call) {
+        String action = call.getString("action", "pause");
+        long positionMs = call.getLong("positionMs", 0L);
+        int volume = call.getInt("volume", 100);
+        boolean byUser = call.getBoolean("byUser", false);
+        String nativeAction;
+        switch (action) {
+            case "play": nativeAction = NativeMusicPlaybackService.ACTION_PLAY; break;
+            case "pause": nativeAction = NativeMusicPlaybackService.ACTION_PAUSE; break;
+            case "next": nativeAction = NativeMusicPlaybackService.ACTION_NEXT; break;
+            case "previous": nativeAction = NativeMusicPlaybackService.ACTION_PREVIOUS; break;
+            case "stop": nativeAction = NativeMusicPlaybackService.ACTION_STOP; break;
+            case "seek": nativeAction = NativeMusicPlaybackService.ACTION_SEEK; break;
+            case "volume": nativeAction = NativeMusicPlaybackService.ACTION_VOLUME; break;
+            default:
+                call.reject("Lệnh điều khiển nhạc nền không hợp lệ.");
+                return;
+        }
+        try {
+            Context app = getContext().getApplicationContext();
+            Intent intent = new Intent(app, NativeMusicPlaybackService.class)
+                .setAction(nativeAction)
+                .putExtra(NativeMusicPlaybackService.EXTRA_POSITION_MS, positionMs)
+                .putExtra(NativeMusicPlaybackService.EXTRA_VOLUME, volume)
+                .putExtra(NativeMusicPlaybackService.EXTRA_BY_USER, byUser);
+            app.startService(intent);
+            JSObject result = new JSObject();
+            result.put("ok", true);
+            call.resolve(result);
+        } catch (Exception error) {
+            JSObject result = new JSObject();
+            result.put("ok", false);
+            result.put("error", error.getMessage() == null ? "Không gửi được lệnh điều khiển nhạc." : error.getMessage());
+            call.resolve(result);
+        }
+    }
+
+    @PluginMethod
+    public void getNativeMusicPlaybackState(PluginCall call) {
+        JSObject result = JSObject.fromJSONObject(NativeMusicPlaybackService.getSnapshot(getContext()));
+        call.resolve(result);
     }
 
     @PluginMethod
@@ -5036,6 +5117,22 @@ public class ViLuongBridgePlugin extends Plugin {
             ret.put("ok", true);
             ret.put("value", ((MainActivity) activity).getVideoScreenBrightnessPercent());
         } else { ret.put("ok", false); ret.put("value", 100); }
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void setVideoOrientation(PluginCall call) {
+        String mode = call.getString("mode", "auto");
+        Activity activity = getActivity();
+        JSObject ret = new JSObject();
+        if (activity instanceof MainActivity) {
+            ((MainActivity) activity).setVideoOrientationMode(mode);
+            ret.put("ok", true);
+            ret.put("mode", "landscape".equalsIgnoreCase(mode) ? "landscape" : "auto");
+        } else {
+            ret.put("ok", false);
+            ret.put("error", "MainActivity không khả dụng.");
+        }
         call.resolve(ret);
     }
 

@@ -1183,7 +1183,8 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
 
   return (
     <div className="w-full min-w-0 max-w-full space-y-6">
-      <div className="sticky top-14 z-30 box-border w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-white/60 bg-white/85 p-2 pb-3 shadow-lg backdrop-blur-xl dark:border-white/10 dark:bg-slate-950/85 space-y-2">
+      <div className="sticky top-0 z-40 w-full min-w-0 max-w-full pt-[env(safe-area-inset-top)]">
+        <div className="box-border w-full min-w-0 max-w-full overflow-hidden rounded-2xl border border-white/60 bg-white/85 p-2 pb-3 shadow-lg backdrop-blur-xl dark:border-white/10 dark:bg-slate-950/85 space-y-2">
         <div className="flex w-full min-w-0 max-w-full gap-1.5 overflow-x-auto overflow-y-hidden whitespace-nowrap pb-1 pl-1 pr-4 scroll-smooth overscroll-x-contain [scrollbar-width:none] [scroll-padding-inline:1rem] [-webkit-overflow-scrolling:touch]">
           {settingsSections.map((section) => (
             <button key={section.id} type="button" onClick={() => jumpToSettingsSection(section.id)}
@@ -1237,6 +1238,7 @@ export const TabSettings: React.FC<TabSettingsProps> = ({
             ].filter((item) => normalizeSettingsSearchText(item.label).includes(normalizeSettingsSearchText(settingsSearch))).map((item) => <button key={item.id + item.label} type="button" onClick={() => { jumpToSettingsSection(item.section, item.id); setSettingsSearch(''); }} className="block w-full rounded-lg px-3 py-2 text-left text-xs font-bold hover:bg-violet-500/10">{item.label} <span className="text-[10px] text-slate-500">· {settingsSections.find((s) => s.id === item.section)?.label}</span></button>)}
             {!['Địa chỉ cửa hàng','Google Drive Backup / Restore','Gmail / Google / Firebase','7 khe AI / Auto-Fallback / API Key','Trợ lý chạy nền / OK trợ lý / Wakeword','Màn hình khóa / Bong bóng / Lắc / Bỏ túi / Vosk','Âm lượng trợ lý độc lập / Media / TTS','Giọng Android / tốc độ / cao độ','Tối ưu pin / Firebase / Đồng bộ','In hóa đơn / Máy in Wi-Fi / In file','Chẩn đoán / Nhật ký lỗi / Dọn cache','Logo / Chữ ký / Giao diện / APK','Lấy vị trí GPS cửa hàng','Thông tin ngân hàng / tài khoản nhận tiền trong thói quen AI','Sao lưu tự động 23:00 / giữ 7 ngày / file backup','Gmail đồng bộ / tài khoản Google','Firebase Project ID / cấu hình Firebase','Gemini / Groq / OpenRouter / Hugging Face / Cohere / Mistral / Together','Auto Fallback / ưu tiên model AI / kiểm tra API','Google Gemini / OpenWeatherMap / YouTube Data / Google Maps API Key','Trợ lý mặc định MagicOS / quyền trợ lý mặc định','Bong bóng nổi / quyền màn hình khóa / overlay','Adaptive Hybrid / SoundTrigger / AudioRecord / Vosk KWS','Cảm biến bỏ túi / lắc 2 cái / khóa chéo','Giọng đọc Android / engine TTS / bộ nhớ giọng','Âm lượng trợ lý / đọc thông báo / media','Tốc độ đọc / cao độ / tùy chỉnh giọng','20 mẫu hóa đơn / mẫu in mặc định','Máy in Wi-Fi / LAN / RAW TCP 9100','Chọn file PDF JPG PNG TXT để in','Lịch sử lỗi / Nhật ký AI / sao chép lỗi','Tối ưu pin ROM Trung Quốc / HONOR MagicOS'].some((label) => normalizeSettingsSearchText(label).includes(normalizeSettingsSearchText(settingsSearch))) && <p className="p-3 text-xs text-slate-500">Không tìm thấy mục khớp. Thử từ khóa khác.</p>}
           </div>}
+        </div>
         </div>
       </div>
       {/* Cài đặt > Địa chỉ cửa hàng */}

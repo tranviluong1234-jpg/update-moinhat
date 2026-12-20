@@ -6,6 +6,7 @@ import android.app.SearchManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ActivityInfo;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -57,6 +58,18 @@ public class MainActivity extends BridgeActivity {
                 } else {
                     controller.show(WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars());
                 }
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    /** Lock landscape for the in-app fullscreen video controls, or restore sensor orientation. */
+    public void setVideoOrientationMode(String mode) {
+        runOnUiThread(() -> {
+            try {
+                setRequestedOrientation("landscape".equalsIgnoreCase(mode)
+                    ? ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                    : ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
             } catch (Throwable ignored) {
             }
         });

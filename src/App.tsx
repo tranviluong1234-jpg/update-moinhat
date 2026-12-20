@@ -4130,12 +4130,14 @@ export default function App() {
         className={`flex-1 min-h-0 overflow-y-auto overscroll-y-contain touch-pan-y lg:overflow-visible w-full mx-auto ${activeTab === 'web' ? 'max-w-none px-0 pt-0' : 'max-w-7xl px-3 md:px-6'} ${
           activeTab === 'web'
             ? 'pt-0'
-            : settings.weatherAlertEnabled && activeTab !== 'settings'
+            : activeTab === 'settings'
+              ? 'pt-0'
+              : settings.weatherAlertEnabled
               ? 'pt-[max(40px,calc(env(safe-area-inset-top)+34px))]'
               : activeTab === 'assistant'
                 ? 'pt-2 sm:pt-3'
                 : 'pt-2.5 sm:pt-3.5'
-        } ${activeTab === 'web' ? 'lg:py-0' : 'lg:py-7'} ${
+        } ${activeTab === 'web' ? 'lg:py-0' : activeTab === 'settings' ? 'lg:pt-0 lg:pb-7' : 'lg:py-7'} ${
           tabSlideDir === 'left'
             ? 'tab-slide-left'
             : tabSlideDir === 'right'

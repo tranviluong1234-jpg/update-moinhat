@@ -449,6 +449,15 @@
   }
 }
 
+/* Fullscreen video is re-parented out of transformed/overflow-clipped app containers. */
+body.vl-video-portal-active {
+  overflow: hidden !important;
+  background: #000 !important;
+}
+body.vl-video-portal-active > #root {
+  pointer-events: none !important;
+}
+
 /* Print 1/1 Single Page Invoice (A4 White Background, Black Ink) */
 @media print {
   @page {

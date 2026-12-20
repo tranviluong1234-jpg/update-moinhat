@@ -4,6 +4,7 @@ import {
   MediaItemKind,
   MediaSearchResult,
   MediaTrackItem,
+  buildOfficialExternalOptions,
   openMediaExternalOption,
   searchLegalMedia,
 } from './mediaSearchService';
@@ -13,6 +14,7 @@ import {
   nativeClearMediaSession,
   nativePauseEmbeddedBrowserMedia,
   nativeUpdateMediaSession,
+  isNativeAndroid,
 } from '../utils/capacitorBridge';
 
 export type MediaPlayerViewMode = 'closed' | 'mini' | 'hidden' | 'full';
@@ -161,6 +163,15 @@ function syncNativeMediaSessionSnapshot(snap: MediaPlayerState): void {
       ? snap.music
       : snap.video;
   const track = ch.currentTrack;
+  // Direct AAC preview streams on Android are owned by NativeMusicPlaybackService +
+  // MediaSessionCompat. Do not mirror the same session through the assistant keep-alive service.
+  if (snap.activeChannel === 'music' && isNativeAndroid() && track?.audioPreviewUrl) {
+    if (lastMediaSessionKey !== 'native_music') {
+      lastMediaSessionKey = 'native_music';
+      void nativeClearMediaSession();
+    }
+    return;
+  }
   // UI visibility is not playback lifetime: closing/collapsing the player must
   // not clear the native session or its media-playback foreground notification.
   // Only an explicit stop/empty queue clears the native session.
@@ -291,6 +302,89 @@ export function _updateMediaTelemetry(
 ): void {
   const target: 'music' | 'video' = state.activeChannel === 'video' ? 'video' : 'music';
   _updateChannelTelemetry(target, patch);
+}
+
+export function _applyNativeMusicState(payload: {
+  active?: boolean;
+  trackId?: string;
+  title?: string;
+  artist?: string;
+  audioPreviewUrl?: string;
+  playing?: boolean;
+  loading?: boolean;
+  positionMs?: number;
+  durationMs?: number;
+  index?: number;
+  queueJson?: string;
+  error?: string;
+}): void {
+  if (!payload?.active) return;
+  let nativeQueue: MediaTrackItem[] = state.music.queue;
+  if (state.music.queue.length === 0 && typeof payload.queueJson === 'string' && payload.queueJson.trim()) {
+    try {
+      const parsed = JSON.parse(payload.queueJson) as Array<Partial<MediaTrackItem>>;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        nativeQueue = parsed.map((item) => {
+          const existing = state.music.queue.find((track) => track.id === item.id);
+          if (existing) return existing;
+          const title = String(item.title || 'Đang phát nhạc');
+          const artist = String(item.artist || 'Nghệ sĩ');
+          return {
+            id: String(item.id || `native-${title}`),
+            kind: 'music' as const,
+            title,
+            artist,
+            sourceId: 'itunes_preview' as const,
+            sourceLabel: 'Apple Music · Nghe thử 30s',
+            playableInApp: true,
+            isSearchOnly: false,
+            audioPreviewUrl: String(item.audioPreviewUrl || ''),
+            durationSec: typeof item.durationSec === 'number' ? item.durationSec : undefined,
+            externalUrl: `https://music.youtube.com/search?q=${encodeURIComponent(`${title} ${artist}`)}`,
+            externalOptions: buildOfficialExternalOptions(`${title} ${artist}`, 'music'),
+          };
+        });
+      }
+    } catch {
+      // A malformed persisted queue must not break the in-app player state.
+    }
+  }
+  const trackIndex = nativeQueue.findIndex((item) => item.id === payload.trackId);
+  const safeIndex = trackIndex >= 0 ? trackIndex : Math.max(0, Math.min(nativeQueue.length - 1, Number(payload.index || 0)));
+  const currentTrack = nativeQueue[safeIndex] || state.music.currentTrack;
+  if (!currentTrack) return;
+  const nextMusic: MediaChannelState = {
+    ...state.music,
+    queue: nativeQueue,
+    currentIndex: safeIndex,
+    currentTrack,
+    isPlaying: Boolean(payload.playing),
+    isLoading: Boolean(payload.loading),
+    currentTimeSec: Math.max(0, Number(payload.positionMs || 0) / 1000),
+    durationSec: Number(payload.durationMs || 0) > 0 ? Number(payload.durationMs) / 1000 : currentTrack.durationSec ?? null,
+    errorMessage: payload.error || null,
+    endedAtMs: null,
+  };
+  state = withProjection(nextMusic, state.video, 'music', state.musicViewMode === 'closed' ? 'mini' : state.musicViewMode, state.videoExpanded);
+  setGlobalSelfAudioState({
+    isMusicPlaying: Boolean(payload.playing),
+    songTitle: currentTrack.title,
+    songArtist: currentTrack.artist,
+  });
+  emitState();
+}
+
+export function _clearNativeMusicState(): void {
+  const currentMusic = state.music.currentTrack;
+  // Ignore a late native-stop event if the user has already switched to a different
+  // non-native track or an in-app video channel.
+  if (currentMusic && !currentMusic.audioPreviewUrl) return;
+  if (currentMusic?.audioPreviewUrl) {
+    state = withProjection(emptyChannel(), state.video, state.video.currentTrack ? 'video' : null, 'closed', state.videoExpanded);
+    setGlobalSelfAudioState({ isMusicPlaying: false, songTitle: '', songArtist: '' });
+    emitState();
+  }
+  if (!state.video.currentTrack) audioTaskManager.unregisterMediaController();
 }
 
 function firstSourceNotice(track: MediaTrackItem): string | null {

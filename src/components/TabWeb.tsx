@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -46,7 +47,7 @@ import { openMediaExternalOption } from '../services/mediaSearchService';
 import { bestAvailableYouTubeQuality, loadMediaQualityPreference, MediaQualityMode, qualityLabel, saveMediaQualityPreference, VIDEO_QUALITY_OPTIONS, youtubeQualityForMode } from '../services/mediaQuality';
 import { registerFullscreenPlayerCloser, showFloatingToast } from '../services/toastBus';
 import { openDeepLink } from '../utils/assistantEngine';
-import { nativeDownloadDirectMediaUrl, nativeGetVideoScreenBrightness, nativeSetImmersiveVideoMode, nativeSetMediaFullscreenActive, nativeSetVideoScreenBrightness } from '../utils/capacitorBridge';
+import { nativeDownloadDirectMediaUrl, nativeGetVideoScreenBrightness, nativeSetImmersiveVideoMode, nativeSetMediaFullscreenActive, nativeSetVideoOrientation, nativeSetVideoScreenBrightness } from '../utils/capacitorBridge';
 import { registerBackModalHandler } from '../utils/backNavigation';
 import {
   AssistantMiniBrowser,
@@ -128,10 +129,69 @@ export const TabWeb: React.FC<TabWebProps> = ({
   const [mapRetryKey, setMapRetryKey] = useState(0);
 
   const videoYtHostRef = useRef<HTMLDivElement | null>(null);
+  const videoPlaceholderRef = useRef<HTMLDivElement | null>(null);
+  const videoPortalHostRef = useRef<HTMLDivElement | null>(null);
+  const videoPortalPlaceholderRef = useRef<Comment | null>(null);
+  const previousBodyOverflowRef = useRef<string>('');
+  const [videoPortalHost, setVideoPortalHost] = useState<HTMLDivElement | null>(null);
   const videoYtPlayerRef = useRef<YTPlayerInstance | null>(null);
   const videoYtReadyRef = useRef(false);
   const videoQualityRef = useRef<MediaQualityMode>(videoQuality);
   videoQualityRef.current = videoQuality;
+
+  // A stable React portal host keeps the YouTube iframe instance mounted while
+  // moving the fullscreen surface outside transformed/overflow-clipped ancestors.
+  useLayoutEffect(() => {
+    const host = document.createElement('div');
+    host.className = 'w-full min-w-0';
+    host.dataset.vlVideoPortalHost = 'true';
+    videoPortalHostRef.current = host;
+    videoPlaceholderRef.current?.appendChild(host);
+    setVideoPortalHost(host);
+
+    return () => {
+      videoPortalPlaceholderRef.current?.parentNode?.removeChild(videoPortalPlaceholderRef.current);
+      videoPortalPlaceholderRef.current = null;
+      host.remove();
+      videoPortalHostRef.current = null;
+      document.body.classList.remove('vl-video-portal-active');
+      document.body.style.overflow = previousBodyOverflowRef.current;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const host = videoPortalHostRef.current;
+    const placeholder = videoPlaceholderRef.current;
+    if (!host || !placeholder) return;
+
+    if (videoFullscreen) {
+      if (host.parentNode === document.body) return;
+      const marker = document.createComment('vl-video-player-inline-position');
+      placeholder.insertBefore(marker, host);
+      videoPortalPlaceholderRef.current = marker;
+      previousBodyOverflowRef.current = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
+      document.body.classList.add('vl-video-portal-active');
+      document.body.appendChild(host);
+      return () => {
+        if (marker.parentNode) marker.parentNode.insertBefore(host, marker);
+        marker.parentNode?.removeChild(marker);
+        if (videoPortalPlaceholderRef.current === marker) videoPortalPlaceholderRef.current = null;
+        document.body.classList.remove('vl-video-portal-active');
+        document.body.style.overflow = previousBodyOverflowRef.current;
+      };
+    }
+
+    const marker = videoPortalPlaceholderRef.current;
+    if (marker?.parentNode) {
+      marker.parentNode.insertBefore(host, marker);
+      marker.parentNode.removeChild(marker);
+      videoPortalPlaceholderRef.current = null;
+    }
+    document.body.classList.remove('vl-video-portal-active');
+    document.body.style.overflow = previousBodyOverflowRef.current;
+  }, [videoFullscreen, videoPortalHost]);
+
   useEffect(() => {
     const connection = (navigator as Navigator & { connection?: { addEventListener?: (name: string, cb: () => void) => void; removeEventListener?: (name: string, cb: () => void) => void } }).connection;
     const refreshPreference = () => setVideoQuality(loadMediaQualityPreference('video'));
@@ -310,8 +370,8 @@ export const TabWeb: React.FC<TabWebProps> = ({
     });
   }, [videoFullscreen, isTabActive]);
 
-  // Reset fullscreen safely when leaving Web tab or when video stops
-  useEffect(() => {
+  // Exit and restore the in-page player before paint when leaving Web or when its track stops.
+  useLayoutEffect(() => {
     if (!isTabActive || !playerState.video.currentTrack) {
       setVideoFullscreen(false);
     }
@@ -339,11 +399,19 @@ export const TabWeb: React.FC<TabWebProps> = ({
   }, [videoFullscreen]);
 
   useEffect(() => {
-    if (!videoFullscreen) return;
-    try {
-      if (videoOrientationMode === 'landscape') void screen.orientation?.lock?.('landscape')?.catch(() => {});
-      else void screen.orientation?.unlock?.();
-    } catch { /* user/device may disallow orientation control */ }
+    if (!videoFullscreen) {
+      void nativeSetVideoOrientation('auto');
+      try { void screen.orientation?.unlock?.(); } catch { /* unsupported */ }
+      return;
+    }
+    if (videoOrientationMode === 'landscape') {
+      // Native request is the reliable path on Capacitor Android; browser lock is fallback.
+      void nativeSetVideoOrientation('landscape');
+      try { void screen.orientation?.lock?.('landscape')?.catch(() => {}); } catch { /* unsupported */ }
+    } else {
+      void nativeSetVideoOrientation('auto');
+      try { void screen.orientation?.unlock?.(); } catch { /* unsupported */ }
+    }
   }, [videoFullscreen, videoOrientationMode]);
 
   useEffect(() => () => {
@@ -931,12 +999,16 @@ export const TabWeb: React.FC<TabWebProps> = ({
       )}
 
       {/* ======================== 2. TRÌNH XEM VIDEO (RIÊNG BIỆT, CHỈ HIỆN KHI ĐANG XEM) ======================== */}
-      {showMediaPlayer && videoTrack && (
+      <div ref={videoPlaceholderRef} className="w-full min-w-0" />
+      {videoPortalHost && (showMediaPlayer || videoFullscreen) && (videoTrack || videoFullscreen) ? createPortal(
         <section
           aria-label="Trình xem video"
-          className={videoFullscreen ? 'relative p-0 border-0 bg-transparent' : 'app-card p-4 space-y-3.5 border border-purple-300/60'}
+          className={videoFullscreen ? 'fixed inset-0 z-[2147483000] m-0 flex h-[100dvh] min-h-[100dvh] w-screen max-w-none flex-col justify-center overflow-hidden rounded-none border-0 bg-black p-0 pointer-events-auto' : 'app-card p-4 space-y-3.5 border border-purple-300/60'}
+          style={videoFullscreen ? { position: 'fixed', inset: 0, width: '100vw', height: '100dvh', minHeight: '100dvh', maxWidth: 'none', margin: 0, padding: 0, border: 0, borderRadius: 0, background: '#000', zIndex: 2147483000, overflow: 'hidden', pointerEvents: 'auto', transform: 'none', filter: 'none', display: 'flex', flexDirection: 'column' } : undefined}
         >
-          <div className="flex items-center justify-between gap-2">
+          {videoTrack ? (<>
+
+          <div className={videoFullscreen ? 'hidden' : 'flex items-center justify-between gap-2'}>
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-purple-500 to-rose-600 text-white flex items-center justify-center shadow-md shrink-0">
                 <Film className="w-5 h-5" />
@@ -961,49 +1033,45 @@ export const TabWeb: React.FC<TabWebProps> = ({
             </button>
           </div>
 
-          <div className={videoFullscreen ? 'p-0' : 'app-card-muted p-3.5 space-y-3'}>
+          <div className={videoFullscreen ? 'flex min-h-0 w-full flex-1 flex-col p-0' : 'app-card-muted p-3.5 space-y-3'}>
             <div
               className={
                 videoFullscreen
-                  ? 'fixed inset-0 z-[2147483000] bg-black flex flex-col justify-center p-0 sm:p-2' 
+                  ? 'relative z-[2147483000] flex h-full min-h-0 w-full flex-1 flex-col justify-center overflow-hidden bg-black p-0'
                   : 'relative w-full aspect-video rounded-2xl overflow-hidden bg-slate-950 border border-white/30 shadow-lg'
               }
             >
               {videoFullscreen && (
-                <div className="flex items-center justify-between gap-2 pb-2 text-white shrink-0">
-                  <span className="text-xs sm:text-sm font-extrabold truncate">
-                    {videoTrack.title}
-                  </span>
-                  <div className="flex items-center gap-2 shrink-0"> 
-                    <select aria-label="Chất lượng video" value={videoQuality} onChange={(e) => handleVideoQualityChange(e.target.value as MediaQualityMode)} className="max-w-[132px] rounded-xl bg-white/15 px-2 py-1.5 text-xs font-bold text-white border border-white/20">
-                      {VIDEO_QUALITY_OPTIONS.map((option) => <option key={option.value} value={option.value} className="text-slate-900">{option.label}</option>)}
-                    </select>
-                    <button type="button" onClick={() => setVideoFitMode((v) => v === 'contain' ? 'cover' : 'contain')} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">{videoFitMode === 'contain' ? 'Vừa khung' : 'Lấp đầy'}</button>
-                    <button type="button" onClick={() => setVideoOrientationMode((v) => v === 'landscape' ? 'auto' : 'landscape')} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">{videoOrientationMode === 'landscape' ? 'Xoay ngang' : 'Tự động xoay'}</button>
-                    <button type="button" onClick={handleVideoDownload} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer flex items-center gap-1"><Download className="w-3.5 h-3.5" />Tải về</button>
-                    <button type="button" onClick={() => setVideoFullscreen(false)} className="rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">Thu nhỏ</button>
-                    <button type="button" onClick={() => stopVideo(true)} className="rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white cursor-pointer">Đóng video</button>
-                  </div>
+                <div className="relative z-[2147483001] pointer-events-auto flex w-full min-w-0 shrink-0 items-center gap-2 overflow-x-auto overflow-y-hidden overscroll-x-contain px-3 pb-2 pt-[max(8px,env(safe-area-inset-top))] text-white touch-pan-x [scrollbar-width:none] [-webkit-overflow-scrolling:touch]" style={{ pointerEvents: 'auto', touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
+                  <span className="max-w-[42vw] min-w-[110px] shrink-0 truncate text-xs font-extrabold sm:text-sm">{videoTrack.title}</span>
+                  <select data-vl-video-quality="true" aria-label="Chất lượng video" value={videoQuality} onChange={(e) => handleVideoQualityChange(e.target.value as MediaQualityMode)} onPointerDown={(e) => e.stopPropagation()} className="min-h-9 max-w-[132px] shrink-0 rounded-xl border border-white/20 bg-white/15 px-2 py-1.5 text-xs font-bold text-white pointer-events-auto">
+                    {VIDEO_QUALITY_OPTIONS.map((option) => <option key={option.value} value={option.value} className="text-slate-900">{option.label}</option>)}
+                  </select>
+                  <button type="button" data-vl-video-action="fit" onClick={() => setVideoFitMode((v) => v === 'contain' ? 'cover' : 'contain')} className="min-h-9 shrink-0 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer pointer-events-auto">{videoFitMode === 'contain' ? 'Lấp đầy' : 'Vừa khung'}</button>
+                  <button type="button" data-vl-video-action="orientation" onClick={() => setVideoOrientationMode((v) => v === 'landscape' ? 'auto' : 'landscape')} className="min-h-9 shrink-0 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer pointer-events-auto">{videoOrientationMode === 'landscape' ? 'Xoay ngang' : 'Tự động xoay'}</button>
+                  <button type="button" data-vl-video-action="download" onClick={handleVideoDownload} className="min-h-9 shrink-0 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer flex items-center gap-1 pointer-events-auto"><Download className="w-3.5 h-3.5" />Tải về</button>
+                  <button type="button" data-vl-video-action="minimize" onClick={() => setVideoFullscreen(false)} className="min-h-9 shrink-0 rounded-xl bg-white/15 px-3 py-1.5 text-xs font-bold text-white cursor-pointer pointer-events-auto">Thu nhỏ</button>
+                  <button type="button" data-vl-video-action="close" onClick={() => stopVideo(true)} className="min-h-9 shrink-0 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white cursor-pointer pointer-events-auto">Đóng video</button>
                 </div>
               )}
               {videoFullscreen && videoQualityNote && <p className="px-2 pb-1 text-[10px] text-white/65 shrink-0">{videoQualityNote}</p>}
               <div
                 className={
                   videoFullscreen
-                    ? 'relative w-full h-full flex-1 overflow-hidden bg-black'
+                    ? 'relative min-h-0 w-full h-full flex-1 overflow-hidden bg-black'
                     : 'w-full h-full'
                 }
               >
                 <div ref={videoYtHostRef} className="w-full h-full overflow-hidden" style={{ filter: videoFullscreen ? `brightness(${videoBrightness}%)` : undefined, transform: videoFitMode === 'cover' ? 'scale(1.2)' : 'none', transformOrigin: 'center center' }} />
                 {videoFullscreen && (
-                  <div className="absolute inset-0 z-20 touch-none select-none" onTouchStart={handleVideoGestureStart} onTouchMove={handleVideoGestureMove} onTouchEnd={handleVideoGestureEnd} onTouchCancel={() => { gestureRef.current.mode = 'pending'; }}>
+                  <div data-vl-video-gesture="true" className="absolute inset-0 z-20 touch-none select-none" onTouchStart={handleVideoGestureStart} onTouchMove={handleVideoGestureMove} onTouchEnd={handleVideoGestureEnd} onTouchCancel={() => { gestureRef.current.mode = 'pending'; }}>
                     {videoHud && <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 min-w-36 rounded-2xl bg-black/80 text-white px-5 py-3 text-lg font-extrabold shadow-xl pointer-events-none text-center">{videoHud.text}{videoHud.value !== undefined && <div className="mt-2 h-1.5 w-full rounded-full bg-white/25 overflow-hidden"><div className="h-full rounded-full bg-white" style={{ width: `${videoHud.value}%` }} /></div>}</div>}
                   </div>
                 )}
               </div>
             </div>
 
-            <div className="flex items-start justify-between gap-2">
+            <div className={videoFullscreen ? 'hidden' : 'flex items-start justify-between gap-2'}>
               <div className="min-w-0 flex-1">
                 <p className="text-sm sm:text-base font-extrabold truncate">
                   {videoTrack.title}
@@ -1028,7 +1096,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className={videoFullscreen ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
               <label className="text-xs font-bold app-text-muted" htmlFor="vl-video-quality">Chất lượng phát</label>
               <select id="vl-video-quality" value={videoQuality} onChange={(e) => handleVideoQualityChange(e.target.value as MediaQualityMode)} className="min-h-[36px] rounded-xl border border-white/30 bg-white/60 dark:bg-slate-900/60 px-3 text-xs font-bold">
                 {VIDEO_QUALITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -1036,16 +1104,15 @@ export const TabWeb: React.FC<TabWebProps> = ({
               {videoQualityNote && <span className="text-[11px] app-text-muted">{videoQualityNote}</span>}
             </div>
 
-            {videoQuality === 'hd1080-60' && <p className="text-[10px] app-text-muted">*YouTube IFrame API chỉ công bố mức 1080p, không xác nhận riêng tốc độ 60 fps.</p>}
-            {videoQuality === 'hd1080-60' && <p className="text-[10px] app-text-muted">*YouTube IFrame API chỉ công bố mức 1080p, không xác nhận riêng tốc độ 60 fps.</p>}
-            {video.errorMessage && (
+            {!videoFullscreen && videoQuality === 'hd1080-60' && <p className="text-[10px] app-text-muted">*YouTube IFrame API chỉ công bố mức 1080p, không xác nhận riêng tốc độ 60 fps.</p>}
+            {!videoFullscreen && video.errorMessage && (
               <p className="text-[11px] font-semibold px-3 py-2 rounded-xl bg-amber-500/15 text-amber-800 dark:text-amber-200 border border-amber-400/40">
                 {video.errorMessage}
               </p>
             )}
 
             {/* Seekable Video Progress Bar */}
-            <div>
+            <div className={videoFullscreen ? 'hidden' : ''}>
               <input
                 type="range"
                 min={0}
@@ -1068,7 +1135,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
             </div>
 
             {/* Video Transport Buttons: Video trước / Tạm dừng - Phát / Qua video */}
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <div className={videoFullscreen ? 'hidden' : 'flex flex-wrap items-center justify-center gap-3 pt-1'}>
               <button
                 type="button"
                 disabled={!hasMultipleVideo}
@@ -1122,7 +1189,7 @@ export const TabWeb: React.FC<TabWebProps> = ({
             </div>
 
             {video.queue.length > 1 && (
-              <div className="pt-1 border-t border-white/30 space-y-1.5 max-h-36 overflow-y-auto pr-1">
+              <div className={`pt-1 border-t border-white/30 space-y-1.5 max-h-36 overflow-y-auto pr-1 ${videoFullscreen ? 'hidden' : ''}`}>
                 <p className="text-[11px] font-extrabold app-text-muted uppercase tracking-wider">
                   Danh sách video ({video.queue.length})
                 </p>
@@ -1151,8 +1218,10 @@ export const TabWeb: React.FC<TabWebProps> = ({
               </div>
             )}
           </div>
-        </section>
-      )}
+          </>) : null}
+        </section>,
+        videoPortalHost
+      ) : null}
 
       {/* ======================== 3. BẢN ĐỒ TÌM ĐƯỜNG GOOGLE MAPS VỚI GPS THỰC ======================== */}
       {activeEmbed && (

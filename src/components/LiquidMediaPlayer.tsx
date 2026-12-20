@@ -16,6 +16,8 @@ import {
 import { audioTaskManager, MediaPlaybackController } from '../services/audioTaskManager';
 import {
   _updateChannelTelemetry,
+  _applyNativeMusicState,
+  _clearNativeMusicState,
   getMediaPlayerState,
   markChannelPlaybackEnded,
   MediaPlayerState,
@@ -35,6 +37,13 @@ import {
 import { openMediaExternalOption } from '../services/mediaSearchService';
 import { showFloatingToast } from '../services/toastBus';
 import { registerBackModalHandler } from '../utils/backNavigation';
+import {
+  getBridge,
+  isNativeAndroid,
+  nativeControlMusicPlayback,
+  nativeGetMusicPlaybackState,
+  nativeStartMusicPlayback,
+} from '../utils/capacitorBridge';
 import { TabId } from '../types/app';
 import { AUDIO_QUALITY_OPTIONS, bestAvailableYouTubeQuality, loadMediaQualityPreference, MediaQualityMode, qualityLabel, saveMediaQualityPreference } from '../services/mediaQuality';
 
@@ -112,6 +121,8 @@ export function loadYouTubeIframeApi(): Promise<YTGlobal | null> {
   return ytApiPromise;
 }
 
+let nativeMusicControllerTrackId: string | null = null;
+
 export function formatMediaClock(seconds: number | null | undefined): string {
   if (seconds === null || seconds === undefined || !Number.isFinite(seconds) || seconds < 0) {
     return '--:--';
@@ -158,7 +169,9 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
   const ytReadyRef = useRef(false);
   const activeMusicTrackRef = useRef(playerState.music.currentTrack);
   const isMusicPlayingRef = useRef(false);
-
+  const nativeMusicTrackIdRef = useRef<string | null>(null);
+  activeMusicTrackRef.current = playerState.music.currentTrack;
+  isMusicPlayingRef.current = playerState.music.isPlaying;
 
   useEffect(() => {
     const unsubState = subscribeMediaPlayerState(setPlayerState);
@@ -173,6 +186,51 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
   }, []);
 
   useEffect(() => {
+    if (!isNativeAndroid()) return;
+    const bridge = getBridge();
+    if (!bridge?.addListener) return;
+    let disposed = false;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    bridge.addListener('nativeMusicState', (payload: any) => {
+      if (disposed) return;
+      if (payload?.stopped || payload?.active === false) {
+        _clearNativeMusicState();
+        nativeMusicTrackIdRef.current = null;
+        isMusicPlayingRef.current = false;
+        audioTaskManager.notifyMediaPlaybackState(false, Boolean(payload?.byUser));
+        return;
+      }
+      nativeMusicTrackIdRef.current = payload?.trackId || null;
+      nativeMusicControllerTrackId = payload?.trackId || null;
+      const wasPlaying = isMusicPlayingRef.current;
+      _applyNativeMusicState(payload || {});
+      isMusicPlayingRef.current = Boolean(payload?.playing);
+      if (wasPlaying !== Boolean(payload?.playing) || Boolean(payload?.byUser)) {
+        audioTaskManager.notifyMediaPlaybackState(Boolean(payload?.playing), Boolean(payload?.byUser));
+      }
+    }).then((handle) => {
+      if (disposed) void handle.remove();
+      else listenerHandle = handle;
+    }).catch(() => {});
+    void nativeGetMusicPlaybackState().then((snapshot) => {
+      if (!disposed && snapshot?.active) {
+        const wasPlaying = isMusicPlayingRef.current;
+        _applyNativeMusicState(snapshot);
+        nativeMusicTrackIdRef.current = snapshot.trackId || null;
+        nativeMusicControllerTrackId = snapshot.trackId || null;
+        isMusicPlayingRef.current = Boolean(snapshot.playing);
+        if (wasPlaying !== Boolean(snapshot.playing)) {
+          audioTaskManager.notifyMediaPlaybackState(Boolean(snapshot.playing), false);
+        }
+      }
+    });
+    return () => {
+      disposed = true;
+      if (listenerHandle) void listenerHandle.remove();
+    };
+  }, []);
+
+  useEffect(() => {
     if (playerState.musicViewMode !== 'full') return;
     return registerBackModalHandler('liquid-media-player-full', () => {
       setMediaViewMode('mini');
@@ -180,7 +238,12 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
     });
   }, [playerState.musicViewMode]);
 
-  const stopMusicEngines = () => {
+  const stopMusicEngines = (preserveNativeTrack = false) => {
+    if (!preserveNativeTrack && nativeMusicTrackIdRef.current) {
+      void nativeControlMusicPlayback('stop', { byUser: false });
+      nativeMusicTrackIdRef.current = null;
+      nativeMusicControllerTrackId = null;
+    }
     const audio = audioRef.current;
     if (audio) {
       try {
@@ -212,6 +275,10 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
 
   const applyVolumeToMusicEngine = (effectiveVol0To100: number) => {
     const clamped = Math.max(0, Math.min(100, Math.round(effectiveVol0To100)));
+    if (nativeMusicTrackIdRef.current) {
+      void nativeControlMusicPlayback('volume', { volume: clamped, byUser: false });
+      return;
+    }
     if (audioRef.current) {
       audioRef.current.volume = clamped / 100;
     }
@@ -233,7 +300,80 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
     }
 
     let cancelled = false;
-    stopMusicEngines();
+    const reuseExistingNativeTrack = Boolean(
+      isNativeAndroid() && track.audioPreviewUrl && nativeMusicTrackIdRef.current === track.id
+    );
+    stopMusicEngines(reuseExistingNativeTrack);
+
+    // Android direct audio streams are played by a dedicated native Foreground Service.
+    // YouTube iframe tracks remain on the existing embedded path (subject to YouTube background policy).
+    if (isNativeAndroid() && track.audioPreviewUrl) {
+      const nativeQueue = playerState.music.queue
+        .filter((item) => Boolean(item.audioPreviewUrl && item.audioPreviewUrl.startsWith('https://')))
+        .map((item) => ({
+          id: item.id,
+          title: item.title,
+          artist: item.artist,
+          audioPreviewUrl: item.audioPreviewUrl as string,
+          durationSec: item.durationSec,
+        }));
+      const nativeIndex = Math.max(0, nativeQueue.findIndex((item) => item.id === track.id));
+      nativeMusicTrackIdRef.current = track.id;
+      nativeMusicControllerTrackId = track.id;
+      setMusicAvailableQualities([]);
+      setMusicQualityNote('Đang phát bằng Native Music Player · Foreground Service · MediaSessionCompat (hỗ trợ phát nền).');
+
+      const nativeController: MediaPlaybackController = {
+        kind: 'music',
+        isPlaying: () => isMusicPlayingRef.current,
+        pauseForInterrupt: () => { void nativeControlMusicPlayback('pause', { byUser: false }); },
+        resumeFromInterrupt: () => { void nativeControlMusicPlayback('play', { byUser: false }); },
+        applyEffectiveVolume: (value) => { void nativeControlMusicPlayback('volume', { volume: Math.max(0, Math.min(100, Math.round(value))), byUser: false }); },
+        stopAndRelease: () => {
+          // React may remount the visible player while the native service keeps playing.
+          // Replacing the bridge controller for the same track must not stop that session.
+          if (nativeMusicControllerTrackId === track.id) return;
+          void nativeControlMusicPlayback('stop', { byUser: false });
+          nativeMusicTrackIdRef.current = null;
+        },
+      };
+      audioTaskManager.registerMediaController(nativeController);
+
+      void (async () => {
+        const existing = await nativeGetMusicPlaybackState();
+        if (cancelled) return;
+        if (existing?.active && existing.trackId === track.id) {
+          _applyNativeMusicState(existing);
+          nativeMusicTrackIdRef.current = track.id;
+          return;
+        }
+        const result = await nativeStartMusicPlayback({
+          tracks: nativeQueue,
+          startIndex: nativeIndex,
+          volume: audioTaskManager.getEffectiveMediaVolume(),
+        });
+        if (cancelled) return;
+        if (!result.ok) {
+          nativeMusicTrackIdRef.current = null;
+          nativeMusicControllerTrackId = null;
+          _updateChannelTelemetry('music', {
+            isPlaying: false,
+            isLoading: false,
+            errorMessage: result.error || 'Không khởi chạy được Native Music Player.',
+          });
+          showFloatingToast({
+            severity: 'error',
+            title: 'Không bật được nhạc nền',
+            message: result.error || 'Android không cho khởi chạy dịch vụ phát nhạc nền.',
+          });
+        }
+      })();
+
+      return () => {
+        cancelled = true;
+        // Deliberately do not stop/release the native player on React component cleanup.
+      };
+    }
 
     const controller: MediaPlaybackController = {
       kind: 'music',
@@ -460,6 +600,15 @@ export const LiquidMediaPlayer: React.FC<LiquidMediaPlayerProps> = ({
         return;
       }
       if (!track) return;
+      if (nativeMusicTrackIdRef.current === track.id && track.audioPreviewUrl) {
+        if (cmd.type === 'play' || cmd.type === 'pause') {
+          audioTaskManager.notifyMediaPlaybackState(cmd.type === 'play', cmd.byUser);
+          void nativeControlMusicPlayback(cmd.type, { byUser: cmd.byUser });
+        } else if (cmd.type === 'seek') {
+          void nativeControlMusicPlayback('seek', { positionMs: Math.max(0, Math.round(cmd.seconds * 1000)), byUser: false });
+        }
+        return;
+      }
       if (cmd.type === 'play') {
         if (track.audioPreviewUrl && audioRef.current) {
           audioRef.current.volume = audioTaskManager.getEffectiveMediaVolume() / 100;
